@@ -60,6 +60,7 @@ type Activity struct {
 	Bcc    IRIs            `json:"bcc"`
 }
 type Note struct {
+	AtomURI      string          `json:"atomUri"`
 	ID           string          `json:"id"`
 	Type         string          `json:"type"`
 	AttributedTo IRIs            `json:"attributedTo"`

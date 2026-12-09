@@ -4,14 +4,34 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"time"
 
 	"example.com/fedispan/internal/version"
 )
+
+var (
+	ErrFetchTemporary = errors.New("temporary object lookup failure")
+	ErrFetchNotFound  = errors.New("object not found")
+	ErrFetchPermanent = errors.New("object lookup rejected")
+)
+
+func fetchTransportError(err error) error {
+	if errors.Is(err, ErrUnsafeDestination) {
+		return ErrFetchPermanent
+	}
+	var n net.Error
+	if errors.As(err, &n) && (n.Timeout() || n.Temporary()) || errors.Is(err, context.DeadlineExceeded) {
+		return ErrFetchTemporary
+	}
+	// Other connection failures can recover; malformed data never reaches here.
+	return ErrFetchTemporary
+}
 
 // FetchDocument uses the same production SSRF-safe client as actor lookups.
 // An injected client is a test seam, never a production local-network bypass.
@@ -30,16 +50,25 @@ func FetchDocument(ctx context.Context, client *http.Client, id, keyID string, k
 	}
 	resp, err := client.Do(r)
 	if err != nil {
-		return nil, fmt.Errorf("object lookup failed")
+		return nil, fetchTransportError(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 404 || resp.StatusCode == 410 {
+		return nil, ErrFetchNotFound
+	}
+	if resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode >= 500 {
+		return nil, ErrFetchTemporary
+	}
 	media, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK || mediaErr != nil || (media != MediaType && media != "application/ld+json" && media != "application/json") {
-		return nil, fmt.Errorf("invalid object response")
+		return nil, ErrFetchPermanent
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (256<<10)+1))
-	if err != nil || len(body) > 256<<10 {
-		return nil, fmt.Errorf("object response too large or unreadable")
+	if err != nil {
+		return nil, fetchTransportError(err)
+	}
+	if len(body) > 256<<10 {
+		return nil, ErrFetchPermanent
 	}
 	if err := strictJSON(body); err != nil {
 		return nil, err

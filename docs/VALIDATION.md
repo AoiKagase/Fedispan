@@ -1,5 +1,37 @@
 # FediSpan 検証記録
 
+## 2026-12-10：第3次レビュー修正（SQLite v10）
+
+この節は`535663f`に対する今回の変更へ実施した検査。過去の成功履歴とは分離する。詳細は[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。Go 1.27.5、mkq v1.6.0を維持し、tidy後のgo.mod/go.sum差分はない。
+
+### 基本検査
+
+| 検査 | 今回の結果 |
+| --- | --- |
+| go fmt ./... / go mod tidy / go mod tidy -diff / go mod verify | PASS。依存差分なし、all modules verified |
+| Windows go test -trimpath -count=1 -json ./... | 202成功、0失敗、8skip（subtest込み）。トップレベル143成功・8skip |
+| Linux go test -trimpath -race -count=1 -json ./... | 210成功、0失敗、0skip（subtest込み）。トップレベル151成功 |
+| Windows/Linux go vet ./... | PASS |
+| govulncheck v1.10.0 | No vulnerabilities found |
+| Linux/FreeBSD amd64、CGO_ENABLED=0、build -trimpath | 両方PASS。FreeBSD実機ではない |
+| FuzzOriginalContextPolicy | 3秒・2ワーカー、30,702実行、クラッシュなし |
+
+WindowsのskipはUnix権限/バックアップ/排他の4件と、Redis opt-inの4件。Linuxでは公式配布物のSHA256を検証した一時Go/Redis 8.0.2を使い、専用loopback Redisと子プロセス用redis-serverの環境変数を指定してすべて実施。常設Redis・実データ・実鍵を使用していない。
+
+### 実Redisと旧DB復旧
+
+重複ID・Drain、enqueue後/worker稼働中/HTTP成功後SQLite記録前の実プロセス停止、stall回収、Redis停止・再起動・データ消失、終端再投入・旧世代、SQLite/Redis同時喪失から別領域への復元を今回ソースで再実行。原本Delete/Undo、先行待機、旧バックアップ復元を含む既存回帰もPASS。
+
+追加でv7バックアップの旧Publish→Update順序と先行dead後の解除、v8抑止Create再送、v9 sent/dead/queued/pendingからの版障壁保全を試験した。最初のLinux実行は旧版fixtureにv10列が残ったため1件失敗。fixture修正後に全体を再実行して上記件数を確定した。
+
+### 性能・互換性と残るゲート
+
+100反復のLinux基準：小型RDF 0.811 ms/op・400,339 B/op、画像4件RDF並列0.585 ms/op・697,230 B/op、Eligible読取0.436 ms/op、同じpendingのBeginAttempt再確認0.502 ms/op。並列値は処理遅延ではなく全体スループット換算。大規模台帳・新規書込・WAL/secure_delete・CPU/RSS最大値や容量の保証ではない。EXPLAINで宛先版検索のcovering index利用を確認した。
+
+14合成RDF形状を試験。画像4件は4 blank-nodeの小型例、画像4件＋匿名tagは5で拒否する。固定context、4-node上限、署名原本非改変、無効署名からの非降格を維持。独立読み取りレビューで移行・先行Update・同版宛先・alias・非公開化の指摘を修正し、追加回帰と最終再レビューを実施した。
+
+六実装との実相互接続、上流自身が実生成/署名した多添付原本の独立検証、FreeBSD rc.d実機、ブラウザ手動確認、長時間負荷と最大graph評価は未実施。再現手順はACTIVITYPUB-COMPATIBILITY.mdとREVIEW3-REPORT.md。CI定義を追加したがリモートCIの成功は主張しない。正式リリースは保留する。
+
 ## 2026-12-09：外部レビュー指摘の修正（最新ソース）
 
 詳細は[REVIEW-FIXES.md](REVIEW-FIXES.md)。下記が今回の結果であり、後続の過去Linux/Redis/race成功記録を今回の変更へ流用しない。Go 1.27.5 windows/amd64。mkq v1.6.0、既存依存、EnqueueBatch、Redis payload、Actor identityを維持し、go.mod/go.sumは差分なし。

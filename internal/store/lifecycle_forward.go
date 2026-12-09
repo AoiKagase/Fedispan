@@ -13,6 +13,7 @@ import (
 )
 
 type IncomingActivity struct {
+	AtomURI                                                        string
 	ID, Actor, Host, Kind, Object, Author, Target, Mode, Signature string
 	Public                                                         bool
 	Body                                                           []byte
@@ -156,16 +157,25 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if c.Kind == "Undo" {
 			return s.undoActivityTx(ctx, t, c, source)
 		}
-		var author, state string
-		var version int64
+		var author, state, atomURI string
+		var version, updateVersion int64
 		var createSeen int
-		e = t.QueryRowContext(ctx, "SELECT author,state,version,create_seen FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version, &createSeen)
+		e = t.QueryRowContext(ctx, "SELECT author,state,version,create_seen,update_version,atom_uri FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version, &createSeen, &updateVersion, &atomURI)
 		known := e == nil
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
 		if known && author != "" && author != c.Author {
 			return ErrForbidden
+		}
+		if c.Public && c.Kind != "Delete" && c.AtomURI != "" {
+			var conflict int
+			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM objects WHERE atom_uri=? AND atom_uri<>'' AND id<>?", c.AtomURI, c.Object).Scan(&conflict); e != nil {
+				return e
+			}
+			if conflict > 0 || known && atomURI != "" && atomURI != c.AtomURI {
+				return ErrForbidden
+			}
 		}
 		if c.Kind == "Delete" {
 			if known && author != c.Actor {
@@ -180,8 +190,12 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if e = s.withdrawTx(ctx, t, c.Object); e != nil {
 				return e
 			}
-			if c.Mode == "original" && c.Public {
+			if c.Mode == "original" && c.Public && (c.AtomURI == "" || atomURI != "" && c.AtomURI == atomURI) {
 				return s.forwardTx(ctx, t, c, source, true)
+			}
+			if c.AtomURI != "" && c.AtomURI != atomURI {
+				_, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='alias_mismatch' WHERE id=?", c.ID)
+				return e
 			}
 			return nil
 		}
@@ -207,16 +221,22 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				}
 				return s.withdrawTx(ctx, t, c.Object)
 			}
-			if !known || c.Version.IsZero() || versionValue <= version {
+			if !known && !c.Version.IsZero() {
+				// Keep authenticated ordering metadata without retaining the raw
+				// pre-Create Update or inventing any recipient delivery evidence.
+				_, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,'','','public',?,?,0)", c.Object, c.Actor, now(), versionValue)
+				return e
+			}
+			if !known || c.Version.IsZero() || versionValue < version || versionValue < updateVersion {
 				return nil
 			}
-			if _, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='superseded' WHERE object_ref=? AND kind='Update' AND id<>?", c.Object, c.ID); e != nil {
+			if _, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='superseded' WHERE object_ref=? AND kind='Update' AND id<>? AND version<?", c.Object, c.ID, versionValue); e != nil {
 				return e
 			}
 			if _, e = t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='superseded update' WHERE state IN ('pending','queued') AND message_id IN (SELECT m.id FROM messages m JOIN activity_sources a ON a.id=m.source_activity WHERE a.state='superseded' AND a.object_ref=?)", now(), c.Object); e != nil {
 				return e
 			}
-			if _, e = t.ExecContext(ctx, "UPDATE objects SET version=?,updated=? WHERE id=?", c.Version.UnixNano(), now(), c.Object); e != nil {
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET version=max(version,?),update_version=?,updated=? WHERE id=?", versionValue, versionValue, now(), c.Object); e != nil {
 				return e
 			}
 			return s.forwardTx(ctx, t, c, source, true)
@@ -233,10 +253,29 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				return e
 			}
 		} else if c.Kind == "Create" {
+			if version > versionValue {
+				_, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='stale' WHERE id=?", c.ID)
+				return e
+			}
 			if createSeen == 1 {
 				return nil
 			}
 			if _, e = t.ExecContext(ctx, "UPDATE objects SET create_seen=1,source_actor=?,source_follow=?,version=max(version,?),updated=? WHERE id=?", source.Actor, source.FollowID, versionValue, now(), c.Object); e != nil {
+				return e
+			}
+		}
+		if c.Kind == "Create" {
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET create_version=? WHERE id=?", versionValue, c.Object); e != nil {
+				return e
+			}
+		} else if c.Kind == "Announce" {
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET version=max(version,?) WHERE id=?", versionValue, c.Object); e != nil {
+				return e
+			}
+		}
+		if c.AtomURI != "" {
+			// Never replace an established alias with a different claim.
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET atom_uri=? WHERE id=? AND atom_uri=''", c.AtomURI, c.Object); e != nil {
 				return e
 			}
 		}
@@ -282,6 +321,10 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 	counts := map[string]int64{}
 	queries := map[string]string{
 		"ordering_wait":               orderingWaitSQL,
+		"stale_suppressed":            "SELECT count(*) FROM activity_sources WHERE state='stale'",
+		"atom_uri_mismatch":           "SELECT count(*) FROM activity_sources WHERE state='alias_mismatch'",
+		"version_attempts":            "SELECT count(*) FROM delivery_versions WHERE attempted>0",
+		"version_http_success":        "SELECT count(*) FROM delivery_versions WHERE http_success=1",
 		"original_bodies_bytes":       "SELECT coalesce(sum(length(body)),0) FROM messages WHERE mode='original'",
 		"tombstones":                  "SELECT count(*) FROM lifecycle_tombstones",
 		"mode_original":               "SELECT count(*) FROM activity_sources WHERE mode='original'",
@@ -397,10 +440,25 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 			return e
 		}
 	}
-	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_ref,created,mode,source_activity,original_expires) VALUES(?,?,?,?,?,?,?,?,?,?)", id, kind, body, source.Actor, source.FollowID, c.Object, now(), c.Mode, c.ID, expiry); e != nil {
+	version := int64(0)
+	if !c.Version.IsZero() {
+		version = c.Version.UnixNano()
+	}
+	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_ref,created,mode,source_activity,original_expires,activity_version,activity_author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", id, kind, body, source.Actor, source.FollowID, c.Object, now(), c.Mode, c.ID, expiry, version, c.Author); e != nil {
 		return e
 	}
 	for _, m := range ms {
+		if c.Kind == "Update" {
+			var existing int
+			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN messages p ON p.source_activity=a.id WHERE a.object_ref=? AND a.actor=? AND a.kind='Update' AND a.version=? AND a.id<>? AND a.state IN ('active','superseded') AND
+ (EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=p.id AND d.recipient=? AND d.recipient_follow=? AND d.state<>'cancelled') OR
+ EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=a.object_ref AND v.author=a.author AND v.version=a.version AND v.recipient=? AND v.recipient_follow=?))`, c.Object, c.Actor, version, c.ID, m.Actor, m.FollowID, m.Actor, m.FollowID).Scan(&existing); e != nil {
+				return e
+			}
+			if existing > 0 {
+				continue
+			}
+		}
 		if e = insertDelivery(ctx, t, id, m); e != nil {
 			return e
 		}

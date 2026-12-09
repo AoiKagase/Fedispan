@@ -98,6 +98,9 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 	}
 	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: a.keyID(), Key: a.Key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
 	if err != nil {
+		if errors.Is(err, federation.ErrOriginalRDFLimit) {
+			telemetry.NormalizationLimited.Add(1)
+		}
 		if errors.Is(err, federation.ErrOriginalUnavailable) {
 			w.Header().Set("Retry-After", "30")
 			http.Error(w, "original verification temporarily unavailable", 503)
@@ -189,6 +192,11 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		}
 		n, err = federation.FetchPublicNote(ctx, a.HTTP, id, a.keyID(), a.Key, a.SignatureFormat)
 		if err != nil {
+			if errors.Is(err, federation.ErrFetchTemporary) {
+				telemetry.FetchTemporary.Add(1)
+				return err
+			}
+			telemetry.FetchPermanent.Add(1)
 			return store.ErrForbidden
 		}
 		if len(embedded) > 0 {
@@ -213,10 +221,20 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		}
 		c.Author = act.Actor
 		c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeControlObject(act.Object, "Tombstone") && safeControlEnvelope(body)
+		var tombstone struct {
+			AtomURI string `json:"atomUri"`
+		}
+		if json.Unmarshal(act.Object, &tombstone) == nil {
+			c.AtomURI = tombstone.AtomURI
+		}
 	default:
 		return errInvalidActivity
 	}
 	if act.Type == "Create" || act.Type == "Update" || act.Type == "Announce" {
+		if n.AtomURI != "" && !safeAtomURI(n.AtomURI) {
+			return errInvalidActivity
+		}
+		c.AtomURI = n.AtomURI
 		c.Version, err = n.Version()
 		if err != nil || c.Version.After(time.Now().Add(5*time.Minute)) {
 			return errInvalidActivity
@@ -455,6 +473,12 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		}
 		if err == nil && known.Actor != act.Actor {
 			return store.ErrForbidden
+		}
+		if err == nil && target != nil {
+			object, e := target.FollowTarget()
+			if e != nil || object != known.Object {
+				return store.ErrForbidden
+			}
 		}
 		c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: "Undo", Target: id, Object: known.Object, Author: known.Author, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
 		if v.Status == "verified" && act.To.Has(federation.Public) && safeControlObject(act.Object, "Announce") && safeControlEnvelope(body) {

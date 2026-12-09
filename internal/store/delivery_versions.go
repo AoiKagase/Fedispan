@@ -1,0 +1,39 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"example.com/fedispan/internal/jobqueue"
+)
+
+func recordVersion(ctx context.Context, t *sql.Tx, j jobqueue.Job, success bool) error {
+	_, err := t.ExecContext(ctx, `INSERT INTO delivery_versions(delivery_id,generation,object_ref,author,recipient,recipient_follow,version,attempted,http_success)
+ SELECT d.id,d.generation,m.object_ref,m.activity_author,d.recipient,d.recipient_follow,m.activity_version,unixepoch(),? FROM deliveries d JOIN messages m ON m.id=d.message_id
+ WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND m.activity_version>0
+ AND (m.kind IN ('Create','Update') OR EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND a.kind IN ('Create','Update')))
+ ON CONFLICT(delivery_id,generation) DO UPDATE SET http_success=max(http_success,excluded.http_success)`, success, j.DeliveryID, j.Generation)
+	return err
+}
+
+// BeginAttempt commits evidence before HTTP, including ambiguous network results.
+// A crash after this commit conservatively prevents older versions being retried.
+func (s *Store) BeginAttempt(ctx context.Context, j jobqueue.Job) (bool, error) {
+	allowed := false
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var actor, author string
+		err := t.QueryRowContext(ctx, `SELECT `+partyColumnsSQL+` FROM deliveries JOIN messages m ON m.id=deliveries.message_id LEFT JOIN activity_sources a ON a.id=m.source_activity LEFT JOIN objects o ON o.id=m.object_ref WHERE deliveries.id=? AND deliveries.generation=? AND deliveries.state IN ('pending','queued') AND `+deliveryPolicySQL, j.DeliveryID, j.Generation).Scan(&actor, &author)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		allowed, err = partiesAllowed(ctx, t, actor, author)
+		if err != nil || !allowed {
+			return err
+		}
+		return recordVersion(ctx, t, j, false)
+	})
+	return allowed, err
+}

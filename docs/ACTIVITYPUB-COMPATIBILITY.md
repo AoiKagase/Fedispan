@@ -1,5 +1,15 @@
 # ActivityPub 上流調査と実機検証手順
 
+## 2026-12-10 第3次レビュー追記
+
+最新の実装/ローカル検証と未検証マトリクスは[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。6実装の実サーバー相互接続は引き続き未実施。既存の再現手順を使い、各ケースに管理者Suspend→Unblock→新Follow→承認→新世代配送を追加する。リモートBlockは相手のUndo Blockが必要で、管理者解除とは別に試験する。
+
+Mastodon mainの[Delete](https://github.com/mastodon/mastodon/blob/main/app/lib/activitypub/activity/delete.rb)と[Undo](https://github.com/mastodon/mastodon/blob/main/app/lib/activitypub/activity/undo.rb)を一次ソースで再取得した。URI照合に加え、該当経路で`atomUri`とaccountを用いた代替検索がある。したがって同ホスト・同著者だけを根拠にaliasを信用せず、FediSpanが正規Note/本人Activityから記録したObject対応を照合する。不明な旧データは原本転送を抑止し、認可済みローカル取消を維持する。ソースの確認は実接続の成功を意味しない。
+
+14種類の合成JSON-LD形状を追加。画像4枚だけの4 blank-nodeは通る小型例があるが、画像4枚＋匿名タグは5個になり拒否される。interactionPolicyや他の匿名ノードが併存するとさらに制限へ達する。カスタム絵文字形状はASの名前付きImageに限定した合成例で、実Mastodon Emoji拡張全体の互換性を保証しない。完全な上流生成/署名fixtureの独立相互検証は未実施。未知context、重要語彙の変更、原本の意味差を許可して回避しない。
+
+mkqは[Issue #151](https://github.com/Elythia-Network/mkq/issues/151)がclosed、[v1.7.0のqueue.go](https://github.com/Elythia-Network/mkq/blob/v1.7.0/queue.go)に正式な`Queue.AddBulk(ctx, []BulkJob)`と`BulkAddError`を確認した。今回の配送修正と依存更新を分離し、v1.6.0・逐次EnqueueBatchを維持する。次回更新時は重複ID、部分成功、結果不明、公式エラー契約をadapterの実Redis試験で確認する。未公開APIではないが、今回のadapterに実装済みとはしない。
+
 ## 外部レビュー修正時の再調査
 
 Mastodonの最新安定リリースAPIは`v5.0.0`を返した。`main`と`v5.0.0`の[ContextHelper](https://github.com/mastodon/mastodon/blob/v5.0.0/app/helpers/context_helper.rb)、[Adapter](https://github.com/mastodon/mastodon/blob/main/app/lib/activitypub/adapter.rb)、[NoteSerializer](https://github.com/mastodon/mastodon/blob/main/app/serializers/activitypub/note_serializer.rb)、[DeleteNoteSerializer](https://github.com/mastodon/mastodon/blob/main/app/serializers/activitypub/delete_note_serializer.rb)を再取得した。inline定義、NoteのinteractionPolicy、Tombstone.atomUri、Activity IDの`#delete`を確認した。`mastodon_profile_test.go`はこの形に基づく架空データであり、上流サーバーが生成した通信記録ではない。RSA正規化を別のライブラリ入口で生成し、語彙IRIの手計算N-Quads期待値と既存W3C JCSベクトルも検証する。同じJSON-LDライブラリへの依存を完全に独立した相互検証と表現しない。

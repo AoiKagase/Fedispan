@@ -143,7 +143,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|stats|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -247,7 +247,7 @@ func run() error {
 			return e
 		}
 		return printJSON(rows)
-	case "approve", "reject", "suspend", "opt-out", "listing-show", "listing-hide", "retry":
+	case "approve", "reject", "suspend", "unblock", "opt-out", "listing-show", "listing-hide", "retry":
 		if len(args) != 2 {
 			return fmt.Errorf("argument required")
 		}
@@ -271,6 +271,8 @@ func run() error {
 			return s.SetPublicListing(ctx, args[1], false)
 		case "suspend", "opt-out":
 			return s.Suspend(ctx, args[1])
+		case "unblock":
+			return s.Unblock(ctx, args[1])
 		default:
 			return s.Retry(ctx, args[1])
 		}

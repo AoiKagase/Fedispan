@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 )
 
 const MediaType = "application/activity+json"
+
+var ErrUnsafeDestination = errors.New("unsafe federation destination")
 
 // Strict prototype policy: DNS HTTPS origins, port 443 only, no credentials,
 // fragments or redirects. Never use an environment HTTP proxy for federation.
@@ -64,7 +67,7 @@ func NewHTTPClient() *http.Client {
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, e := net.SplitHostPort(addr)
 			if e != nil || port != "443" {
-				return nil, fmt.Errorf("disallowed dial")
+				return nil, ErrUnsafeDestination
 			}
 			ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 			if e != nil {
@@ -75,7 +78,7 @@ func NewHTTPClient() *http.Client {
 			}
 			for _, ip := range ips {
 				if !publicIP(ip) {
-					return nil, fmt.Errorf("nonpublic DNS result")
+					return nil, ErrUnsafeDestination
 				}
 			}
 			var last error

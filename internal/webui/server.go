@@ -5,6 +5,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -39,8 +40,10 @@ type page struct {
 	Stats                                                                map[string]int
 	Lifecycle                                                            map[string]int64
 	OriginalVerified, OriginalInvalid, OriginalUnsupported, LoopRejected uint64
+	FetchTemporary, FetchPermanent, NormalizationLimited                 uint64
 	Oldest                                                               int64
 	Members                                                              []store.Member
+	Restrictions                                                         map[string]store.MemberRestriction
 	Deliveries                                                           []store.DeliverySummary
 	Listing                                                              map[string]bool
 	Scale                                                                int
@@ -324,6 +327,9 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	case "members":
 		p.Members, err = v.s.Members(ctx)
 		if err == nil {
+			p.Restrictions, err = v.s.MemberRestrictions(ctx)
+		}
+		if err == nil {
 			var public []store.PublicMember
 			public, err = v.s.PublicMembers(ctx)
 			for _, m := range public {
@@ -358,6 +364,9 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		p.OriginalInvalid = telemetry.OriginalInvalid.Load()
 		p.OriginalUnsupported = telemetry.OriginalUnsupported.Load()
 		p.LoopRejected = telemetry.LifecycleLoop.Load()
+		p.FetchTemporary = telemetry.FetchTemporary.Load()
+		p.FetchPermanent = telemetry.FetchPermanent.Load()
+		p.NormalizationLimited = telemetry.NormalizationLimited.Load()
 	default:
 		http.NotFound(w, r)
 		return
@@ -371,7 +380,7 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 func (v *server) validateAction(r *http.Request) (string, string, error) {
 	op, arg := r.PostForm.Get("action"), r.PostForm.Get("argument")
 	switch op {
-	case "approve", "reject", "suspend", "listing-show", "listing-hide":
+	case "approve", "reject", "suspend", "unblock", "listing-show", "listing-hide":
 		if !v.allowed[federation.Host(arg)] {
 			return "", "", fmt.Errorf("not invited")
 		}
@@ -407,6 +416,8 @@ func (v *server) action(w http.ResponseWriter, r *http.Request) {
 		err = v.s.Reject(ctx, arg)
 	case "suspend":
 		err = v.s.Suspend(ctx, arg)
+	case "unblock":
+		err = v.s.Unblock(ctx, arg)
 	case "listing-show":
 		if r.PostForm.Get("consent") != "confirmed" {
 			http.Error(w, "listing consent required", 400)
@@ -425,6 +436,11 @@ func (v *server) action(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.Warn("admin action failed", "action", op)
+		var refusal store.RetryRefusal
+		if errors.As(err, &refusal) {
+			http.Error(w, string(refusal), 409)
+			return
+		}
 		http.Error(w, "operation could not be applied; refresh current state", 409)
 		return
 	}

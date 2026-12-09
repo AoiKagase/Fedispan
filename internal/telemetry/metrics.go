@@ -50,4 +50,7 @@ func Write(w io.Writer) {
 	fmt.Fprintf(w, "fedispan_original_verification_total{result=\"invalid\"} %d\n", OriginalInvalid.Load())
 	fmt.Fprintf(w, "fedispan_original_verification_total{result=\"unsupported\"} %d\n", OriginalUnsupported.Load())
 	fmt.Fprintf(w, "fedispan_relay_loop_rejected_total %d\n", LifecycleLoop.Load())
+	fmt.Fprintf(w, "fedispan_note_fetch_errors_total{result=\"temporary\"} %d\n", FetchTemporary.Load())
+	fmt.Fprintf(w, "fedispan_note_fetch_errors_total{result=\"permanent\"} %d\n", FetchPermanent.Load())
+	fmt.Fprintf(w, "fedispan_normalization_limit_rejected_total %d\n", NormalizationLimited.Load())
 }

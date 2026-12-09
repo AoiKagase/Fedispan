@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func lifecycleStore(t *testing.T) *Store {
+func lifecycleStore(t testing.TB) *Store {
 	t.Helper()
 	ctx := context.Background()
 	s, e := Open(ctx, filepath.Join(t.TempDir(), "relay.db"), "https://relay.example")

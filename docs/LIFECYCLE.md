@@ -1,5 +1,48 @@
 # ActivityPub lifecycle delivery
 
+## v10 consistency contract
+
+This section supersedes older v8/v9 ordering restrictions below. See
+[REVIEW3-REPORT.md](REVIEW3-REPORT.md) for measured evidence and release gaps.
+
+Observed object version is distinct from admitted Create/Update, queued message,
+destination attempt and destination HTTP success. Stale Creates are suppressed
+without changing signed bytes. An authenticated Update observed before Create
+records only author/version metadata; no deferred raw Update body is retained.
+An Update equal to an Announce-observed version may still be admitted. Equal
+versions under distinct Activity IDs are deduplicated for the current destination
+Follow generation using valid deliveries or durable version evidence. Existing
+Activity IDs remain receipt-deduplicated. Unknown/missing times never invent a
+new version. Tombstones and private transitions remain irreversible.
+
+BeginAttempt commits a conservative destination/version barrier immediately
+before HTTP. A timeout/crash cannot make an older Retry eligible again. v9
+non-cancelled deliveries with known Create/Update versions become barriers;
+only recorded sent rows become HTTP successes. Unknown legacy attempts have
+attempted=0. This is not evidence of remote application effects. Delete/Undo
+retain their original expiry/ownership rules and are exempt from stale-version
+barriers. Legacy author Publish references participate in predecessor ordering;
+unrelated boosts and unknown authors do not.
+
+Administrator Unblock removes only its transport block. It never approves,
+clears remote opt-out, or revives jobs. A fresh Follow and approval are required;
+remote Block must separately be undone by its issuer. Public reference GET uses
+the worker's common message and actor/author policy, including current source
+generation, withdrawal, opt-out and communication blocks.
+
+Canonical fetch failures are classified: transient transport/429/408/5xx return
+503 with Retry-After:30 and no receipt. Invalid/nonpublic/SSRF and 404/410 are
+rejected without a receipt or automatic background retry; a later resend can
+be evaluated again. Missing objects immediately after publication can therefore
+need an upstream resend; FediSpan does not promise recovery from that race.
+
+Canonical Note/authenticated author metadata binds atomUri globally to an
+Object/author. Known alias collision is rejected. Delete with unknown or
+mismatched alias performs authorized local withdrawal but does not forward the
+unaltered original. A missing alias needs no alias check. Private Update does
+not persist alias changes or raw bytes. Embedded Undo Announce must match the
+recorded ID, actor and target Object before original forwarding.
+
 ## Delivery policy
 
 HTTP request authentication and original-document authentication are separate. A delegated HTTP sender must be invited and enrolled; an independently verified author signature is required when sender and author differ. Unsupported or invalid original signatures are rejected without reference fallback. Temporary original-key retrieval failures return 503 without committing a receipt.

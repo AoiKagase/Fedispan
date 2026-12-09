@@ -1,6 +1,20 @@
 # FediSpan 設計ノート
 
-## 外部レビュー後の現行契約（SQLite v9）
+## 第3次レビューの現行契約（SQLite v10）
+
+この節とLIFECYCLE.mdのv10節が旧説明に優先する。詳細と検証は[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。SQLiteの正本、mkq v1.6.0、EnqueueBatch、連合identityを維持する。
+
+1. 管理者SuspendとリモートBlock/opt-outは別の記録。Unblockはcommunication_blocksだけを削除し、再申請・承認・新Follow世代が必要。旧配送は復活させない。
+2. objects.versionは観測した最大版。create_version/update_versionは受理・投入した著者Activityの版、messages.activity_version/authorは配送単位の不変メタデータ。宛先・Follow世代別の投入はdeliveries、試行・HTTP成功はdelivery_versionsから判定する。観測は配送成功を意味しない。
+3. 古いCreateは原本を書き換えず抑止する。未知Objectの公開Updateは版・著者だけを保存し、原文を先行配送用に保持しない。同版Updateは別Activity IDの認証済み再送について、現宛先世代の有効配送・版証拠で重複を判定する。旧世代の未試行取消は再参加先への新配送を妨げない。
+4. BeginAttemptはHTTPの直前に資格を再確認し、SQLiteへ試行記録をコミットする。結果不明でも旧版の再投入を許さない。v9配送の不明結果はattempted=0/http_success=0の保守的な障壁として移行し、送信済みと捏造しない。正当なDelete/Undoは版の逆行防止から除外する。
+5. 著者が記録された旧Publishのobject_id/object_refだけを旧Create相当の順序依存として認める。一般Announceや不明著者へ権限を補完しない。公開GET・worker・Retryは共通message policyと当事者遮断判定を使う。
+
+atomUriはObject ID・著者に付随する検証済みメタデータで、独立した取消権限ではない。既知aliasは全Objectで一意。Deleteのaliasが不明/不一致なら署名原本を転送せず、本人のObject IDによるローカル取消は維持する。非公開Updateのalias不一致もローカル取消を妨げない。
+
+正規Note取得の429/408/5xx・ネットワーク一時障害は503/Retry-After:30で返し、receiptを残さない。SSRF拒否・不正/非公開Noteと404/410は恒久拒否する。自動取得再試行は行わず、同一Activityが後で再送された場合は再評価する。JSON-LDの4 blank-node上限は維持する。
+
+## 前回レビュー時点の契約（SQLite v9・履歴）
 
 この節とLIFECYCLE.mdが、後続の旧v7/v8・参照方式限定の説明に優先する。構成・Actor/鍵/base_url・mkq v1.6.0・EnqueueBatchは維持する。
 
