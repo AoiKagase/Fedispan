@@ -27,6 +27,7 @@ import (
 
 var ErrOriginalUnsupported = errors.New("unsupported original signature")
 var ErrOriginalUnavailable = errors.New("original signing key temporarily unavailable")
+var ErrOriginalRDFLimit = errors.New("original RDF resource limit")
 
 type OriginalVerification struct {
 	Status  string
@@ -291,7 +292,7 @@ func originalRDF(ctx context.Context, doc map[string]any) ([]byte, error) {
 		}
 		nodes++
 		if depth > 32 || nodes > 2048 {
-			return fmt.Errorf("original RDF complexity limit")
+			return ErrOriginalRDFLimit
 		}
 		switch x := value.(type) {
 		case map[string]any:
@@ -333,14 +334,14 @@ func originalRDF(ctx context.Context, doc map[string]any) ([]byte, error) {
 	}
 	nquads, ok := expanded.(string)
 	if !ok || len(nquads) > 512<<10 || strings.Count(nquads, "\n") > 2048 {
-		return nil, fmt.Errorf("original RDF output limit")
+		return nil, ErrOriginalRDFLimit
 	}
 	blankNodes := map[string]bool{}
 	for _, id := range originalBlankNode.FindAllString(nquads, -1) {
 		blankNodes[id] = true
 	}
 	if len(blankNodes) > 4 {
-		return nil, fmt.Errorf("original RDF blank node limit")
+		return nil, ErrOriginalRDFLimit
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
@@ -352,7 +353,7 @@ func originalRDF(ctx context.Context, doc map[string]any) ([]byte, error) {
 	}
 	s, ok := result.(string)
 	if !ok || len(s) > 512<<10 {
-		return nil, fmt.Errorf("original RDF output limit")
+		return nil, ErrOriginalRDFLimit
 	}
 	return []byte(s), ctx.Err()
 }

@@ -1,6 +1,6 @@
 # FediSpan
 
-外部レビュー修正の現行仕様は [docs/REVIEW-FIXES.md](docs/REVIEW-FIXES.md) と [docs/LIFECYCLE.md](docs/LIFECYCLE.md) を参照してください。SQLiteはv9へ移行します。既知のMastodon/MisskeyインラインJSON-LD定義、Mastodonの`atomUri`と`#delete`、Announce先行Create、制御原本保持、参加解除後の認可済み取消、配送順序待ちを改善しました。管理者の通信遮断は取消の参加資格例外でも迂回しません。実サーバー相互接続・実Redis障害復旧・raceの今回の再検証は未完了で、公開可能とは判定していません。
+第3次レビューの変更・再現・検証結果は [docs/REVIEW3-REPORT.md](docs/REVIEW3-REPORT.md)。SQLiteはv10へ移行します。管理者unblock、観測版と配送版の分離、旧版Retry防止、旧Publishの順序、一時取得障害、atomUri対応関係、公開GET認可を改善しました。最新ソースのLinux race・専用Redis障害復旧・govulncheck・Linux/FreeBSDクロスビルドを検証しています。実サーバー相互接続・FreeBSD実機・長時間負荷は未検証で、正式公開可能とは判定していません。
 
 **Bridging the Fediverse.**
 
@@ -27,7 +27,7 @@ Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標�
 
 ## 必要環境
 
-ライフサイクルの対応表・署名制限・SQLite v9移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、既知の固定定義と一致しないinline JSON-LD context・未知暗号スイート・DID鍵は未対応です。4 blank-node等の上限により複数添付を含む投稿が拒否される場合があります。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
+ライフサイクルの対応表・署名制限・SQLite v10移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、既知の固定定義と一致しないinline JSON-LD context・未知暗号スイート・DID鍵は未対応です。4 blank-node等の上限により複数添付を含む投稿が拒否される場合があります。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
 
 Go 1.27.4以上（mkq v1.6.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
 
@@ -59,7 +59,10 @@ HTTPSリバースプロキシは `deploy/nginx/fedispan.conf` を参考にし、
 ./fedispan -config config.json deliveries dead
 ./fedispan -config config.json retry DELIVERY_ID
 ./fedispan -config config.json suspend https://remote.example/actor
+./fedispan -config config.json unblock https://remote.example/actor
 ```
+
+`suspend`は管理者による通信遮断です。`unblock`はその遮断だけを解除し、承認・opt-out・リモートBlock・取消済み配送を変更しません。解除後は相手から新しいFollowを受け、管理者が承認します。リモートBlockが残る場合は、相手のUndo Blockも必要です。管理画面は既存認証・CSRF・確認画面を経て同じ操作を提供します。
 
 参加時の指定先は、Mastodon 5.0以降では `handler@fedispan.example.org`、Mastodon 5.0より前とMisskeyでは `https://fedispan.example.org/inbox`、Pleroma/Akkoma方式では `https://fedispan.example.org/actor` です。旧 `fedispan` / `relay` ハンドルもWebFingerエイリアスとして受理します。入力方式を公式資料・ソースで確認したことと、各ソフトウェアとの相互接続試験は区別します。実接続は未検証であり、Actorの型・署名形式・ドメイン構造の違いにより接続できない場合があります。
 

@@ -1,5 +1,7 @@
 {{define "lifecycle"}}
 <section class="section"><h2>ライフサイクル</h2>
+<div class="summary"><p>旧版の抑止<strong>{{index .Lifecycle "stale_suppressed"}}</strong></p><p>atomUri不一致<strong>{{index .Lifecycle "atom_uri_mismatch"}}</strong></p><p>原本期限切れ<strong>{{index .Lifecycle "expired_original_deliveries"}}</strong></p></div>
+<p class="fine muted">取得障害（プロセス起動後）：一時 {{.FetchTemporary}} · 恒久 {{.FetchPermanent}}。正規化上限による拒否 {{.NormalizationLimited}}。</p>
 <p class="fine muted">配送はHTTP 2xxの受信記録です。相手側での投稿・編集・削除の反映は未確認です。</p>
 <div class="overflow"><table><thead><tr><th>Activity</th><th>受理</th><th>HTTP配送</th><th>終端失敗</th></tr></thead><tbody>
 <tr><td>Create</td><td>{{index .Lifecycle "received_create"}}</td><td>{{index .Lifecycle "sent_create"}}</td><td>{{index .Lifecycle "dead_create"}}</td></tr>

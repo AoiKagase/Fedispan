@@ -1,5 +1,27 @@
 # FediSpan implementation progress
 
+## Third review pass (current schema v10)
+
+The current implementation supersedes the v9 pass below. See
+[REVIEW3-REPORT.md](REVIEW3-REPORT.md) for reproduction, tests and release gates.
+Store migrations add separate admitted versions, message version/author,
+atomUri binding and a durable destination/Follow-generation version ledger.
+No identity or queue backend changes. The old-backup fixture now removes v10
+columns when constructing a genuine v1 database; v7 backup ordering, v8 replay
+and v9 outcome barriers have regression coverage.
+
+Administrator Unblock is available through CLI and existing authenticated,
+CSRF-protected confirmation/action routes. It does not approve or clear remote
+Block. Fetch failure classes, shared public-GET policy, stale Retry refusal
+messages and fixed-label diagnostics are implemented. Original signatures,
+SSRF validation and Delete/Undo retention remain mandatory.
+
+Linux race with disposable Redis, crash/restart/data-loss/backup recovery,
+govulncheck and CGO-disabled Linux/FreeBSD builds were rerun for this pass.
+GitHub Actions now describes the same gates; its remote execution has not been
+triggered. Real server federation, FreeBSD runtime, browser acceptance and
+long-duration capacity measurements remain unverified.
+
 ## External review fix pass
 
 Current schema is v9. Announce-discovered objects, admitted Creates, per-activity source membership and explicit administrator communication blocks are separated. Public edits use current enrollment; old jobs keep their recorded Follow generation. Control originals survive subsequent withdrawals. Historical owner controls can be admitted after opt-out/leave without bypassing hard blocks. Relay-generated Undo can still retract our references at unblocked historical destinations.

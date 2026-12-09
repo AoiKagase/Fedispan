@@ -243,6 +243,13 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if delay := a.circuitDelay(host, time.Now()); delay > 0 {
 		return jobqueue.Outcome{Delay: delay}
 	}
+	allowed, e := a.Store.BeginAttempt(ctx, j)
+	if e != nil {
+		return retry(e)
+	}
+	if !allowed {
+		return terminal("cancelled", "delivery no longer eligible")
+	}
 	resp, e := a.HTTP.Do(r)
 	if e != nil {
 		a.circuitResult(host, ctx.Err() == nil, time.Now())

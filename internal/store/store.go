@@ -24,8 +24,13 @@ var (
 	ErrCapacity  = errors.New("outbox capacity reached")
 )
 
+type RetryRefusal string
+
+func (e RetryRefusal) Error() string { return string(e) }
+func (e RetryRefusal) Unwrap() error { return ErrConflict }
+
 const MaxOutstanding = 100000
-const SchemaVersion = 9
+const SchemaVersion = 10
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -277,6 +282,12 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 9 {
+		if e = migrateDeliveryVersions(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -345,6 +356,20 @@ const memberColumns = "actor,host,inbox,follow_id,target,state"
 
 func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		var blocked int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM communication_blocks WHERE actor=? OR actor IN (SELECT actor FROM members WHERE host=?)", m.Actor, m.Host).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked != 0 {
+			return ErrForbidden
+		}
+		var opted int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM optouts WHERE actor=?", m.Actor).Scan(&opted); err != nil {
+			return err
+		}
+		if opted != 0 {
+			return ErrForbidden
+		}
 		fresh, e := receipt(ctx, t, m.FollowID, m.Actor, "Follow")
 		if e != nil || !fresh {
 			return e
@@ -387,9 +412,6 @@ func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string) error {
 	if _, e = t.ExecContext(ctx, "UPDATE members SET state='approved' WHERE actor=?", actor); e != nil {
 		return e
 	}
-	if _, e = t.ExecContext(ctx, "DELETE FROM communication_blocks WHERE actor=?", actor); e != nil {
-		return e
-	}
 	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,created) VALUES(?,'Accept',?,?)", id, body, now()); e != nil {
 		return e
 	}
@@ -424,6 +446,24 @@ func (s *Store) Suspend(ctx context.Context, actor string) error {
 		}
 		_, err := t.ExecContext(ctx, "INSERT OR IGNORE INTO communication_blocks VALUES(?)", actor)
 		return err
+	})
+}
+
+// Unblock never changes participation, opt-outs, cancelled work or generations.
+func (s *Store) Unblock(ctx context.Context, actor string) error {
+	return s.tx(ctx, func(t *sql.Tx) error {
+		r, err := t.ExecContext(ctx, "DELETE FROM communication_blocks WHERE actor=?", actor)
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		return nil
 	})
 }
 func insertDelivery(ctx context.Context, t *sql.Tx, message string, m Member) error {
@@ -563,6 +603,11 @@ func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason
 }
 func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		if state == "sent" {
+			if err := recordVersion(ctx, t, j, true); err != nil {
+				return err
+			}
+		}
 		if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state IN ('pending','queued')", state, reason, now(), j.DeliveryID, j.Generation); e != nil {
 			return e
 		}
@@ -593,6 +638,13 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 			return ErrConflict
 		}
 		if kind != "Delete" && kind != "Undo" {
+			var stale int
+			if err := t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=d.recipient AND v.version>m.activity_version)`, id).Scan(&stale); err != nil {
+				return err
+			}
+			if stale > 0 {
+				return RetryRefusal("newer version already attempted, accepted over HTTP, or has an unknown legacy outcome")
+			}
 			if e := capacity(ctx, t, 1); e != nil {
 				return e
 			}
@@ -603,7 +655,7 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 		}
 		n, e := r.RowsAffected()
 		if e == nil && n == 0 {
-			return ErrConflict
+			return RetryRefusal("delivery is not dead at this generation, or lifecycle, membership, block, or expiry policy prevents retry")
 		}
 		return e
 	})
@@ -639,17 +691,30 @@ func partiesAllowed(ctx context.Context, q interface {
 
 // Shared by worker eligibility and manual retry, evaluated from durable rows.
 // Owner-issued Delete/Undo survive participation changes, never a hard block.
-const deliveryPolicySQL = `(m.mode<>'original' OR (m.original_expires>unixepoch() AND length(m.body)>0))
+const messagePolicySQL = `(m.mode<>'original' OR (m.original_expires>unixepoch() AND length(m.body)>0))
  AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND (a.state<>'active' OR (m.kind NOT IN ('Delete','Undo') AND EXISTS(SELECT 1 FROM optouts b WHERE b.actor IN (a.actor,a.author)))))
  AND (m.kind NOT IN ('Announce','Create','Update') OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public' AND NOT EXISTS(SELECT 1 FROM optouts b WHERE b.actor=o.author)))
- AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
  AND (m.source_actor='' OR EXISTS(SELECT 1 FROM members s WHERE s.actor=m.source_actor AND (m.kind IN ('Delete','Undo') OR (s.follow_id=m.source_follow AND s.state='approved'))))
- AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor IN (m.source_actor,deliveries.recipient))`
+AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=m.source_actor)`
+
+const deliveryPolicySQL = messagePolicySQL + `
+AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version))
+AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
+AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 
 func (s *Store) Announcement(ctx context.Context, id string) ([]byte, error) {
 	var b []byte
-	e := s.db.QueryRowContext(ctx, "SELECT m.body FROM messages m JOIN objects o ON o.id=m.object_ref WHERE m.id=? AND m.kind='Announce' AND m.mode='reference' AND o.state='public' AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND a.state<>'active')", id).Scan(&b)
-	return b, e
+	var actor, author string
+	err := s.db.QueryRowContext(ctx, "SELECT m.body,"+partyColumnsSQL+" FROM messages m LEFT JOIN objects o ON o.id=m.object_ref LEFT JOIN activity_sources a ON a.id=m.source_activity WHERE m.id=? AND m.kind='Announce' AND m.mode='reference' AND "+messagePolicySQL, id).Scan(&b, &actor, &author)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := partiesAllowed(ctx, s.db, actor, author); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, sql.ErrNoRows
+	}
+	return b, nil
 }
 func (s *Store) Stats(ctx context.Context) (map[string]int, error) {
 	rows, e := s.db.QueryContext(ctx, "SELECT state,count(*) FROM deliveries GROUP BY state")

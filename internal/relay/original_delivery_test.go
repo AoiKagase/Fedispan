@@ -94,7 +94,7 @@ func TestSignedOriginalDeliveryPreservesBytesAndRelayHTTPSignature(t *testing.T)
 		}
 		return transport.RoundTrip(r)
 	})}
-	body := signOriginalTest(t, map[string]any{"@context": []string{federation.AS, "https://w3id.org/security/data-integrity/v2"}, "id": "https://source.example/create/original", "type": "Create", "actor": actor, "to": []string{federation.Public}, "object": map[string]any{"id": "https://source.example/n", "type": "Note", "attributedTo": actor, "to": []string{federation.Public}, "content": "public example"}}, priv)
+	body := signOriginalTest(t, map[string]any{"@context": []any{federation.AS, "https://w3id.org/security/data-integrity/v2", map[string]any{"ostatus": "http://ostatus.org#", "atomUri": "ostatus:atomUri"}}, "id": "https://source.example/create/original", "type": "Create", "actor": actor, "to": []string{federation.Public}, "object": map[string]any{"id": "https://source.example/n", "type": "Note", "attributedTo": actor, "to": []string{federation.Public}, "atomUri": "tag:source.example,2026-12-09:objectId=1:objectType=Status", "content": "public example"}}, priv)
 	workingTransport := a.HTTP.Transport
 	lookups := 0
 	a.HTTP.Transport = inboxTransport(func(r *http.Request) (*http.Response, error) {
