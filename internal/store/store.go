@@ -24,7 +24,7 @@ var (
 )
 
 const MaxOutstanding = 100000
-const SchemaVersion = 7
+const SchemaVersion = 8
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -44,6 +44,8 @@ type Delivery struct {
 	State, Inbox, Recipient, RecipientFollow, SourceActor, SourceFollow, Kind, ObjectRef string
 	Body                                                                                 []byte
 	Created                                                                              int64
+	Mode                                                                                 string
+	OriginalExpires                                                                      int64
 }
 
 func Hash(s ...string) string {
@@ -261,6 +263,12 @@ PRAGMA user_version=7;`)
 			return nil, err
 		}
 	}
+	if version <= 7 {
+		if e = migrateLifecycle(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -476,7 +484,7 @@ func (s *Store) Publish(ctx context.Context, activity, actor, host, object strin
 		if e != nil {
 			return e
 		}
-		if _, e = t.ExecContext(ctx, "INSERT INTO objects VALUES(?,?,?,?,'public',?)", object, actor, source.Actor, source.FollowID, now()); e != nil {
+		if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated) VALUES(?,?,?,?,'public',?)", object, actor, source.Actor, source.FollowID, now()); e != nil {
 			return e
 		}
 		if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_id,object_ref,created) VALUES(?,'Announce',?,?,?,?,?,?)", id, body, source.Actor, source.FollowID, object, object, now()); e != nil {
@@ -529,8 +537,12 @@ func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason
 	return e
 }
 func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string) error {
-	_, e := s.db.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state IN ('pending','queued')", state, reason, now(), j.DeliveryID, j.Generation)
-	return e
+	return s.tx(ctx, func(t *sql.Tx) error {
+		if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state IN ('pending','queued')", state, reason, now(), j.DeliveryID, j.Generation); e != nil {
+			return e
+		}
+		return cleanupOriginalsTx(ctx, t, now())
+	})
 }
 func (s *Store) Retry(ctx context.Context, id string) error {
 	return s.retry(ctx, id, -1)
@@ -546,7 +558,7 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 		if e := capacity(ctx, t, 1); e != nil {
 			return e
 		}
-		r, e := t.ExecContext(ctx, "UPDATE deliveries SET generation=generation+1,state='pending',created=?,updated=?,last_error='' WHERE id=? AND state='dead' AND (?<0 OR generation=?) AND EXISTS(SELECT 1 FROM messages m WHERE m.id=deliveries.message_id AND (m.kind<>'Announce' OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public')))", now(), now(), id, generation, generation)
+		r, e := t.ExecContext(ctx, "UPDATE deliveries SET generation=generation+1,state='pending',created=?,updated=?,last_error='' WHERE id=? AND state='dead' AND (?<0 OR generation=?) AND EXISTS(SELECT 1 FROM messages m WHERE m.id=deliveries.message_id AND (m.mode<>'original' OR (m.original_expires>unixepoch() AND length(m.body)>0)) AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND (a.state<>'active' OR EXISTS(SELECT 1 FROM optouts b WHERE b.actor IN (a.actor,a.author)))) AND (m.kind NOT IN ('Announce','Create','Update') OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public' AND NOT EXISTS(SELECT 1 FROM optouts b WHERE b.actor=o.author))))", now(), now(), id, generation, generation)
 		if e != nil {
 			return e
 		}
@@ -559,12 +571,12 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 }
 func (s *Store) Delivery(ctx context.Context, j jobqueue.Job) (Delivery, error) {
 	d := Delivery{Job: j}
-	e := s.db.QueryRowContext(ctx, `SELECT d.state,d.inbox,d.recipient,d.recipient_follow,m.source_actor,m.source_follow,m.body,d.created,m.kind,m.object_ref FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND d.generation=?`, j.DeliveryID, j.Generation).Scan(&d.State, &d.Inbox, &d.Recipient, &d.RecipientFollow, &d.SourceActor, &d.SourceFollow, &d.Body, &d.Created, &d.Kind, &d.ObjectRef)
+	e := s.db.QueryRowContext(ctx, `SELECT d.state,d.inbox,d.recipient,d.recipient_follow,m.source_actor,m.source_follow,m.body,d.created,m.kind,m.object_ref,m.mode,m.original_expires FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND d.generation=?`, j.DeliveryID, j.Generation).Scan(&d.State, &d.Inbox, &d.Recipient, &d.RecipientFollow, &d.SourceActor, &d.SourceFollow, &d.Body, &d.Created, &d.Kind, &d.ObjectRef, &d.Mode, &d.OriginalExpires)
 	return d, e
 }
 func (s *Store) Eligible(ctx context.Context, d Delivery) (bool, error) {
 	var active int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND (m.kind<>'Announce' OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public' AND NOT EXISTS(SELECT 1 FROM optouts b WHERE b.actor=o.author)))`, d.Job.DeliveryID, d.Job.Generation).Scan(&active); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND (m.mode<>'original' OR (m.original_expires>unixepoch() AND length(m.body)>0)) AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND (a.state<>'active' OR EXISTS(SELECT 1 FROM optouts b WHERE b.actor IN (a.actor,a.author)))) AND (m.kind NOT IN ('Announce','Create','Update') OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public' AND NOT EXISTS(SELECT 1 FROM optouts b WHERE b.actor=o.author)))`, d.Job.DeliveryID, d.Job.Generation).Scan(&active); err != nil {
 		return false, err
 	}
 	if active != 1 {
@@ -587,7 +599,7 @@ func (s *Store) Eligible(ctx context.Context, d Delivery) (bool, error) {
 }
 func (s *Store) Announcement(ctx context.Context, id string) ([]byte, error) {
 	var b []byte
-	e := s.db.QueryRowContext(ctx, "SELECT m.body FROM messages m JOIN objects o ON o.id=m.object_ref WHERE m.id=? AND m.kind='Announce' AND o.state='public'", id).Scan(&b)
+	e := s.db.QueryRowContext(ctx, "SELECT m.body FROM messages m JOIN objects o ON o.id=m.object_ref WHERE m.id=? AND m.kind='Announce' AND m.mode='reference' AND o.state='public' AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND a.state<>'active')", id).Scan(&b)
 	return b, e
 }
 func (s *Store) Stats(ctx context.Context) (map[string]int, error) {

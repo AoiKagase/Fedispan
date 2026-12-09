@@ -41,6 +41,35 @@ func (s *Store) optOutTx(ctx context.Context, t *sql.Tx, actor, id string) error
 			return err
 		}
 	}
+	// A booster owns its announcement, not the referenced author's object.
+	// Preserve object-wide author withdrawal above, and cancel the actor's
+	// remaining publication sources independently of the object author.
+	rows, err = t.QueryContext(ctx, "SELECT id FROM activity_sources WHERE actor=? AND kind IN ('Create','Announce','Update') AND state='active' ORDER BY id", actor)
+	if err != nil {
+		return err
+	}
+	ids = nil
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err = t.ExecContext(ctx, "UPDATE activity_sources SET state='cancelled' WHERE id=?", id); err != nil {
+			return err
+		}
+		if err = s.cancelSourceTx(ctx, t, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (s *Store) UndoBlock(ctx context.Context, id, actor, block string) error {

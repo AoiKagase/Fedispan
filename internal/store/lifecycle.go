@@ -175,15 +175,21 @@ func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
 // withdrawTx cancels only nonterminal work. Undo is sent even to destinations
 // with ambiguous delivery results, since an in-flight POST may have succeeded.
 func (s *Store) withdrawTx(ctx context.Context, t *sql.Tx, object string) error {
+	if _, err := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE object_ref=? AND mode='original'", object); err != nil {
+		return err
+	}
+	if _, err := t.ExecContext(ctx, "UPDATE activity_sources SET state='cancelled' WHERE object_ref=? AND kind IN ('Create','Announce','Update')", object); err != nil {
+		return err
+	}
 	if _, err := t.ExecContext(ctx, "UPDATE objects SET state='withdrawn',updated=? WHERE id=?", now(), object); err != nil {
 		return err
 	}
-	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='object withdrawn' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE object_ref=? AND kind='Announce')", now(), object); err != nil {
+	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='object withdrawn' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE object_ref=? AND kind IN ('Announce','Create','Update'))", now(), object); err != nil {
 		return err
 	}
 	rows, err := t.QueryContext(ctx, `SELECT DISTINCT x.id,x.body,m.actor,m.host,m.inbox,m.follow_id,m.target,m.state
 FROM messages x JOIN deliveries d ON d.message_id=x.id JOIN members m ON m.actor=d.recipient
-WHERE x.object_ref=? AND x.kind='Announce' AND m.state='approved' ORDER BY x.id,m.actor`, object)
+WHERE x.object_ref=? AND x.kind='Announce' AND x.mode='reference' AND m.state='approved' ORDER BY x.id,m.actor`, object)
 	if err != nil {
 		return err
 	}
@@ -226,7 +232,7 @@ WHERE x.object_ref=? AND x.kind='Announce' AND m.state='approved' ORDER BY x.id,
 		if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,object_ref,created) VALUES(?,'Undo',?,?,?) ON CONFLICT(id) DO NOTHING", id, body, object, now()); err != nil {
 			return err
 		}
-		if err := insertDelivery(ctx, t, id, u.member); err != nil {
+		if _, err := t.ExecContext(ctx, "INSERT OR IGNORE INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated) VALUES(?,?,?,?,?,?,?)", Hash(id, u.member.Actor, u.member.FollowID), id, u.member.Actor, u.member.FollowID, u.member.Inbox, now(), now()); err != nil {
 			return err
 		}
 	}

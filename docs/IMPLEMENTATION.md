@@ -14,6 +14,11 @@ SQLite remains authoritative. Acknowledgement follows commit. mkq v1.6.0 stays p
 
 ## Current execution
 
+- Activity lifecycle extension: schema v8, independently verified RSA2017/eddsa-jcs-2022 originals, shared byte-preserving public bodies, actor-scoped Delete/Undo tombstones, public source-version ordering, per-boost cancellation and persistent recipients. Existing mkq/EnqueueBatch and delivery generations remain unchanged.
+- Non-public originals are not retained. Missing-version public Updates and Update-before-Create are metadata-only. Unsupported/invalid original signatures never fall back; temporary key-fetch failures return 503. Original retention defaults to 24 hours (1..168 configurable), bounded by signature expiry. See LIFECYCLE.md for supported profiles and migration/rollback.
+- Added authenticated lifecycle/mode/terminal aggregates and body byte usage without remote-application claims. Verification counters are process-local; delivery counters persist. The earlier v7-only/reference-only descriptions below are historical baseline evidence.
+- Current lifecycle checks passed: Windows 110 tests; Linux race with disposable Redis and opt-in recovery; verbose mkqadapter Redis tests; vet; govulncheck v1.10.0; Linux/FreeBSD amd64 CGO0 trimpath builds. Independent review and regressions fixed booster opt-out, Unicode signature ambiguity and the old-backup fixture. Actual federation interoperability and browser verification of new admin aggregates remain unperformed.
+
 - Added passing process-crash/stall tests and HTTP-success-before-commit crash tests. Linux backup/restore tests passed before later schema additions; rerun all checks for final source.
 - Added schema migrations through v7, connection-local PRAGMAs, OS advisory locks, stopped-service backup/restore with identity checks, generation-checked retry. Immutable terminal delivery events preserve historical failures across retry; backlog samples distinguish unknown from zero. Recipient identity is retained in terminal history for correct per-destination metrics.
 - Added duplicate-JSON rejection, public Update/Delete withdrawal and Undo announcements, server termination and per-user Block/Undo Block opt-out. Added a bounded RSA RFC 9421 request profile; round-trip/base tests exist; final full checks pending.

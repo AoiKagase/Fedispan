@@ -140,6 +140,9 @@ func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receipt
 	if terminalDays < 7 || receiptDays < terminalDays || limit < 1 || limit > 1000 {
 		return fmt.Errorf("invalid retention limits")
 	}
+	if err := s.CleanupOriginals(ctx, at); err != nil {
+		return err
+	}
 	for _, query := range []struct {
 		sql    string
 		before int64

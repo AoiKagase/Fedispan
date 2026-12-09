@@ -1,0 +1,63 @@
+# ActivityPub 上流調査と実機検証手順
+
+調査日: 2026-12-09。以下は取得時点の開発ブランチのソース調査であり、安定版の動作保証でも FediSpan との相互接続結果でもない。実サーバーへの接続、購読、投稿の反映は未実測。HTTP 202 とアプリケーション上の反映を分けて記録する。
+
+## 調査した版
+
+| 上流 | ブランチ | 調査時のコミット |
+| --- | --- | --- |
+| Mastodon | main | `bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f` |
+| Misskey | develop | `a999470c8a56211ab30434a229fa307630a9357b` |
+| Elythia | develop | `6e81f20efac6a76a9151c698a73964bcf1f29da7` |
+| Iceshrimp.NET | dev | `ef4e5d12e3cdc22d40e4ba15c0d805cdfab5ef9c` |
+| Akkoma | develop | `3e9ad30e1e769f26e2898c93c0df608b8af3c686` |
+| Pleroma | 未取得 | 正規サイトのソース/API取得が404。Akkomaを代用しない |
+| noellabo/pub-relay | main | `f40750e2b061b12d9f791a3ed03371c97e43ce9e` |
+| yukimochi/Activity-Relay | master | `204ffcadc8fba26460b5d8f3574ac3a5016e0f53` |
+
+GitHub API の既定ブランチ先頭と Forgejo の branches API の commit.id を取得。Iceshrimp.NET/Akkoma の raw URL はHTML等を返したため、正規 Forgejo contents API の base64 本文を読んだ。個別実測時にはインストールした版のコミット、設定、署名方式を別途記録する。
+
+## 原文転送・証明・変更通知の比較
+
+| 上流 | 原文転送・署名のソース上の事実 | Announce / Update / Delete / Undo の注意点 |
+| --- | --- | --- |
+| Mastodon | HTTP署名者とactorが異なる場合、LD署名とFEP-8b32 proofを検証して原actorを決定。認証できないactorのままdispatchしない。`RsaSignature2017`、`eddsa-jcs-2022`、`mldsa44-jcs-2024`の実装がある。[受信処理](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/services/activitypub/process_activity_service.rb)、[LD署名](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/lib/activitypub/linked_data_signature.rb)、[Object Integrity Proof](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/lib/activitypub/object_integrity_proof.rb) | relayからのAnnounceでは対象statusを解決した後、relayによるboostを作成せず終了する。対象URIのAnnounceを受け取っただけで編集・削除・boost取消が適用されるとは言えない。[Announce](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/lib/activitypub/activity/announce.rb) |
+| Misskey | HTTP検証失敗またはactor不一致時にLD署名分岐へ進み、`RsaSignature2017`以外を明示的に拒否。検証用JSON-LDをcompactする。FEP-8b32 proofの同等対応は今回確認していない。[InboxProcessorService](https://github.com/misskey-dev/misskey/blob/a999470c8a56211ab30434a229fa307630a9357b/packages/backend/src/queue/processors/InboxProcessorService.ts) | Create/Delete/Update/Announce/Undoの個別dispatchが存在する。dispatchの存在とrelay経由での更新反映は別の確認事項。[ApInboxService](https://github.com/misskey-dev/misskey/blob/a999470c8a56211ab30434a229fa307630a9357b/packages/backend/src/core/activitypub/ApInboxService.ts) |
+| Elythia | `LDSignatureVerifier`はRsaSignature2017を検証し、検証済みcompact本文とcreatorを返す。署名付き文書はその本文を処理する設計。署名の鮮度制限もある。relay送信へのLD署名は依存部品が配線された場合に有効。[検証器](https://github.com/elythia-network/elythia/blob/6e81f20efac6a76a9151c698a73964bcf1f29da7/internal/core/federation/ld_signature_verifier.go)、[relay service](https://github.com/elythia-network/elythia/blob/6e81f20efac6a76a9151c698a73964bcf1f29da7/internal/core/relay/relay.go) | relay actor判定の専用hookをAnnounce処理に持つ。受信処理に変更通知の経路があっても、relay出力がそれを運ぶかは実測対象。[processor](https://github.com/elythia-network/elythia/blob/6e81f20efac6a76a9151c698a73964bcf1f29da7/internal/core/federation/processor.go) |
+| Iceshrimp.NET | InboxValidationMiddlewareでHTTP署名を検証し、解決した署名者を後段へ渡す。このファイルだけでは原文のLD署名/proof対応を確定できないため未確認とする。[middleware](https://iceshrimp.dev/iceshrimp/Iceshrimp.NET/src/commit/ef4e5d12e3cdc22d40e4ba15c0d805cdfab5ef9c/Iceshrimp.Backend/Core/Middleware/InboxValidationMiddleware.cs) | Announceは対象Noteを解決し、`IsRelayActor`ならrenoteを作らず終了。Undo(Announce)は専用取消、Update/Deleteも個別handlerがある。[ActivityHandlerService](https://iceshrimp.dev/iceshrimp/Iceshrimp.NET/src/commit/ef4e5d12e3cdc22d40e4ba15c0d805cdfab5ef9c/Iceshrimp.Backend/Core/Federation/ActivityPub/ActivityHandlerService.cs) |
+| Pleroma | [正規ソース](https://git.pleroma.social/pleroma/pleroma)の取得失敗。現行版の署名・relay契約は未確認。 | Akkomaから推測しない。全項目を実測待ちとする。 |
+| Akkoma | HTTP署名者のap_idとpayload actorが一致しない場合、MappedSignatureToIdentityPlugはvalid_signatureをfalseにする。原文をrelay HTTP署名だけで再送する方式との互換性を仮定しない。[identity plug](https://akkoma.dev/AkkomaGang/akkoma/src/commit/3e9ad30e1e769f26e2898c93c0df608b8af3c686/lib/pleroma/web/plugs/mapped_signature_to_identity_plug.ex) | relay.publishは公開CreateをCommonAPI.repeatへ渡し、それ以外はNot implementedを返す。relay経路で編集・削除が自動伝播すると判断できない。[relay.ex](https://akkoma.dev/AkkomaGang/akkoma/src/commit/3e9ad30e1e769f26e2898c93c0df608b8af3c686/lib/pleroma/web/activity_pub/relay.ex) |
+| pub-relay | `signature`の存在を判定し、公開Create/Announceなら受信本文を転送する。存在判定は暗号学的なLD署名検証ではない。署名なしCreate/Announceはobject IDを使ったrelay自身のAnnounceへ進む。[activity.cr](https://github.com/noellabo/pub-relay/blob/f40750e2b061b12d9f791a3ed03371c97e43ce9e/src/activity.cr)、[inbox](https://github.com/noellabo/pub-relay/blob/f40750e2b061b12d9f791a3ed03371c97e43ce9e/src/web_server/inbox_handler.cr) | 公開Update/Delete/Undo/Move/Like/Add/Removeも原文転送の対象。publishedなし、30分より古いactivityや既知IDは早期終了する。[送信管理](https://github.com/noellabo/pub-relay/blob/f40750e2b061b12d9f791a3ed03371c97e43ce9e/src/subscription_manager/subscription_manager.cr) |
+| Activity-Relay | 公開Create/Update/Delete/Moveをsubscriberへ原文配送。followerにはinner object IDを参照するrelay Announceを生成。HTTP Digest/RSA署名の検証はあるが、これを原actorのLD署名/proof検証と同一視しない。[handle](https://github.com/yukimochi/Activity-Relay/blob/204ffcadc8fba26460b5d8f3574ac3a5016e0f53/api/handle.go)、[decode](https://github.com/yukimochi/Activity-Relay/blob/204ffcadc8fba26460b5d8f3574ac3a5016e0f53/api/decode.go) | LitePub Announceのstring objectを取得し、取得したactivity IDをAnnounceする。UndoはFollow取消だけを扱い、Undo(Announce)を中継する経路はこのhandlerにない。[resolver](https://github.com/yukimochi/Activity-Relay/blob/204ffcadc8fba26460b5d8f3574ac3a5016e0f53/api/resolver.go) |
+
+## 購読契約とWebFinger
+
+Mastodonの現行Relayモデルはacct入力とbidirectionalを持ち、送信FollowのobjectはPublic collection。actorの`webfinger`属性を優先し、必要時にWebFingerのsubjectとself linkを照合する。FediSpanの正規ハンドルと互換エイリアスの応答だけで購読完了としない。[Relay model](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/models/relay.rb)、[Follow serializer](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/serializers/activitypub/relay/follow_serializer.rb)、[actor resolution](https://github.com/mastodon/mastodon/blob/bc9fbd587f2f7052a2c3b8600cf42ea9ce70c96f/app/services/activitypub/process_account_service.rb)。
+
+Misskey/Elythia/Iceshrimp.NETはrelay専用system actorからFollowし、登録済みrelayとの対応を確認してAcceptを処理する。解除はUndo(Follow)。Akkomaはrelay actorから相手actorへのFollowを使用する。pub-relayとActivity-RelayにはPublic購読とactor宛購読の分岐があるため、Follow object、Accept object、相互Followの有無をそれぞれ保存して比較する。[Misskey RelayService](https://github.com/misskey-dev/misskey/blob/a999470c8a56211ab30434a229fa307630a9357b/packages/backend/src/core/RelayService.ts)、[Iceshrimp.NET RelayService](https://iceshrimp.dev/iceshrimp/Iceshrimp.NET/src/commit/ef4e5d12e3cdc22d40e4ba15c0d805cdfab5ef9c/Iceshrimp.Backend/Core/Services/RelayService.cs)。
+
+## 厳格ポリシー
+
+FediSpanでは、無効または未対応の原文証明を拒否し、署名を削除して弱い経路へ切り替えない。HTTP署名によるrelayの認証と、転送本文の原actorの認証を分ける。FEP-8b32の後方互換規定は既存LD署名を外す余地を認めるが、本プロジェクトの拒否ポリシーの緩和を要求するものではない。[FEP-8b32](https://codeberg.org/fediverse/fep/src/branch/main/fep/8b32/fep-8b32.md)、[Mastodon security](https://docs.joinmastodon.org/spec/security/)。
+
+原文転送では署名・proofの対象本文を保持する。relay自身のAnnounceを作る場合は、原文が検証済みでもUpdate/Delete/UndoをAnnounceへ置換して意味が保存されるとは限らない。relay生成Announceは再relayしない。新しい署名方式への対応は固定コンテキスト、鍵所有関係、改竄・未知型・原actor不一致・リプレイの否定テストと同時に追加する。
+
+## 六実装の再現手順（すべて未実施）
+
+Mastodon → Misskey → Elythia → Iceshrimp.NET → Pleroma → Akkomaの順に、各実装について以下の5段階を反復する。公開HTTPS、DNS、テスト用actorのみを使い、実在アカウント・鍵・本文を成果物へ含めない。送信元Aと受信先Bの間に直接Followがない構成とし、relay以外の配送経路による偽陽性を除く。各確認期限は通常60秒、非同期ジョブが残る場合は最大300秒とし、期限超過を失敗として記録する。
+
+1. **参加**: 両サーバーの管理画面からFediSpanを登録。Mastodonはまず`handler@relay.example`による探索、必要な画面では公開relay inbox URLを使う。他実装は管理画面のrelay登録欄に同URLを指定する。WebFinger、actor GET、Follow/Accept、必要なら相互Followを捕捉し、両管理画面とFediSpanの参加状態が有効になることを確認。ID・actor・objectの対応まで照合する。HTTP 202だけでは成功にしない。
+2. **公開投稿とboost**: Aで識別可能な架空本文`relay-check-v1`を公開投稿。Bの連合タイムラインとBのオブジェクト取得/APIで同一URI・作者・本文を確認。Bから検索して新規取得する前に自動到着を確認する。続けてAの別actorから公開boostし、Bでboostのactorと対象が一致し、relay actorによる偽boostが増えないこと、ループ配送が発生しないことを確認する。
+3. **編集と取消**: 同一投稿を`relay-check-v2`へ編集。受信Update、FediSpanの配送結果、Bの同一URIの本文・編集時刻を確認する。次にboostを取消し、Undo(Announce)の受信とBのboost消失を確認する。元投稿が残ることも確認。各段階でHTTP結果と実際の状態を別欄に記録する。
+4. **削除と公開範囲**: 投稿を削除し、DeleteがBで同じ対象へ適用されることを確認。別の公開投稿で、上流が公開範囲変更を提供するなら公開から限定公開へ変更し、以降のrelay配送停止と上流仕様に従った既存コピーの扱いを確認。機能がない場合は「非対応」と記録し、削除後の限定公開新規投稿で代替。初めから限定公開・directの投稿は配送されないことも確認する。
+5. **退会と拒否**: 管理画面からrelay解除し、Undo(Follow)と双方の無効状態を確認。新規公開投稿が届かないこと、解除前に待機中だった配送も直前再検証で止まることを確認する。再参加後はBlock/opt-outによる配送停止、無効proof・未知proof型・原actor不一致の拒否を確認し、弱い署名への切替なしを記録する。
+
+pub-relayとActivity-Relayは別relayとして同じA/B構成へ差し替え、同じ5段階を行う。成功・失敗をFediSpanへ転用しない。Pleroma/Akkomaの操作は各導入版の管理画面または同梱relay管理タスクのhelpで確認し、別実装のコマンドを流用しない。
+
+### 記録用テンプレート
+
+| 実装・版 / ケース | 入力activityと署名方式 | relay受信 / 配送HTTP | Bの実際の状態・確認時刻 | 判定 |
+| --- | --- | --- | --- | --- |
+| `<SOFTWARE>@<COMMIT>` / `<CASE>` | `<TYPE>`, `<ORIGINAL_AUTH>` | `<INBOUND_STATUS>`, `<OUTBOUND_STATUS>` | `<OBSERVED_EFFECT>`, `<UTC_TIME>` | 未実施 / 成功 / 失敗 / 非対応 |
+
+本文や実環境URLを保存する代わりに架空の論理IDで関連付ける。診断用の実ID・認証情報は管理対象外の検証環境に保持し、公開成果物には含めない。必要な根拠は、サーバー別の参加状態、原activityと変換後activityの型、署名方式、HTTP結果、リモートDB/API/画面で観測した効果、配送件数、再試行・重複の有無。実測が終わるまでREADME/VALIDATIONの実サーバー互換状態は未確認のままとする。

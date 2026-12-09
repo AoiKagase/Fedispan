@@ -34,20 +34,22 @@ type PublicData struct {
 }
 type page struct {
 	PublicData
-	Base, Handle, CSRF, View, Error, Action, Argument, Generation string
-	Admin, Login, Confirm, Enabled                                bool
-	Stats                                                         map[string]int
-	Oldest                                                        int64
-	Members                                                       []store.Member
-	Deliveries                                                    []store.DeliverySummary
-	Listing                                                       map[string]bool
-	Scale                                                         int
-	GlobalScale, TotalSent, TotalFailed                           int
-	SentPoints, FailedPoints                                      string
-	ReceivedPoints                                                string
-	ReceiveScale, QueueScale                                      int
-	LatencyScale                                                  float64
-	PendingSegments, QueuedSegments, LatencySegments              []string
+	Base, Handle, CSRF, View, Error, Action, Argument, Generation        string
+	Admin, Login, Confirm, Enabled                                       bool
+	Stats                                                                map[string]int
+	Lifecycle                                                            map[string]int64
+	OriginalVerified, OriginalInvalid, OriginalUnsupported, LoopRejected uint64
+	Oldest                                                               int64
+	Members                                                              []store.Member
+	Deliveries                                                           []store.DeliverySummary
+	Listing                                                              map[string]bool
+	Scale                                                                int
+	GlobalScale, TotalSent, TotalFailed                                  int
+	SentPoints, FailedPoints                                             string
+	ReceivedPoints                                                       string
+	ReceiveScale, QueueScale                                             int
+	LatencyScale                                                         float64
+	PendingSegments, QueuedSegments, LatencySegments                     []string
 }
 type server struct {
 	s        *store.Store
@@ -76,7 +78,7 @@ func New(s *store.Store, base string, allowed map[string]bool, ready func(contex
 			return "?"
 		}
 		return strings.ToUpper(string(r[0]))
-	}, "timestamp": func(n int64) string { return time.Unix(n, 0).UTC().Format("15:04") }, "inc": func(n int) int { return n + 1 }}).ParseFS(assets, "assets/page.html")
+	}, "timestamp": func(n int64) string { return time.Unix(n, 0).UTC().Format("15:04") }, "inc": func(n int) int { return n + 1 }}).ParseFS(assets, "assets/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -349,6 +351,13 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			p.Oldest, err = v.s.OldestOutstanding(ctx)
 		}
+		if err == nil {
+			p.Lifecycle, err = v.s.AggregateLifecycle(ctx)
+		}
+		p.OriginalVerified = telemetry.OriginalVerified.Load()
+		p.OriginalInvalid = telemetry.OriginalInvalid.Load()
+		p.OriginalUnsupported = telemetry.OriginalUnsupported.Load()
+		p.LoopRejected = telemetry.LifecycleLoop.Load()
 	default:
 		http.NotFound(w, r)
 		return
@@ -438,6 +447,11 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "metrics unavailable", 503)
 		return
 	}
+	lifecycle, err := v.s.AggregateLifecycle(ctx)
+	if err != nil {
+		http.Error(w, "metrics unavailable", 503)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	fmt.Fprintln(w, "# TYPE fedispan_deliveries gauge")
 	for _, state := range []string{"pending", "queued", "sent", "dead", "cancelled"} {
@@ -445,5 +459,8 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintln(w, "# TYPE fedispan_oldest_outstanding_seconds gauge")
 	fmt.Fprintf(w, "fedispan_oldest_outstanding_seconds %d\n", age)
+	for name, count := range lifecycle {
+		fmt.Fprintf(w, "fedispan_lifecycle_%s %d\n", name, count)
+	}
 	telemetry.Write(w)
 }

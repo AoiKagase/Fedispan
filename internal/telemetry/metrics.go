@@ -46,4 +46,8 @@ func Write(w io.Writer) {
 	DeliveryDuration.Write(w, "fedispan_delivery_attempt_seconds")
 	fmt.Fprintln(w, "# TYPE fedispan_enqueue_item_errors_total counter")
 	fmt.Fprintf(w, "fedispan_enqueue_item_errors_total %d\n", EnqueueErrors.Load())
+	fmt.Fprintf(w, "fedispan_original_verification_total{result=\"verified\"} %d\n", OriginalVerified.Load())
+	fmt.Fprintf(w, "fedispan_original_verification_total{result=\"invalid\"} %d\n", OriginalInvalid.Load())
+	fmt.Fprintf(w, "fedispan_original_verification_total{result=\"unsupported\"} %d\n", OriginalUnsupported.Load())
+	fmt.Fprintf(w, "fedispan_relay_loop_rejected_total %d\n", LifecycleLoop.Load())
 }

@@ -45,6 +45,8 @@ HTTPS Inbox
 
 ## 互換性の境界
 
+以下の参照方式限定の説明は従来の境界です。現行実装は [LIFECYCLE.md](LIFECYCLE.md) のハイブリッド配送・署名限定プロファイル・schema v8を適用します。既存のHTTP署名・SSRF・公開範囲・mkq契約は維持し、検証済み公開原本だけを一時共有保存します。一般ユーザーAnnounce、Undo Announce、著者別Tombstone、元Activityと自前Announceの対応、時刻順Updateを追加しました。未対応原本署名は拒否し、署名なし処理へ降格しません。
+
 新規公開投稿は本人署名・同一Actorホストの鍵/inbox・明示PublicのCreate/Noteに限定する。フォロワー限定・未収載・bto/bccを新規中継しない。FollowはPublicまたはrelay actor宛てのService/Applicationのみ、招待と管理者承認を必須とする。一般Announceの受信と投稿本文の再送は行わない。
 
 Updateは既存オブジェクトの記録済み著者と参加世代を照合する。公開の編集は新しい参照Announce、Delete/非公開化は非終端配送の取消と元AnnounceのUndoを同一トランザクションで作る。Undoは元Announceの公開範囲を維持し、共有本文を全配送先へ送る。取消済みオブジェクトは遅延Createや手動retryで復活させない。取り消したAnnounceは公開GETにも返さない。旧データに著者記録がない場合、同一ホストという理由だけで編集・削除権限を推測しない。

@@ -1,0 +1,296 @@
+package relay
+
+import (
+	"context"
+	"crypto/rsa"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"example.com/fedispan/internal/federation"
+	"example.com/fedispan/internal/store"
+	"example.com/fedispan/internal/telemetry"
+)
+
+func lifecycleKind(kind string) bool {
+	switch kind {
+	case "Create", "Announce", "Update", "Delete", "Undo":
+		return true
+	}
+	return false
+}
+
+// authenticateTransport deliberately verifies the HTTP sender independently of
+// the activity author. Only a valid embedded author proof permits delegation.
+func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body []byte, localHost string) (federation.RemoteActor, *rsa.PublicKey, string, error) {
+	keyID, err := federation.Preflight(r, body, time.Now())
+	if err != nil {
+		return federation.RemoteActor{}, nil, "", err
+	}
+	parts := strings.SplitN(keyID, "#", 2)
+	if len(parts) != 2 || parts[1] == "" || federation.Host(parts[0]) == "" {
+		return federation.RemoteActor{}, nil, "", store.ErrForbidden
+	}
+	host := federation.Host(parts[0])
+	if host == localHost || !a.Allowed[host] {
+		return federation.RemoteActor{}, nil, "", store.ErrForbidden
+	}
+	remote, key, err := federation.FetchActorWithFormat(ctx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
+	if err != nil {
+		return remote, nil, "", errTransportUnavailable
+	}
+	if err = federation.Verify(r, body, keyID, key, time.Now()); err != nil {
+		return remote, nil, "", err
+	}
+	return remote, key, host, nil
+}
+
+func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federation.Activity, body []byte, localHost string) {
+	if federation.Host(act.Actor) == localHost {
+		telemetry.LifecycleLoop.Add(1)
+		http.Error(w, "local actor cannot be relayed", 403)
+		return
+	}
+	switch act.Type {
+	case "Follow", "Block", "Create", "Announce", "Update", "Delete", "Undo":
+	default:
+		http.Error(w, "activity unsupported", 422)
+		return
+	}
+	// Retain cheap public-envelope rejection before any network or cryptography.
+	if act.Type == "Announce" {
+		if _, _, err := act.AnnouncedObject(); err != nil {
+			http.Error(w, "not an explicit public Announce", 422)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	remote, _, host, err := a.authenticateTransport(ctx, r, body, localHost)
+	if err != nil {
+		code := 401
+		if errors.Is(err, store.ErrForbidden) {
+			code = 403
+		}
+		if errors.Is(err, errTransportUnavailable) {
+			code = 503
+		}
+		http.Error(w, "transport authentication failed", code)
+		return
+	}
+	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: a.keyID(), Key: a.Key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
+	if err != nil {
+		if errors.Is(err, federation.ErrOriginalUnavailable) {
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "original verification temporarily unavailable", 503)
+			return
+		}
+		code := 401
+		if errors.Is(err, federation.ErrOriginalUnsupported) {
+			telemetry.OriginalUnsupported.Add(1)
+			code = 422
+		} else {
+			telemetry.OriginalInvalid.Add(1)
+		}
+		http.Error(w, "original signature rejected", code)
+		return
+	}
+	if verification.Status == "verified" {
+		telemetry.OriginalVerified.Add(1)
+	}
+	if remote.ID != act.Actor && (verification.Status != "verified" || !lifecycleKind(act.Type)) {
+		http.Error(w, "original actor not authenticated", 401)
+		return
+	}
+	if lifecycleKind(act.Type) && act.Type != "Undo" {
+		err = a.receiveLifecycle(ctx, act, body, host, remote, verification)
+	} else {
+		err = a.receiveControl(ctx, act, body, host, remote, verification)
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrForbidden):
+			http.Error(w, "activity not authorized or public", 403)
+		case errors.Is(err, store.ErrConflict):
+			http.Error(w, "activity conflicts with recorded state", 409)
+		case errors.Is(err, errInvalidActivity):
+			http.Error(w, "invalid activity object", 422)
+		default:
+			slog.Warn("inbox persistence or resolution failed")
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "unable to process activity", 503)
+		}
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+var errInvalidActivity = errors.New("invalid activity")
+var errTransportUnavailable = errors.New("transport actor unavailable")
+
+func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+	c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: act.Type, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
+	var n federation.Note
+	var err error
+	switch act.Type {
+	case "Create":
+		n, err = act.PublicNote()
+		if err != nil {
+			return errInvalidActivity
+		}
+		c.Public = true
+		c.Object = n.ID
+		c.Author = act.Actor
+	case "Announce":
+		id, _, e := act.AnnouncedObject()
+		if e != nil {
+			return errInvalidActivity
+		}
+		// Service/Application actors are not user boosts. Forwarded original
+		// activities retain receipt IDs, which bound duplicates between relays.
+		kind := remote.Type
+		if remote.ID != act.Actor {
+			doc, e := federation.FetchDocument(ctx, a.HTTP, act.Actor, a.keyID(), a.Key, a.SignatureFormat)
+			if e != nil {
+				return e
+			}
+			var original struct{ ID, Type string }
+			if json.Unmarshal(doc, &original) != nil || original.ID != act.Actor {
+				return errInvalidActivity
+			}
+			kind = original.Type
+		}
+		if kind == "Service" || kind == "Application" {
+			telemetry.LifecycleLoop.Add(1)
+			return store.ErrForbidden
+		}
+		n, err = federation.FetchPublicNote(ctx, a.HTTP, id, a.keyID(), a.Key, a.SignatureFormat)
+		if err != nil {
+			return store.ErrForbidden
+		}
+		c.Object = id
+		c.Author = n.AttributedTo[0]
+		c.Public = true
+	case "Update":
+		n, c.Public, err = act.ChangedNote()
+		if err != nil {
+			return errInvalidActivity
+		}
+		c.Object = n.ID
+		c.Author = act.Actor
+	case "Delete":
+		c.Object, err = act.DeletedObject()
+		if err != nil {
+			return errInvalidActivity
+		}
+		c.Author = act.Actor
+		c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeControlObject(act.Object, "Tombstone")
+	default:
+		return errInvalidActivity
+	}
+	if act.Type == "Create" || act.Type == "Update" {
+		c.Version, err = n.Version()
+		if err != nil || c.Version.After(time.Now().Add(5*time.Minute)) {
+			return errInvalidActivity
+		}
+	}
+	if v.Status == "verified" && c.Public {
+		c.Mode = "original"
+		c.Body = body
+		c.Expires = v.Expires
+	}
+	return a.Store.Ingest(ctx, c)
+}
+
+// Delete and Undo can be non-public control notifications. In that case only
+// metadata/cancellation is accepted. Do not retain arbitrary embedded content.
+func safeControlObject(raw json.RawMessage, kind string) bool {
+	var id string
+	if json.Unmarshal(raw, &id) == nil {
+		return federation.Host(id) != ""
+	}
+	var value map[string]json.RawMessage
+	if json.Unmarshal(raw, &value) != nil {
+		return false
+	}
+	allowed := map[string]bool{"id": true, "type": true, "formerType": true, "deleted": true}
+	if kind == "Announce" {
+		allowed = map[string]bool{"@context": true, "id": true, "type": true, "actor": true, "object": true, "to": true, "cc": true, "published": true, "signature": true, "proof": true}
+	}
+	for k := range value {
+		if !allowed[k] {
+			return false
+		}
+	}
+	if kind == "Announce" {
+		if audience, present := value["to"]; present {
+			var to federation.IRIs
+			if json.Unmarshal(audience, &to) != nil || !to.Has(federation.Public) {
+				return false
+			}
+		}
+		var target string
+		if json.Unmarshal(value["object"], &target) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+	switch act.Type {
+	case "Follow", "Block":
+		target, err := act.FollowTarget()
+		if err != nil {
+			return errInvalidActivity
+		}
+		if act.Type == "Block" {
+			if target != a.actor() {
+				return errInvalidActivity
+			}
+			return a.Store.Block(ctx, act.ID, act.Actor)
+		}
+		if target != a.actor() && target != federation.Public {
+			return errInvalidActivity
+		}
+		if remote.Type != "Service" && remote.Type != "Application" {
+			return errInvalidActivity
+		}
+		return a.Store.Subscribe(ctx, store.Member{Actor: act.Actor, Host: host, Inbox: remote.Inbox, FollowID: act.ID, Target: target}, a.AutoApprove)
+	case "Undo":
+		id, target, err := act.UndoReference()
+		if err != nil {
+			return errInvalidActivity
+		}
+		if target != nil && (target.Type == "Follow" || target.Type == "Block") {
+			object, e := target.FollowTarget()
+			if e != nil || object != a.actor() && (target.Type != "Follow" || object != federation.Public) {
+				return errInvalidActivity
+			}
+			if target.Type == "Block" {
+				return a.Store.UndoBlock(ctx, act.ID, act.Actor, id)
+			}
+			return a.Store.Undo(ctx, act.ID, act.Actor, id, object)
+		}
+		known, err := a.Store.KnownAnnounce(ctx, id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && known.Actor != act.Actor {
+			return store.ErrForbidden
+		}
+		c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: "Undo", Target: id, Object: known.Object, Author: known.Author, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
+		if v.Status == "verified" && act.To.Has(federation.Public) && safeControlObject(act.Object, "Announce") {
+			c.Mode = "original"
+			c.Public = true
+			c.Body = body
+			c.Expires = v.Expires
+		}
+		return a.Store.Ingest(ctx, c)
+	}
+	return errInvalidActivity
+}

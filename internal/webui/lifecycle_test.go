@@ -1,0 +1,59 @@
+package webui
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"example.com/fedispan/internal/store"
+)
+
+func TestLifecycleOverviewAndMetricsRequireAuthentication(t *testing.T) {
+	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "ledger.sqlite3"), "https://relay.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	password := "fictitious-test-password-only"
+	hash, err := PasswordHash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(s, "https://relay.example", nil, nil, hash, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin", "/admin/metrics"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "https://relay.example"+path, nil))
+		if w.Code != 303 {
+			t.Fatal("aggregate authentication missing", w.Code)
+		}
+	}
+	form := url.Values{"password": {password}}
+	r := httptest.NewRequest("POST", "https://relay.example/admin/login", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "https://relay.example")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	cookies := w.Result().Cookies()
+	if w.Code != 303 || len(cookies) != 1 {
+		t.Fatal("login", w.Code)
+	}
+	for _, tc := range []struct{ path, expected string }{{"/admin", "ライフサイクル"}, {"/admin/metrics", "fedispan_lifecycle_received_create 0"}} {
+		r = httptest.NewRequest("GET", "https://relay.example"+tc.path, nil)
+		r.AddCookie(cookies[0])
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), tc.expected) {
+			t.Fatalf("%s lacks aggregate: %d", tc.path, w.Code)
+		}
+		if strings.Contains(w.Body.String(), "proofValue") || strings.Contains(w.Body.String(), "publicKeyPem") {
+			t.Fatal("signature material exposed")
+		}
+	}
+}

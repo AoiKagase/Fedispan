@@ -1,0 +1,14 @@
+{{define "lifecycle"}}
+<section class="section"><h2>ライフサイクル</h2>
+<p class="fine muted">配送はHTTP 2xxの受信記録です。相手側での投稿・編集・削除の反映は未確認です。</p>
+<div class="overflow"><table><thead><tr><th>Activity</th><th>受理</th><th>HTTP配送</th><th>終端失敗</th></tr></thead><tbody>
+<tr><td>Create</td><td>{{index .Lifecycle "received_create"}}</td><td>{{index .Lifecycle "sent_create"}}</td><td>{{index .Lifecycle "dead_create"}}</td></tr>
+<tr><td>Announce</td><td>{{index .Lifecycle "received_announce"}}</td><td>{{index .Lifecycle "sent_announce"}}</td><td>{{index .Lifecycle "dead_announce"}}</td></tr>
+<tr><td>Update</td><td>{{index .Lifecycle "received_update"}}</td><td>{{index .Lifecycle "sent_update"}}</td><td>{{index .Lifecycle "dead_update"}}</td></tr>
+<tr><td>Delete</td><td>{{index .Lifecycle "received_delete"}}</td><td>{{index .Lifecycle "sent_delete"}}</td><td>{{index .Lifecycle "dead_delete"}}</td></tr>
+<tr><td>Undo Announce</td><td>{{index .Lifecycle "received_undo"}}</td><td>{{index .Lifecycle "sent_undo"}}</td><td>{{index .Lifecycle "dead_undo"}}</td></tr>
+</tbody></table></div>
+<div class="summary"><p>原本のHTTP配送<strong>{{index .Lifecycle "original_sent"}}</strong></p><p>参照方式のHTTP配送<strong>{{index .Lifecycle "reference_sent"}}</strong></p><p>Tombstone<strong>{{index .Lifecycle "tombstones"}}</strong></p><p>保持原本<strong>{{index .Lifecycle "original_bodies_bytes"}} B</strong></p></div>
+<p class="fine muted">署名検証（プロセス起動後）：成功 {{.OriginalVerified}} · 不正 {{.OriginalInvalid}} · 未対応 {{.OriginalUnsupported}}。配送ループ拒否 {{.LoopRejected}}。送信先別のHTTPエラーは配送一覧で確認できます。</p>
+</section>
+{{end}}

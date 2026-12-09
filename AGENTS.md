@@ -21,4 +21,7 @@ Go製ActivityPubリレーを段階的に完成させる。mkqを標準ジョブ�
 5. 管理画面（Go templates + embed）、監視、メンバー管理、ドメイン別サーキットブレーカー、バックプレッシャー、保持期間・SQLiteの移行/バックアップを実装。認証を必須にする。FreeBSD rc.d設定例の実動作を確認。
 
 ## 完了条件
+
+Activityライフサイクルの現行契約は `docs/LIFECYCLE.md`。原本転送は独立検証済みの公開Activityだけとし、不正・未対応原本署名を署名なし参照方式へ降格しない。非公開Update原文を保存・転送しない。Delete/Undo tombstoneはActor単位で管理し、著者とBoost実行者の権限を混同しない。原本はSQLiteに共有保存、Redisは配送ID・世代だけ。保持時間は `original_retention_hours`。Tombstone・著者・recipient履歴を本文の清掃と一緒に消さない。HTTP 2xxと相手側の編集・削除反映を区別する。
+
 変更にはテストを追加。コードフォーマット・エラー処理・コンテキストによるキャンセル・秘密情報を含まないログを徹底。署名検証や実サーバー互換を「確認済み」とするのは実測時のみ。未解決事項・設計変更・検証結果は `docs/VALIDATION.md` とREADMEへ追記。独立した本番用ジョブキューを追加しない。将来のバックエンド抽象化よりmkqの正しさと性能を優先。

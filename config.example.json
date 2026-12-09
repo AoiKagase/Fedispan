@@ -10,5 +10,6 @@
   "auto_approve": false,
   "signature_format": "legacy",
   "terminal_retention_days": 30,
-  "receipt_retention_days": 90
+  "receipt_retention_days": 90,
+  "original_retention_hours": 24
 }

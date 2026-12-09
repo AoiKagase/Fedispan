@@ -19,11 +19,13 @@ Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標�
 
 - Service Actor、WebFinger、NodeInfo、Inbox / Outbox、ヘルスチェック、Announce取得。
 - 招待ドメインのService/ApplicationによるFollow、管理者承認、Accept/Reject、Undo Follow、Block/opt-out。自動承認は無効。
-- 明示PublicのCreate/Noteを参照Announceとして配送。本人のUpdate/Delete・非公開化は未配送を取り消し、既存AnnounceのUndoを配送。投稿本文は保存しない。
-- Legacy RSA署名と限定したRFC 9421 RSAプロファイル、Digest・対象URI・鮮度・鍵所有関係の検証。HTTPS/SSRF防御、重複JSON拒否、サイズ制限を維持。
+- 明示PublicのCreate/Note・一般ユーザーのAnnounce、本人のUpdate/Delete・Undo Announceを処理。検証済み原本はJSONを変更せず転送し、原本署名なしは参照Announce等の限定処理。不正・未対応署名からのフォールバックは拒否。
+- Legacy/RFC 9421 HTTP署名、HTTPS/SSRF・Digest・重複JSON・サイズ制限を維持し、RsaSignature2017とFEP-8b32のeddsa-jcs-2022を限定プロファイルで検証。原本は公開ActivityだけSQLiteに共有保存し、既定24時間以内に消去。先行Delete/Undo、古いUpdate、個別Boost取消、非公開化、Block後の配送・再投入を制御。
 - SQLite配送台帳、世代付き再投入、mkq `EnqueueBatch`、Retry-After、並列上限、ドメイン別サーキットブレーカー、Drain、バックアップ／復元、認証付き管理画面と公開ステータス。Redisジョブは配送IDと世代だけ。
 
 ## 必要環境
+
+ライフサイクルの対応表・署名制限・SQLite v8移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、inline JSON-LD context・未知暗号スイート・DID鍵は未対応です。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
 
 Go 1.27.4以上（mkq v1.6.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
 

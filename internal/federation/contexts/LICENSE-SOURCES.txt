@@ -1,0 +1,29 @@
+Bundled JSON-LD contexts are unmodified public vocabulary documents.
+
+activitystreams.jsonld
+Source: https://www.w3.org/ns/activitystreams
+Project license: https://github.com/w3c/activitystreams/blob/main/LICENSE.md
+License: W3C Software and Document License (LICENSE-W3C-2023.txt).
+
+security-v1.jsonld
+Source: https://w3id.org/security/v1
+Project license: https://github.com/w3c-ccg/security-vocab/blob/main/LICENSE.md
+License: W3C Software and Document License for reports and Apache-2.0 for
+software, as reproduced in LICENSE-security-vocab.txt. The W3C license text
+is reproduced in LICENSE-W3C-2015.txt.
+
+identity-v1.jsonld
+Source: https://github.com/web-payments/web-payments.org/blob/master/contexts/identity-v1.jsonld
+Attribution: Created by the Web Payments Community Group.
+License declaration: https://github.com/web-payments/web-payments.org/blob/master/footer.inc
+License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+reproduced in LICENSE-CC-BY-4.0.txt. No changes were made.
+
+data-integrity-v2.jsonld
+Source: https://github.com/w3c/vc-data-integrity/blob/main/contexts/data-integrity/v2
+Project license: https://github.com/w3c/vc-data-integrity/blob/main/LICENSE.md
+License: W3C Software and Document License (LICENSE-W3C-2023.txt).
+
+The two Go canonicalization dependencies are Apache-2.0:
+https://github.com/piprate/json-gold/blob/v0.9.1/LICENSE
+https://github.com/cyberphone/json-canonicalization/blob/32a48195b9b2/LICENSE

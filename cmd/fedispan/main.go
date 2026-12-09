@@ -30,22 +30,23 @@ import (
 )
 
 type Config struct {
-	BaseURL               string   `json:"base_url"`
-	Listen                string   `json:"listen"`
-	DataDir               string   `json:"data_dir"`
-	RedisAddr             string   `json:"redis_addr"`
-	RedisPrefix           string   `json:"redis_prefix"`
-	Workers               int      `json:"workers"`
-	BatchSize             int      `json:"batch_size"`
-	AllowedHosts          []string `json:"allowed_hosts"`
-	AutoApprove           bool     `json:"auto_approve"`
-	TerminalRetentionDays int      `json:"terminal_retention_days"`
-	ReceiptRetentionDays  int      `json:"receipt_retention_days"`
-	SignatureFormat       string   `json:"signature_format"`
+	BaseURL                string   `json:"base_url"`
+	Listen                 string   `json:"listen"`
+	DataDir                string   `json:"data_dir"`
+	RedisAddr              string   `json:"redis_addr"`
+	RedisPrefix            string   `json:"redis_prefix"`
+	Workers                int      `json:"workers"`
+	BatchSize              int      `json:"batch_size"`
+	AllowedHosts           []string `json:"allowed_hosts"`
+	AutoApprove            bool     `json:"auto_approve"`
+	TerminalRetentionDays  int      `json:"terminal_retention_days"`
+	ReceiptRetentionDays   int      `json:"receipt_retention_days"`
+	SignatureFormat        string   `json:"signature_format"`
+	OriginalRetentionHours int      `json:"original_retention_hours"`
 }
 
 func load(path string) (Config, error) {
-	c := Config{Listen: "127.0.0.1:8080", DataDir: "./data", RedisAddr: "127.0.0.1:6379", RedisPrefix: "fedispan", Workers: 16, BatchSize: 64, TerminalRetentionDays: 30, ReceiptRetentionDays: 90}
+	c := Config{Listen: "127.0.0.1:8080", DataDir: "./data", RedisAddr: "127.0.0.1:6379", RedisPrefix: "fedispan", Workers: 16, BatchSize: 64, TerminalRetentionDays: 30, ReceiptRetentionDays: 90, OriginalRetentionHours: 24}
 	f, e := os.Open(path)
 	if e != nil {
 		return c, e
@@ -73,6 +74,9 @@ func load(path string) (Config, error) {
 	}
 	if c.SignatureFormat != "" && c.SignatureFormat != "legacy" && c.SignatureFormat != "rfc9421" {
 		return c, fmt.Errorf("invalid signature_format")
+	}
+	if c.OriginalRetentionHours < 1 || c.OriginalRetentionHours > 168 {
+		return c, fmt.Errorf("invalid original_retention_hours")
 	}
 	if c.AutoApprove {
 		return c, fmt.Errorf("administrator approval is required; auto_approve must be false")
@@ -296,6 +300,7 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	}
 	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
 	a.SignatureFormat = c.SignatureFormat
+	a.OriginalRetention = time.Duration(c.OriginalRetentionHours) * time.Hour
 	handler, e := webui.New(s, c.BaseURL, allowed, adapter.Ready, os.Getenv("FEDISPAN_ADMIN_PASSWORD_HASH"), a.Routes())
 	if e != nil {
 		return e

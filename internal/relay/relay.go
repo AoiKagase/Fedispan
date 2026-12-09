@@ -14,7 +14,6 @@ import (
 	"example.com/fedispan/internal/version"
 	"fmt"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -23,18 +22,19 @@ import (
 )
 
 type App struct {
-	Store           *store.Store
-	Base            string
-	Key             *rsa.PrivateKey
-	Allowed         map[string]bool
-	AutoApprove     bool
-	HTTP            *http.Client
-	incoming        chan struct{}
-	mu              sync.Mutex
-	busy            map[string]int
-	circuits        map[string]*circuit
-	SignatureFormat string
-	lineages        map[string]bool
+	Store             *store.Store
+	Base              string
+	Key               *rsa.PrivateKey
+	Allowed           map[string]bool
+	AutoApprove       bool
+	HTTP              *http.Client
+	incoming          chan struct{}
+	mu                sync.Mutex
+	busy              map[string]int
+	circuits          map[string]*circuit
+	SignatureFormat   string
+	OriginalRetention time.Duration
+	lineages          map[string]bool
 }
 
 func New(s *store.Store, base string, key *rsa.PrivateKey, allowed map[string]bool, auto bool) *App {
@@ -141,124 +141,7 @@ func (a *App) inbox(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid activity", 400)
 		return
 	}
-	host := federation.Host(act.Actor)
-	if host == u.Hostname() || !a.Allowed[host] {
-		http.Error(w, "host not invited", 403)
-		return
-	}
-	if act.Type != "Follow" && act.Type != "Undo" && act.Type != "Create" && act.Type != "Update" && act.Type != "Delete" && act.Type != "Block" {
-		http.Error(w, "activity not supported by prototype", 422)
-		return
-	}
-	var note federation.Note
-	var target string
-	var undo federation.Activity
-	var changedObject string
-	var publicUpdate bool
-	switch act.Type {
-	case "Update":
-		var changed federation.Note
-		changed, publicUpdate, e = act.ChangedNote()
-		changedObject = changed.ID
-		if e != nil {
-			http.Error(w, "invalid updated object", 422)
-			return
-		}
-	case "Delete":
-		changedObject, e = act.DeletedObject()
-		if e != nil {
-			http.Error(w, "invalid deleted object", 422)
-			return
-		}
-	case "Block":
-		target, e = act.FollowTarget()
-		if e != nil || target != a.actor() {
-			http.Error(w, "wrong block target", 422)
-			return
-		}
-	case "Create":
-		note, e = act.PublicNote()
-		if e != nil {
-			http.Error(w, "not an explicit public Note", 422)
-			return
-		}
-		ok, e := a.Store.ApprovedHost(r.Context(), host)
-		if e != nil {
-			http.Error(w, "database unavailable", 503)
-			return
-		}
-		if !ok {
-			http.Error(w, "host not approved", 403)
-			return
-		}
-	case "Follow":
-		target, e = act.FollowTarget()
-		if e != nil || target != a.actor() && target != federation.Public {
-			http.Error(w, "wrong follow target", 422)
-			return
-		}
-	case "Undo":
-		undo, e = federation.Parse(act.Object)
-		if e != nil || (undo.Type != "Follow" && undo.Type != "Block") || undo.Actor != act.Actor {
-			http.Error(w, "only embedded Undo Follow or Block supported", 422)
-			return
-		}
-		target, e = undo.FollowTarget()
-		if e != nil || target != a.actor() && (undo.Type != "Follow" || target != federation.Public) {
-			http.Error(w, "wrong undo target", 422)
-			return
-		}
-	}
-	keyID, e := federation.Preflight(r, body, time.Now())
-	if e != nil {
-		http.Error(w, "invalid signature envelope", 401)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
-	remote, key, e := federation.FetchActorWithFormat(ctx, a.HTTP, act.Actor, keyID, a.keyID(), a.Key, a.SignatureFormat)
-	if e != nil {
-		http.Error(w, "actor verification unavailable", 503)
-		return
-	}
-	if e = federation.Verify(r, body, keyID, key, time.Now()); e != nil {
-		http.Error(w, "bad signature", 401)
-		return
-	}
-	switch act.Type {
-	case "Update", "Delete":
-		e = a.Store.ChangeObject(ctx, store.ObjectChange{Activity: act.ID, Actor: act.Actor, Host: host, Object: changedObject, Kind: act.Type, Public: publicUpdate})
-	case "Block":
-		e = a.Store.Block(ctx, act.ID, act.Actor)
-	case "Follow":
-		if remote.Type != "Service" && remote.Type != "Application" {
-			http.Error(w, "instance service actor required", 422)
-			return
-		}
-		e = a.Store.Subscribe(ctx, store.Member{Actor: act.Actor, Host: host, Inbox: remote.Inbox, FollowID: act.ID, Target: target}, a.AutoApprove)
-	case "Undo":
-		if undo.Type == "Block" {
-			e = a.Store.UndoBlock(ctx, act.ID, act.Actor, undo.ID)
-		} else {
-			e = a.Store.Undo(ctx, act.ID, act.Actor, undo.ID, target)
-		}
-	case "Create":
-		e = a.Store.Publish(ctx, act.ID, act.Actor, host, note.ID)
-	}
-	if e != nil {
-		switch {
-		case errors.Is(e, store.ErrForbidden):
-			http.Error(w, "not approved", 403)
-		case errors.Is(e, store.ErrConflict):
-			http.Error(w, "conflict", 409)
-		default:
-			slog.Warn("inbox persistence failed")
-			w.Header().Set("Retry-After", "30")
-			http.Error(w, "unable to persist", 503)
-		}
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
+	a.acceptActivity(w, r, act, body, u.Hostname())
 }
 func (a *App) acquire(host string) bool {
 	a.mu.Lock()
@@ -291,7 +174,7 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if d.State != "pending" && d.State != "queued" {
 		return jobqueue.Outcome{}
 	}
-	if d.ObjectRef != "" && (d.Kind == "Announce" || d.Kind == "Undo") {
+	if d.ObjectRef != "" {
 		lineage := store.Hash(d.ObjectRef, d.Recipient)
 		if !a.acquireLineage(lineage) {
 			return jobqueue.Outcome{Delay: time.Second}
@@ -319,6 +202,9 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	}
 	if time.Now().Unix()-d.Created > int64((7*24*time.Hour)/time.Second) {
 		return terminal("dead", "delivery expired")
+	}
+	if d.Mode == "original" && (len(d.Body) == 0 || d.OriginalExpires <= time.Now().Unix()) {
+		return terminal("dead", "original expired or unavailable")
 	}
 	host := federation.Host(d.Inbox)
 	if host == "" || !a.Allowed[host] {

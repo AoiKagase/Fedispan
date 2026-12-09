@@ -54,6 +54,7 @@ type Activity struct {
 	Actor  string          `json:"actor"`
 	Object json.RawMessage `json:"object"`
 	To     IRIs            `json:"to"`
+	CC     IRIs            `json:"cc"`
 	Bto    IRIs            `json:"bto"`
 	Bcc    IRIs            `json:"bcc"`
 }
@@ -64,6 +65,67 @@ type Note struct {
 	To           IRIs   `json:"to"`
 	Bto          IRIs   `json:"bto"`
 	Bcc          IRIs   `json:"bcc"`
+	CC           IRIs   `json:"cc"`
+	Updated      string `json:"updated"`
+	Published    string `json:"published"`
+}
+
+func (n Note) ExplicitPublic() bool {
+	return n.To.Has(Public) && len(n.Bto) == 0 && len(n.Bcc) == 0
+}
+
+// Version preserves source time; receipt time must not make a stale edit newer.
+func (n Note) Version() (time.Time, error) {
+	s := n.Updated
+	if s == "" {
+		s = n.Published
+	}
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.IsZero() || t.Before(time.Unix(0, 0)) || t.After(time.Unix(0, 1<<63-1)) {
+		return time.Time{}, fmt.Errorf("invalid object version")
+	}
+	return t, nil
+}
+
+func (a Activity) AnnouncedObject() (string, json.RawMessage, error) {
+	if a.Type != "Announce" || !a.To.Has(Public) || len(a.Bto) != 0 || len(a.Bcc) != 0 {
+		return "", nil, fmt.Errorf("only explicit public Announce")
+	}
+	var id string
+	if json.Unmarshal(a.Object, &id) == nil {
+		if Host(id) == "" {
+			return "", nil, fmt.Errorf("invalid announced URI")
+		}
+		return id, nil, nil
+	}
+	var n Note
+	if err := json.Unmarshal(a.Object, &n); err != nil || n.Type != "Note" || Host(n.ID) == "" || !n.ExplicitPublic() || len(n.AttributedTo) != 1 || Host(n.AttributedTo[0]) != Host(n.ID) {
+		return "", nil, fmt.Errorf("invalid embedded announced Note")
+	}
+	return n.ID, a.Object, nil
+}
+
+// URI Undo targets are resolved from the durable activity ledger, never from
+// arbitrary remote data. Embedded targets must name exactly the Undo actor.
+func (a Activity) UndoReference() (string, *Activity, error) {
+	if a.Type != "Undo" {
+		return "", nil, fmt.Errorf("expected Undo")
+	}
+	var id string
+	if json.Unmarshal(a.Object, &id) == nil {
+		if Host(id) == "" || Host(id) != Host(a.Actor) {
+			return "", nil, fmt.Errorf("invalid Undo target")
+		}
+		return id, nil, nil
+	}
+	target, err := Parse(a.Object)
+	if err != nil || target.Actor != a.Actor || (target.Type != "Announce" && target.Type != "Follow" && target.Type != "Block") {
+		return "", nil, fmt.Errorf("invalid Undo ownership or type")
+	}
+	return target.ID, &target, nil
 }
 
 func Parse(body []byte) (Activity, error) {

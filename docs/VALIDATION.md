@@ -1,5 +1,41 @@
 # FediSpan 検証記録
 
+## 2026-12-09：ActivityPubライフサイクル拡張
+
+### 実装と単体・結合試験
+
+Go 1.27.5で `go fmt ./...`、`go mod tidy`、`go mod verify`、`go test ./...`、`go vet ./...` を実施。Windows全体テストは110件成功（opt-in/OS依存試験のskipは別扱い）。mkqはv1.6.0を維持し、EnqueueBatch契約とRedisの配送ID/世代だけのジョブ構造を変更していない。
+
+実Ed25519原本と外側RSA HTTP署名を使い、Create→Update→Delete、およびAnnounce→UndoをInbox・SQLite・配送workerまで通した。配送原文のバイト一致、片方の方式だけの配送、改変原本の拒否、一時鍵取得失敗の503と再受理を確認。一般Announceは第三者originの公開NoteをHTTPS確認し、URI Undoで特定boostだけ取り消す。
+
+原本検証にはW3C既知JCSハッシュ/Ed25519署名ベクトル、実RSA2017署名、両署名併存・最早期限、改変・別owner・未知context・未対応suite・過大blank-nodeグラフ・期限切れ・null等を試験。これは全JSON-LD/RDF/cryptosuiteの適合試験ではない。公開署名profileの制約はLIFECYCLE.mdを参照。 署名済みU+FFFDをraw孤立サロゲート／不正UTF-8へ置換すると受理される問題もREDで再現し、デコード前UTF-8・raw JCS検査の追加で拒否を確認した。
+
+台帳はschema v8への移行、identity保持、Delete-before-CreateのActor範囲、Undo-before-Announceと解決前後の同一Undo再受理、古いUpdate/時刻なしUpdate/先行private Update、複数boostの個別取消、原本期限切れretry拒否、本文消去後の終端保持、配送行清掃後の宛先履歴、再参加Actorへの制御配送、容量上限中のDeleteを確認。Block後のbooster配送漏れを独立レビューで発見し、reference/originalのRED→GREEN回帰で修正。更新時刻のUnixNanoオーバーフローも拒否する。
+
+管理概要とmetricsの認証保護・本文/署名値非表示をHTTPテスト。集計の配送成功はHTTP 2xxであり、相手側の編集・削除反映を表さない。ブラウザによる新集計の実画面検証は未実施。
+
+### race・Redis・クロスビルド
+
+Windowsのraceは既存GCCの64bit非対応で失敗。clangでもWindows linkerとの形式不整合で失敗したため成功扱いしない。Linuxに公式SHA256検証済みGo 1.27.5を一時配置してraceを実行し、旧バックアップ試験fixtureがv8列を残してv1へversionだけを戻す問題を発見。fixtureを実際のv1構造に修正した。
+
+Linuxで公式SHA256検証済みRedis 8.0.2をソースから構築し、永続化なし・loopback限定・一時ポートの専用プロセスで実施。終了時に試験用プロセスを停止した。元のRedis/本番データは使用していない。
+
+| 検査 | 今回の結果 |
+| --- | --- |
+| `go test -race -count=1 ./...` | Linux Go 1.27.5で全パッケージPASS。Redisの両opt-in環境変数を指定し、旧版復元fixture修正後に再試験 |
+| `go test ./internal/mkqadapter -count=1 -v` | 実RedisでTestRedisEnqueueBatch / TestProcessCrashRecovery / TestRedisRestartRecoveryの3件PASS |
+| `go vet ./...` | Windows/LinuxでPASS |
+| `govulncheck ./...` | v1.10.0、No vulnerabilities found |
+| Linux/FreeBSD amd64 `CGO_ENABLED=0 go build -trimpath` | 両方PASS。FreeBSD実機実行ではない |
+
+HTTP成功後クラッシュ・世代再投入・SQLite/Redis同時消失からのバックアップ復元は、既存のopt-in障害試験を新schema/コードで再実行した。原本の外部実サーバー配送や、遠隔ネットワークの順序保証まで検証したものではない。最後に追加した埋め込みAnnounce Undoの公開context/時刻互換性は、対象パッケージのLinux raceと両クロスビルドでも最終ソースを再確認し、すべてPASSした。
+
+### 上流と残存制限
+
+[ACTIVITYPUB-COMPATIBILITY.md](ACTIVITYPUB-COMPATIBILITY.md) に8上流の固定ソースと確認範囲を記録。Pleromaの一次ソース取得は未完了。六実装の実サーバー参加・投稿・編集・削除・boost・取消・退会は未実測で、同文書に再現手順を収録した。FreeBSD実機/rc.d動作も未実測。
+
+inline/未知JSON-LD context、DID、eddsa-jcs-2022以外のproof suiteは非対応。非公開化Updateの原文は保存/転送せず、既に送ったauthor原本をFediSpan自身が取り消したと主張しない。時刻なしpublic Update／Create前Updateはメタデータのみ。Tombstone/recipient/source metadataの長期保持により、本文保持期限はDB全体の容量上限ではない。実相互接続・負荷・網羅的署名DoS監査は公開ゲートとして残す。
+
 ## 2026-12-09：障害復旧・公開/管理WebUIの実装
 
 mkq v1.6.0、go-redis v9.23.0、SQLite v1.64.0を維持。管理認証のArgon2idにgolang.org/x/crypto v0.60.0を追加し、その要求でx/sysはv0.50.0へ変更した。Goモジュールは`example.com/fedispan`、ソフトウェア名・バージョンはfedispan / 0.1.0-devのまま。正規の発見ハンドルはhandler、fedispan/relayは互換エイリアス。
