@@ -97,7 +97,8 @@ func TestRestoreSupportedOlderBackup(t *testing.T) {
 	}
 	// Build an actual v1 fixture, not a v8 database with a downgraded version
 	// marker. Remove every newer schema object before testing old restore.
-	_, err = db.ExecContext(ctx, `DROP TRIGGER lifecycle_delivery_count;
+	_, err = db.ExecContext(ctx, `DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence; DROP TABLE communication_blocks;
+DROP TRIGGER lifecycle_delivery_count;
 DROP TABLE activity_recipients; DROP TABLE lifecycle_delivery_counts; DROP TABLE lifecycle_recipients; DROP TABLE lifecycle_tombstones; DROP TABLE activity_sources;
 DROP INDEX messages_source_activity; ALTER TABLE messages DROP COLUMN mode; ALTER TABLE messages DROP COLUMN source_activity; ALTER TABLE messages DROP COLUMN original_expires;
 DROP TRIGGER delivery_terminal_event; DROP TABLE delivery_events; DROP TABLE queue_samples; DROP TABLE server_metadata; DROP TABLE icons; DROP TABLE optouts; DROP TABLE public_listing; DROP TABLE objects; DROP INDEX messages_object_ref; DROP INDEX deliveries_message; ALTER TABLE messages DROP COLUMN object_ref; PRAGMA user_version=1;`)

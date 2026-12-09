@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"time"
+
+	"example.com/fedispan/internal/federation"
 )
 
 type IncomingActivity struct {
@@ -70,19 +73,32 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		return ErrForbidden
 	}
 	return s.tx(ctx, func(t *sql.Tx) error {
-		source, e := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE host=? AND state='approved'", c.Host))
+		control := c.Kind == "Delete" || c.Kind == "Undo" || c.Kind == "Update" && !c.Public
+		source, e := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE host=?", c.Host))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrForbidden
 		}
 		if e != nil {
 			return e
 		}
+		var hardBlocked int
+		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM communication_blocks b JOIN members m ON m.actor=b.actor WHERE m.host IN (?,?,?)", source.Host, federation.Host(c.Actor), federation.Host(c.Author)).Scan(&hardBlocked); e != nil {
+			return e
+		}
+		if hardBlocked != 0 || !control && source.State != "approved" {
+			return ErrForbidden
+		}
 		var opted int
 		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM optouts WHERE actor IN (?,?)", c.Actor, c.Author).Scan(&opted); e != nil {
 			return e
 		}
-		if opted > 0 {
+		if opted > 0 && !control {
 			return ErrForbidden
+		}
+		if control && (source.State != "approved" || opted > 0) {
+			if e = historicalControl(ctx, t, c, source); e != nil {
+				return e
+			}
 		}
 		fresh, e := receipt(ctx, t, c.ID, c.Actor, c.Kind)
 		if e != nil {
@@ -100,24 +116,41 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if target != c.Target || mode != c.Mode || (c.Kind != "Undo" && (object != c.Object || author != c.Author)) {
 				return ErrConflict
 			}
-			return nil
+			if c.Kind != "Create" {
+				return nil
+			}
 		}
+		resumeCreate := false
 		var existingObject, existingTarget, existingMode, existingActor, existingKind string
 		e = t.QueryRowContext(ctx, "SELECT object_ref,target,mode,actor,kind FROM activity_sources WHERE id=?", c.ID).Scan(&existingObject, &existingTarget, &existingMode, &existingActor, &existingKind)
 		if e == nil {
 			if (c.Kind != "Undo" && existingObject != c.Object) || existingTarget != c.Target || existingMode != c.Mode || existingActor != c.Actor || existingKind != c.Kind {
 				return ErrConflict
 			}
-			return nil
+			var resumable int
+			if c.Kind == "Create" {
+				if e = t.QueryRowContext(ctx, `SELECT count(*) FROM objects o JOIN activity_sources a ON a.object_ref=o.id WHERE a.id=? AND o.id=? AND o.author=? AND o.state='public' AND o.create_seen=0 AND a.state='active' AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.source_activity=a.id)`, c.ID, c.Object, c.Actor).Scan(&resumable); e != nil {
+					return e
+				}
+			}
+			if resumable != 1 {
+				return nil
+			}
+			resumeCreate = true
 		}
-		if !errors.Is(e, sql.ErrNoRows) {
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
 		versionValue := int64(0)
 		if !c.Version.IsZero() {
 			versionValue = c.Version.UnixNano()
 		}
-		if _, e = t.ExecContext(ctx, "INSERT INTO activity_sources VALUES(?,?,?,?,?,?,?,?, 'active',?,?)", c.ID, c.Actor, c.Kind, c.Object, c.Author, c.Target, c.Mode, c.Signature, versionValue, now()); e != nil {
+		if resumeCreate {
+			_, e = t.ExecContext(ctx, "UPDATE activity_sources SET source_actor=?,source_follow=?,version=? WHERE id=?", source.Actor, source.FollowID, versionValue, c.ID)
+		} else {
+			_, e = t.ExecContext(ctx, "INSERT INTO activity_sources(id,actor,kind,object_ref,author,target,mode,signature,state,version,created,source_actor,source_follow) VALUES(?,?,?,?,?,?,?,?, 'active',?,?,?,?)", c.ID, c.Actor, c.Kind, c.Object, c.Author, c.Target, c.Mode, c.Signature, versionValue, now(), source.Actor, source.FollowID)
+		}
+		if e != nil {
 			return e
 		}
 		if c.Kind == "Undo" {
@@ -125,22 +158,14 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		}
 		var author, state string
 		var version int64
-		e = t.QueryRowContext(ctx, "SELECT author,state,version FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version)
+		var createSeen int
+		e = t.QueryRowContext(ctx, "SELECT author,state,version,create_seen FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version, &createSeen)
 		known := e == nil
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
 		if known && author != "" && author != c.Author {
 			return ErrForbidden
-		}
-		if known && (c.Kind == "Create" || c.Kind == "Announce" || (c.Kind == "Update" && c.Public)) {
-			var activeSource int
-			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM objects o JOIN members m ON m.actor=o.source_actor AND m.follow_id=o.source_follow WHERE o.id=? AND m.state='approved'", c.Object).Scan(&activeSource); e != nil {
-				return e
-			}
-			if activeSource != 1 {
-				return ErrForbidden
-			}
 		}
 		if c.Kind == "Delete" {
 			if known && author != c.Actor {
@@ -200,14 +225,43 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			return nil
 		}
 		if !known {
-			if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version) VALUES(?,?,?,?,'public',?,?)", c.Object, c.Author, source.Actor, source.FollowID, now(), versionValue); e != nil {
+			objectSource, objectFollow, seen := "", "", 0
+			if c.Kind == "Create" {
+				objectSource, objectFollow, seen = source.Actor, source.FollowID, 1
+			}
+			if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,?,?,'public',?,?,?)", c.Object, c.Author, objectSource, objectFollow, now(), versionValue, seen); e != nil {
 				return e
 			}
 		} else if c.Kind == "Create" {
-			return nil
+			if createSeen == 1 {
+				return nil
+			}
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET create_seen=1,source_actor=?,source_follow=?,version=max(version,?),updated=? WHERE id=?", source.Actor, source.FollowID, versionValue, now(), c.Object); e != nil {
+				return e
+			}
 		}
 		return s.forwardTx(ctx, t, c, source, false)
 	})
+}
+
+// An opted-out or departed source may retract only established owner history.
+// Direct author transport or a previously recorded verified forwarder is needed;
+// merely sharing a host with historical objects never grants deletion rights.
+func historicalControl(ctx context.Context, t *sql.Tx, c IncomingActivity, source Member) error {
+	var n int
+	if c.Kind == "Undo" {
+		if err := t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a WHERE a.id=? AND a.kind='Announce' AND a.actor=? AND EXISTS(SELECT 1 FROM activity_recipients r WHERE r.activity_id=a.id) AND (?=? OR (a.source_actor=? AND ?<>''))`, c.Target, c.Actor, federation.Host(c.Actor), source.Host, source.Actor, c.Signature).Scan(&n); err != nil {
+			return err
+		}
+	} else {
+		if err := t.QueryRowContext(ctx, `SELECT count(*) FROM objects o WHERE o.id=? AND o.author=? AND EXISTS(SELECT 1 FROM lifecycle_recipients r WHERE r.object_ref=o.id) AND (?=? OR EXISTS(SELECT 1 FROM activity_sources a WHERE a.object_ref=o.id AND a.source_actor=? AND ?<>''))`, c.Object, c.Actor, federation.Host(c.Actor), source.Host, source.Actor, c.Signature).Scan(&n); err != nil {
+			return err
+		}
+	}
+	if n != 1 {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // CleanupOriginals erases shared raw bytes only after terminal success/cancellation
@@ -227,10 +281,15 @@ func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
-		"original_bodies_bytes": "SELECT coalesce(sum(length(body)),0) FROM messages WHERE mode='original'",
-		"tombstones":            "SELECT count(*) FROM lifecycle_tombstones",
-		"mode_original":         "SELECT count(*) FROM activity_sources WHERE mode='original'",
-		"mode_reference":        "SELECT count(*) FROM activity_sources WHERE mode='reference'",
+		"ordering_wait":               orderingWaitSQL,
+		"original_bodies_bytes":       "SELECT coalesce(sum(length(body)),0) FROM messages WHERE mode='original'",
+		"tombstones":                  "SELECT count(*) FROM lifecycle_tombstones",
+		"mode_original":               "SELECT count(*) FROM activity_sources WHERE mode='original'",
+		"mode_reference":              "SELECT count(*) FROM activity_sources WHERE mode='reference'",
+		"announce_discovered_objects": "SELECT count(*) FROM objects WHERE create_seen=0 AND state='public'",
+		"pending_delete":              "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Delete' AND d.state IN ('pending','queued')",
+		"pending_undo":                "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.state IN ('pending','queued')",
+		"expired_original_deliveries": "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.mode='original' AND d.last_error LIKE 'original expired%' AND d.state IN ('cancelled','dead')",
 	}
 	for k, q := range queries {
 		var n int64
@@ -238,6 +297,17 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 			return nil, e
 		}
 		counts[k] = n
+	}
+	for _, file := range []struct{ name, path string }{{"database_bytes", s.path}, {"wal_bytes", s.path + "-wal"}} {
+		info, err := os.Stat(file.path)
+		if err != nil {
+			if file.name == "wal_bytes" && os.IsNotExist(err) {
+				counts[file.name] = 0
+				continue
+			}
+			return nil, err
+		}
+		counts[file.name] = info.Size()
 	}
 	for _, kind := range []string{"Create", "Announce", "Update", "Delete", "Undo"} {
 		var received int64

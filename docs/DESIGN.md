@@ -1,5 +1,18 @@
 # FediSpan 設計ノート
 
+## 外部レビュー後の現行契約（SQLite v9）
+
+この節とLIFECYCLE.mdが、後続の旧v7/v8・参照方式限定の説明に優先する。構成・Actor/鍵/base_url・mkq v1.6.0・EnqueueBatchは維持する。
+
+- `objects.create_seen`でAnnounce発見とCreate処理済みを区別する。Objectのauthorは取得済み正規Noteまたは本人Createから記録し、boosterやHTTP転送者を著者にしない。配送元の参加Actor/Followはactivity_sourcesとmessagesごとに保存する。HTTP署名者は受信時に別に認証し、そのIDと著者が異なる場合は検証済み原本証明を必須とする。
+- Announce先行後の最初のCreateを処理する。参照Announceと原本CreateのActivity IDは異なるため、同じObjectを再認識する受信側の動作は実相互接続で確認する。時刻は正規Noteから保存する。authorのDelete/非公開化はObject全体、booster/参加配送元の解除はそのActivity由来の取消に分ける。
+- 現在の参加資格で新Activityを認可する。過去のFollow変更は旧ジョブの拒否条件であり、新Updateの拒否条件にしない。参加解除/著者opt-out後は、記録済み本人のObject/Announceと過去の宛先に限り制御通知を認める。管理者Suspendは別表communication_blocksに記録し、鍵・Actor・Note取得より前、Ingest、配送、Retryで適用する。
+- messages.sequenceはSQLite採番で、Updateは同じObject/著者/宛先の先行Create/Updateを待つ。異なるboosterを依存対象にしない。先行終端失敗/取消/期限切れ後は後続を試行する。古いUpdateは新Updateで取り消す。待機はmkq Delay、正本はSQLite。HTTPの結果不明・停止をまたぐ遠隔受信順序は保証しない。
+- 原本の取消消去対象はCreate/Announce/Updateに限定し、Delete/Undoを保持する。自前Undoは遮断した著者の既存参照コピーを他の許可宛先から撤回するためにも送る。制御通知の入場とretryは通常の投稿容量制限で妨げない。
+- 既知インライン定義をIRI/型/コンテナまで照合し、重要用語の再定義・未知context・JSON-LD alias・非正規なフィールド大小文字を拒否する。JCS/LDS・署名なし受信でも同じコンパクトAP意味ポリシーを適用し、外部context取得をしない。埋め込みAnnounceは正規Noteと本文/添付等の全フィールドを保守的に比較する。並びや文字列表現だけが違うaudienceは正規化するが、不一致で参照方式へ降格しない。
+
+PRAGMA secure_delete=1を各接続で設定し、毎分の清掃後はPASSIVE checkpointを行う。FULL同期とWALを維持する。物理消去・バックアップ・VACUUMの運用と未計測性能はREVIEW-FIXES.mdを参照。
+
 ## ソフトウェア識別
 
 正式名称 FediSpan / 実行名 fedispan。モジュール名は所有者未確定のため `example.com/fedispan`。

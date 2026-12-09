@@ -1,5 +1,42 @@
 # ActivityPub 上流調査と実機検証手順
 
+## 外部レビュー修正時の再調査
+
+Mastodonの最新安定リリースAPIは`v5.0.0`を返した。`main`と`v5.0.0`の[ContextHelper](https://github.com/mastodon/mastodon/blob/v5.0.0/app/helpers/context_helper.rb)、[Adapter](https://github.com/mastodon/mastodon/blob/main/app/lib/activitypub/adapter.rb)、[NoteSerializer](https://github.com/mastodon/mastodon/blob/main/app/serializers/activitypub/note_serializer.rb)、[DeleteNoteSerializer](https://github.com/mastodon/mastodon/blob/main/app/serializers/activitypub/delete_note_serializer.rb)を再取得した。inline定義、NoteのinteractionPolicy、Tombstone.atomUri、Activity IDの`#delete`を確認した。`mastodon_profile_test.go`はこの形に基づく架空データであり、上流サーバーが生成した通信記録ではない。RSA正規化を別のライブラリ入口で生成し、語彙IRIの手計算N-Quads期待値と既存W3C JCSベクトルも検証する。同じJSON-LDライブラリへの依存を完全に独立した相互検証と表現しない。
+
+Misskey developの[contexts.ts](https://github.com/misskey-dev/misskey/blob/develop/packages/backend/src/core/activitypub/misc/contexts.ts)を再取得し、固定AS/securityとMisskey拡張を調査。Elythia developの[LD検証器](https://github.com/elythia-network/elythia/blob/develop/internal/core/federation/ld_signature_verifier.go)、[InboxCompactContext](https://github.com/elythia-network/elythia/blob/develop/internal/activitypub/ld/compact_context.go)、[renderer](https://github.com/elythia-network/elythia/blob/develop/internal/activitypub/renderer.go)、[types.goの送信用定義](https://github.com/elythia-network/elythia/blob/develop/internal/activitypub/types.go)も確認した。Elythiaの受信compact語彙と送信語彙を同一と仮定しない。Elythia送信用のschema.org/、Keyの絶対IRI、Hashtag/sensitiveのAS絶対IRI、quoteUrl等も正確な固定値だけを追加した。任意のprefix置換は認めない。Iceshrimp.NETの現行正規サイトのraw/source取得は失敗し、今回のinline送信定義の再確認は未完了。ミラーだけを根拠に正式対応としない。Pleroma/Akkomaの現行安定版再取得も未完了で、下表の以前のソース調査を実測結果へ読み替えない。
+
+| 実装 | 今回のローカル確認 | 実サーバー相互接続 |
+| --- | --- | --- |
+| Mastodon | v5.0.0 ContextHelperを照合。Create/Update/Delete/Announce/UndoのRSA形式fixture、JCS付きatomUri/#deleteのInbox→SQLite→workerを確認 | 未実施 |
+| Misskey | 現行developのinline定義を調査し、既知語彙の固定照合を実装 | 未実施 |
+| Iceshrimp.NET | 現行inline定義の正規ソース再取得未完了 | 未実施 |
+| Elythia | 現行developの検証・compact・renderer/types.goを調査。送信用固定定義差の回帰テストを追加 | 未実施 |
+| Pleroma | 現行安定版の再調査未完了 | 未実施 |
+| Akkoma | 現行安定版の再調査未完了 | 未実施 |
+
+4 blank-node上限は維持する。通常のinteractionPolicyだけで匿名ノードを2個使うため、IDなし添付が3件以上ある等のNoteは拒否され得る。fixtureの添付は空であり、複数画像付き投稿の完全互換は確認していない。拒否を回避するために原本を書き換えたり、無効原本を参照方式に降格したりしない。
+
+## 将来の互換性拡張（今回の必須修正とは別）
+
+| 項目 | 重要度・実現性 | 必要な作業・依存・セキュリティ境界 |
+| --- | --- | --- |
+| Question/アンケートUpdate | 高、実装可能 | NoteSerializerはpoll時Question。現行Note限定を拡張し、選択肢/時刻/著者/公開範囲・正規化負荷を試験。追加ライブラリは必須ではない |
+| Article/Page | 中、実装可能 | 各型の公開範囲・所有権・編集意味を定義。Note型名の単純置換で対応としない |
+| インスタンスActor | 高、限定対応済み | FollowはService/Application。未知Actor型や購読契約は実装別に試験する |
+| 正当なService/Application Announce | 中、未対応 | 現行はループ候補として拒否。botとrelayの識別・ループ検証が必要。単純に型拒否を解除しない |
+| Actor URI/公開鍵IDの別形式 | 中、実装可能 | FetchActorの単一RSA・actor#key制約、複数鍵、assertionの所有関係を再設計。既存Go crypto/x509を利用可能。DIDは別課題 |
+| 別ホストsharedInbox | 高、要脅威モデル | 委任の根拠、招待/宛先認可、SSRF/DNS再束縛・遮断の適用が必要。任意URLを許可しない |
+| WebFingerによるリモートActor解決 | 中、未対応 | ローカル発見応答とは別。subject/self link/HTTPS/リダイレクト・サイズ制限を照合するresolverが必要 |
+| Mastodon新旧購読 | 高、形式調査のみ | 旧Inbox入力、新handle入力・broadcast/bidirectionalのサーバー実測。既存ハンドル応答だけで参加成功としない |
+| Pleroma/Akkoma双方向Follow | 高、未実測 | 現行Follow/Acceptに加えて逆方向Followの要求・Actor・対象を現行上流と実機で確認 |
+| URI Undo Follow/Block | 中、未対応 | 現行URI UndoはAnnounce履歴。Follow/Blockを既存member/optout台帳から本人・対象・世代一致で解決し、任意URL取得はしない |
+| FEP-8b32追加suite | 中、要仕様検証 | 現行eddsa-jcs-2022以外は拒否。各suiteの鍵型・multicodec・proof・公式ベクトルとDoS上限を追加する |
+| mldsa44-jcs-2024 | 中、プリミティブは利用可能 | このGo 1.27.5のcrypto/mldsaはMLDSA44を提供。FEP固有profile/Multikey/署名長・本文上限・公式ベクトルは未実装。現在のbase58上限を無条件に広げない |
+| HTTP署名の追加アルゴリズム | 中、実装可能 | Go Ed25519/ML-DSAを使えてもRFC 9421のalg/鍵所有関係/辞書/サイズ上限/両端試験が別途必要。現行RSA限定を維持 |
+
+上記の実現性はコード/既取得上流資料とローカルGo標準ライブラリに基づく設計評価であり、各プロトコル拡張の実装・相互接続完了を意味しない。
+
 調査日: 2026-12-09。以下は取得時点の開発ブランチのソース調査であり、安定版の動作保証でも FediSpan との相互接続結果でもない。実サーバーへの接続、購読、投稿の反映は未実測。HTTP 202 とアプリケーション上の反映を分けて記録する。
 
 ## 調査した版

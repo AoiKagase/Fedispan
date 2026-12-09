@@ -9,6 +9,7 @@
 <tr><td>Undo Announce</td><td>{{index .Lifecycle "received_undo"}}</td><td>{{index .Lifecycle "sent_undo"}}</td><td>{{index .Lifecycle "dead_undo"}}</td></tr>
 </tbody></table></div>
 <div class="summary"><p>原本のHTTP配送<strong>{{index .Lifecycle "original_sent"}}</strong></p><p>参照方式のHTTP配送<strong>{{index .Lifecycle "reference_sent"}}</strong></p><p>Tombstone<strong>{{index .Lifecycle "tombstones"}}</strong></p><p>保持原本<strong>{{index .Lifecycle "original_bodies_bytes"}} B</strong></p></div>
+<div class="summary"><p>Announce先行Object<strong>{{index .Lifecycle "announce_discovered_objects"}}</strong></p><p>配送順序待ち<strong>{{index .Lifecycle "ordering_wait"}}</strong></p><p>Delete待ち<strong>{{index .Lifecycle "pending_delete"}}</strong></p><p>Undo待ち<strong>{{index .Lifecycle "pending_undo"}}</strong></p><p>SQLite<strong>{{index .Lifecycle "database_bytes"}} B</strong></p><p>WAL<strong>{{index .Lifecycle "wal_bytes"}} B</strong></p></div>
 <p class="fine muted">署名検証（プロセス起動後）：成功 {{.OriginalVerified}} · 不正 {{.OriginalInvalid}} · 未対応 {{.OriginalUnsupported}}。配送ループ拒否 {{.LoopRejected}}。送信先別のHTTPエラーは配送一覧で確認できます。</p>
 </section>
 {{end}}

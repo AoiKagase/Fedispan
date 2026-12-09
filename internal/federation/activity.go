@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -59,15 +60,16 @@ type Activity struct {
 	Bcc    IRIs            `json:"bcc"`
 }
 type Note struct {
-	ID           string `json:"id"`
-	Type         string `json:"type"`
-	AttributedTo IRIs   `json:"attributedTo"`
-	To           IRIs   `json:"to"`
-	Bto          IRIs   `json:"bto"`
-	Bcc          IRIs   `json:"bcc"`
-	CC           IRIs   `json:"cc"`
-	Updated      string `json:"updated"`
-	Published    string `json:"published"`
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	AttributedTo IRIs            `json:"attributedTo"`
+	To           IRIs            `json:"to"`
+	Bto          IRIs            `json:"bto"`
+	Bcc          IRIs            `json:"bcc"`
+	CC           IRIs            `json:"cc"`
+	Updated      string          `json:"updated"`
+	Published    string          `json:"published"`
+	Raw          json.RawMessage `json:"-"`
 }
 
 func (n Note) ExplicitPublic() bool {
@@ -116,7 +118,7 @@ func (a Activity) UndoReference() (string, *Activity, error) {
 	}
 	var id string
 	if json.Unmarshal(a.Object, &id) == nil {
-		if Host(id) == "" || Host(id) != Host(a.Actor) {
+		if ActivityHost(id) == "" || ActivityHost(id) != Host(a.Actor) {
 			return "", nil, fmt.Errorf("invalid Undo target")
 		}
 		return id, nil, nil
@@ -133,13 +135,31 @@ func Parse(body []byte) (Activity, error) {
 	if e := strictJSON(body); e != nil {
 		return a, e
 	}
+	var semantic map[string]any
+	if e := json.Unmarshal(body, &semantic); e != nil {
+		return a, e
+	}
+	if e := originalSemantics(context.Background(), semantic); e != nil {
+		return a, e
+	}
 	if e := json.Unmarshal(body, &a); e != nil {
 		return a, e
 	}
-	if Host(a.Actor) == "" || Host(a.ID) != Host(a.Actor) || a.Type == "" || len(a.Object) == 0 || a.Type != "Update" && (len(a.Bto) > 0 || len(a.Bcc) > 0) {
+	if Host(a.Actor) == "" || ActivityHost(a.ID) != Host(a.Actor) || a.Type == "" || len(a.Object) == 0 || a.Type != "Update" && (len(a.Bto) > 0 || len(a.Bcc) > 0) {
 		return a, fmt.Errorf("invalid activity envelope")
 	}
 	return a, nil
+}
+
+// Activity identifiers may contain fragments (Mastodon's #delete). This is
+// identifier validation only; URL keeps rejecting fragments for every fetch.
+func ActivityHost(id string) string {
+	u, err := url.Parse(id)
+	if err != nil {
+		return ""
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return Host(u.String())
 }
 func (a Activity) PublicNote() (Note, error) {
 	var n Note

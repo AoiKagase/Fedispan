@@ -1,5 +1,13 @@
 # FediSpan implementation progress
 
+## External review fix pass
+
+Current schema is v9. Announce-discovered objects, admitted Creates, per-activity source membership and explicit administrator communication blocks are separated. Public edits use current enrollment; old jobs keep their recorded Follow generation. Control originals survive subsequent withdrawals. Historical owner controls can be admitted after opt-out/leave without bypassing hard blocks. Relay-generated Undo can still retract our references at unblocked historical destinations.
+
+Known inline contexts and compact AP semantic checks are shared by RSA/JCS and unsigned parsing. Mastodon atomUri/#delete and five RSA serializer-shaped profiles have local regressions. Embedded Note content is compared with its canonical HTTPS representation; no implicit fallback. Durable message sequence controls edit dependencies via existing mkq Delay. Admin aggregates include discovery, ordering, control backlog and DB/WAL bytes. Connection-level secure_delete and maintenance PASSIVE checkpoints were added.
+
+See REVIEW-FIXES.md and the newest VALIDATION entry for this change's measured checks and blockers. The older successful Linux/Redis/race/vulnerability checks below do not validate this new source. No release-readiness claim or dependency update.
+
 ## Release plan
 
 1. Fault recovery: real worker stall, enqueue/HTTP crash boundaries, retry generations, SQLite migrations, exclusive data-directory access, stopped-service backup and restore.

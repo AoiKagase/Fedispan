@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // strictJSON rejects duplicate names at every depth, including escaped names.
@@ -36,6 +37,11 @@ func strictJSON(body []byte) error {
 				name, ok := key.(string)
 				if !ok || seen[name] {
 					return fmt.Errorf("duplicate or invalid JSON member")
+				}
+				for _, canonical := range strings.Fields("id type actor object attributedTo to cc bto bcc signature proof publicKey publicKeyPem owner controller assertionMethod verificationMethod inbox sharedInbox updated published formerType deleted atomUri") {
+					if strings.EqualFold(name, canonical) && name != canonical {
+						return fmt.Errorf("noncanonical JSON member casing")
+					}
 				}
 				seen[name] = true
 				if err := value(depth + 1); err != nil {

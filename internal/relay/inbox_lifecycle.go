@@ -8,8 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/store"
@@ -37,6 +39,11 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	}
 	host := federation.Host(parts[0])
 	if host == localHost || !a.Allowed[host] {
+		return federation.RemoteActor{}, nil, "", store.ErrForbidden
+	}
+	if allowed, e := a.Store.CommunicationAllowed(ctx, host); e != nil {
+		return federation.RemoteActor{}, nil, "", errTransportUnavailable
+	} else if !allowed {
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
 	remote, key, err := federation.FetchActorWithFormat(ctx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
@@ -70,6 +77,13 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	if allowed, e := a.Store.CommunicationAllowed(ctx, federation.Host(act.Actor)); e != nil {
+		http.Error(w, "authorization unavailable", 503)
+		return
+	} else if !allowed {
+		http.Error(w, "source communication blocked", 403)
+		return
+	}
 	remote, _, host, err := a.authenticateTransport(ctx, r, body, localHost)
 	if err != nil {
 		code := 401
@@ -146,9 +160,14 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		c.Object = n.ID
 		c.Author = act.Actor
 	case "Announce":
-		id, _, e := act.AnnouncedObject()
+		id, embedded, e := act.AnnouncedObject()
 		if e != nil {
 			return errInvalidActivity
+		}
+		if allowed, e := a.Store.CommunicationAllowed(ctx, federation.Host(id)); e != nil {
+			return e
+		} else if !allowed {
+			return store.ErrForbidden
 		}
 		// Service/Application actors are not user boosts. Forwarded original
 		// activities retain receipt IDs, which bound duplicates between relays.
@@ -172,6 +191,11 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		if err != nil {
 			return store.ErrForbidden
 		}
+		if len(embedded) > 0 {
+			if err = federation.MatchEmbeddedNote(ctx, embedded, n); err != nil {
+				return errInvalidActivity
+			}
+		}
 		c.Object = id
 		c.Author = n.AttributedTo[0]
 		c.Public = true
@@ -188,11 +212,11 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 			return errInvalidActivity
 		}
 		c.Author = act.Actor
-		c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeControlObject(act.Object, "Tombstone")
+		c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeControlObject(act.Object, "Tombstone") && safeControlEnvelope(body)
 	default:
 		return errInvalidActivity
 	}
-	if act.Type == "Create" || act.Type == "Update" {
+	if act.Type == "Create" || act.Type == "Update" || act.Type == "Announce" {
 		c.Version, err = n.Version()
 		if err != nil || c.Version.After(time.Now().Add(5*time.Minute)) {
 			return errInvalidActivity
@@ -211,19 +235,48 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 func safeControlObject(raw json.RawMessage, kind string) bool {
 	var id string
 	if json.Unmarshal(raw, &id) == nil {
+		if kind == "Announce" {
+			return federation.ActivityHost(id) != ""
+		}
 		return federation.Host(id) != ""
 	}
 	var value map[string]json.RawMessage
 	if json.Unmarshal(raw, &value) != nil {
 		return false
 	}
-	allowed := map[string]bool{"id": true, "type": true, "formerType": true, "deleted": true}
+	allowed := map[string]bool{"id": true, "type": true, "formerType": true, "deleted": true, "atomUri": true}
 	if kind == "Announce" {
 		allowed = map[string]bool{"@context": true, "id": true, "type": true, "actor": true, "object": true, "to": true, "cc": true, "published": true, "signature": true, "proof": true}
 	}
 	for k := range value {
 		if !allowed[k] {
 			return false
+		}
+	}
+	var objectID, objectType string
+	if json.Unmarshal(value["id"], &objectID) != nil || federation.ActivityHost(objectID) == "" || json.Unmarshal(value["type"], &objectType) != nil || objectType != kind {
+		return false
+	}
+	if kind == "Tombstone" {
+		for k, raw := range value {
+			var s string
+			if json.Unmarshal(raw, &s) != nil || len(s) > 2048 || s == "" {
+				return false
+			}
+			switch k {
+			case "formerType":
+				if s != "Note" && s != "Question" && s != "Article" && s != "Page" {
+					return false
+				}
+			case "deleted":
+				if _, err := time.Parse(time.RFC3339Nano, s); err != nil {
+					return false
+				}
+			case "atomUri":
+				if !safeAtomURI(s) {
+					return false
+				}
+			}
 		}
 	}
 	if kind == "Announce" {
@@ -234,11 +287,131 @@ func safeControlObject(raw json.RawMessage, kind string) bool {
 			}
 		}
 		var target string
-		if json.Unmarshal(value["object"], &target) != nil {
+		if json.Unmarshal(value["object"], &target) != nil || federation.Host(target) == "" {
+			return false
+		}
+		var actor string
+		if json.Unmarshal(value["actor"], &actor) != nil || federation.Host(actor) == "" {
+			return false
+		}
+		for _, field := range []string{"to", "cc"} {
+			if raw, ok := value[field]; ok {
+				var audience federation.IRIs
+				if json.Unmarshal(raw, &audience) != nil {
+					return false
+				}
+				for _, id := range audience {
+					if id != federation.Public && federation.Host(id) == "" {
+						return false
+					}
+				}
+			}
+		}
+		if raw, ok := value["published"]; ok {
+			var stamp string
+			if json.Unmarshal(raw, &stamp) != nil {
+				return false
+			}
+			if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil {
+				return false
+			}
+		}
+		if !safeControlProofs(value) {
 			return false
 		}
 	}
 	return true
+}
+
+func safeControlEnvelope(body []byte) bool {
+	var value map[string]json.RawMessage
+	if json.Unmarshal(body, &value) != nil {
+		return false
+	}
+	for key := range value {
+		switch key {
+		case "@context", "id", "type", "actor", "object", "to", "cc", "published", "signature", "proof":
+		default:
+			return false
+		}
+	}
+	if raw, ok := value["published"]; ok {
+		var stamp string
+		if json.Unmarshal(raw, &stamp) != nil {
+			return false
+		}
+		if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil {
+			return false
+		}
+	}
+	return safeControlProofs(value)
+}
+
+func safeControlProofs(value map[string]json.RawMessage) bool {
+	for _, field := range []string{"signature", "proof"} {
+		raw, ok := value[field]
+		if !ok {
+			continue
+		}
+		items := []json.RawMessage{raw}
+		if field == "proof" && len(raw) > 0 && raw[0] == '[' {
+			if json.Unmarshal(raw, &items) != nil {
+				return false
+			}
+		}
+		if len(items) == 0 || len(items) > 4 {
+			return false
+		}
+		for _, item := range items {
+			var proof map[string]json.RawMessage
+			if json.Unmarshal(item, &proof) != nil || proof == nil {
+				return false
+			}
+			for key, val := range proof {
+				if key == "@context" {
+					continue
+				}
+				switch key {
+				case "id", "type", "creator", "created", "expires", "signatureValue", "cryptosuite", "verificationMethod", "proofPurpose", "proofValue":
+				default:
+					return false
+				}
+				var s string
+				if json.Unmarshal(val, &s) != nil || s == "" || len(s) > 4096 {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// atomUri is legacy metadata, never an alternate object ID or ownership claim.
+func safeAtomURI(s string) bool {
+	if len(s) == 0 || len(s) > 2048 || strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return false
+	}
+	if _, err := federation.URL(s); err == nil {
+		return true
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "tag" || u.Fragment != "" {
+		return false
+	}
+	parts := strings.SplitN(u.Opaque, ":", 2)
+	if len(parts) != 2 || parts[1] == "" {
+		return false
+	}
+	authorityDate := strings.Split(parts[0], ",")
+	if len(authorityDate) != 2 || authorityDate[0] == "" {
+		return false
+	}
+	for _, layout := range []string{"2006", "2006-01", "2006-01-02"} {
+		if _, err := time.Parse(layout, authorityDate[1]); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
@@ -284,7 +457,7 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 			return store.ErrForbidden
 		}
 		c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: "Undo", Target: id, Object: known.Object, Author: known.Author, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
-		if v.Status == "verified" && act.To.Has(federation.Public) && safeControlObject(act.Object, "Announce") {
+		if v.Status == "verified" && act.To.Has(federation.Public) && safeControlObject(act.Object, "Announce") && safeControlEnvelope(body) {
 			c.Mode = "original"
 			c.Public = true
 			c.Body = body

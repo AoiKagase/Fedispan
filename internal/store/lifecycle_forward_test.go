@@ -433,7 +433,7 @@ func TestLifecycleMetricsSurvivePrunedDeliveries(t *testing.T) {
 		t.Fatal("lifecycle counters lost", counts, e)
 	}
 }
-func TestLifecycleChangedSourceEnrollmentRejectsPublication(t *testing.T) {
+func TestLifecycleNewActivityUsesCurrentSourceEnrollment(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
 	c := incoming("create", "Create")
@@ -443,8 +443,8 @@ func TestLifecycleChangedSourceEnrollmentRejectsPublication(t *testing.T) {
 	s.db.Exec("UPDATE members SET follow_id='https://source.example/new-follow' WHERE host='source.example'")
 	u := incoming("update", "Update")
 	u.Version = c.Version.Add(time.Second)
-	if e := s.Ingest(ctx, u); e == nil {
-		t.Fatal("stale source enrollment accepted")
+	if e := s.Ingest(ctx, u); e != nil {
+		t.Fatal("new edit incorrectly bound to old source enrollment", e)
 	}
 	d := incoming("delete", "Delete")
 	if e := s.Ingest(ctx, d); e != nil {

@@ -224,6 +224,13 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if !ok {
 		return terminal("cancelled", "membership changed")
 	}
+	waiting, e := a.Store.WaitingForPredecessor(ctx, j)
+	if e != nil {
+		return retry(e)
+	}
+	if waiting {
+		return jobqueue.Outcome{Delay: time.Second}
+	}
 	r, e := http.NewRequestWithContext(ctx, "POST", d.Inbox, bytes.NewReader(d.Body))
 	if e != nil {
 		return terminal("dead", "invalid destination")

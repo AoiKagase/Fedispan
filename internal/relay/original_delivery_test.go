@@ -138,13 +138,17 @@ func TestSignedOriginalDeliveryPreservesBytesAndRelayHTTPSignature(t *testing.T)
 		object   any
 	}{
 		{"update/1", "Update", map[string]any{"id": "https://source.example/n", "type": "Note", "attributedTo": actor, "to": []string{federation.Public}, "updated": time.Now().UTC().Format(time.RFC3339Nano), "content": "edited public example"}},
-		{"delete/1", "Delete", map[string]any{"id": "https://source.example/n", "type": "Tombstone"}},
+		{"delete/1", "Delete", map[string]any{"id": "https://source.example/n", "type": "Tombstone", "atomUri": "tag:source.example,2026-12-09:objectId=1:objectType=Status"}},
 		{"boost/1", "Announce", "https://origin.example/n"},
 		{"undo/1", "Undo", "https://source.example/boost/1"},
 		{"boost/2", "Announce", "https://origin.example/n"},
 		{"undo/2", "Undo", map[string]any{"@context": federation.AS, "id": "https://source.example/boost/2", "type": "Announce", "actor": actor, "to": []string{federation.Public}, "object": "https://origin.example/n", "published": time.Now().UTC().Format(time.RFC3339)}},
 	} {
-		raw := signOriginalTest(t, map[string]any{"@context": []string{federation.AS, "https://w3id.org/security/data-integrity/v2"}, "id": "https://source.example/" + tc.id, "type": tc.kind, "actor": actor, "to": []string{federation.Public}, "object": tc.object}, priv)
+		activityID := "https://source.example/" + tc.id
+		if tc.kind == "Delete" {
+			activityID = "https://source.example/n#delete"
+		}
+		raw := signOriginalTest(t, map[string]any{"@context": []any{federation.AS, "https://w3id.org/security/data-integrity/v2", map[string]any{"ostatus": "http://ostatus.org#", "atomUri": "ostatus:atomUri"}}, "id": activityID, "type": tc.kind, "actor": actor, "to": []string{federation.Public}, "object": tc.object}, priv)
 		if code := signedInbox(t, a, httpKey, string(raw), actor); code != 202 {
 			t.Fatalf("%s rejected: %d", tc.kind, code)
 		}

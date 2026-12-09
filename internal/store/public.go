@@ -166,5 +166,11 @@ func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receipt
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, "DELETE FROM receipts WHERE id IN (SELECT id FROM receipts WHERE created<? ORDER BY created LIMIT ?)", at.Add(-time.Duration(receiptDays)*24*time.Hour).Unix(), limit)
-	return err
+	if err != nil {
+		return err
+	}
+	// Passive checkpoints avoid waiting for readers or forcing a hot-path
+	// truncation. Busy readers may leave old WAL pages; this is not secure erase.
+	var busy, frames, checkpointed int
+	return s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &frames, &checkpointed)
 }

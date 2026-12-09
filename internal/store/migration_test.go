@@ -42,7 +42,7 @@ func TestConnectionPragmasSurviveReopen(t *testing.T) {
 	}
 	defer s.Close()
 	s.db.SetMaxIdleConns(0)
-	for name, want := range map[string]int{"foreign_keys": 1, "synchronous": 2, "busy_timeout": 5000, "user_version": SchemaVersion} {
+	for name, want := range map[string]int{"foreign_keys": 1, "synchronous": 2, "busy_timeout": 5000, "secure_delete": 1, "wal_autocheckpoint": 1000, "user_version": SchemaVersion} {
 		var got int
 		if err := s.db.QueryRowContext(ctx, "PRAGMA "+name).Scan(&got); err != nil || got != want {
 			t.Errorf("%s: got %d want %d: %v", name, got, want, err)

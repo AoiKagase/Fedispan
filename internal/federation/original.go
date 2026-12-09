@@ -139,6 +139,9 @@ func (v OriginalVerifier) Verify(ctx context.Context, body []byte, actor string,
 	if !hasSig && !hasProof {
 		return none, nil
 	}
+	if err := originalSemantics(ctx, doc); err != nil {
+		return none, err
+	}
 	if _, err := URL(actor); err != nil {
 		return none, err
 	}
@@ -277,6 +280,9 @@ func originalJCS(v any) ([]byte, error) {
 func originalRDF(ctx context.Context, doc map[string]any) ([]byte, error) {
 	// RDF canonicalization is synchronous. First expand with bounded input, then
 	// bound the RDF graph before starting expensive blank-node permutations.
+	if err := originalSemantics(ctx, doc); err != nil {
+		return nil, err
+	}
 	nodes := 0
 	var check func(any, int) error
 	check = func(value any, depth int) error {
@@ -363,11 +369,16 @@ func originalContext(value any) error {
 			return fmt.Errorf("original context limit")
 		}
 		for _, v := range x {
+			if _, nested := v.([]any); nested {
+				return fmt.Errorf("nested original context arrays unsupported")
+			}
 			if err := originalContext(v); err != nil {
 				return err
 			}
 		}
 		return nil
+	case map[string]any:
+		return inlineOriginalContext(x)
 	default:
 		return fmt.Errorf("inline original contexts unsupported")
 	}

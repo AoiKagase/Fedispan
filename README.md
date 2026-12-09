@@ -1,5 +1,7 @@
 # FediSpan
 
+外部レビュー修正の現行仕様は [docs/REVIEW-FIXES.md](docs/REVIEW-FIXES.md) と [docs/LIFECYCLE.md](docs/LIFECYCLE.md) を参照してください。SQLiteはv9へ移行します。既知のMastodon/MisskeyインラインJSON-LD定義、Mastodonの`atomUri`と`#delete`、Announce先行Create、制御原本保持、参加解除後の認可済み取消、配送順序待ちを改善しました。管理者の通信遮断は取消の参加資格例外でも迂回しません。実サーバー相互接続・実Redis障害復旧・raceの今回の再検証は未完了で、公開可能とは判定していません。
+
 **Bridging the Fediverse.**
 
 A lightweight, high-performance ActivityPub relay server written in Go, powered by mkq.
@@ -25,7 +27,7 @@ Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標�
 
 ## 必要環境
 
-ライフサイクルの対応表・署名制限・SQLite v8移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、inline JSON-LD context・未知暗号スイート・DID鍵は未対応です。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
+ライフサイクルの対応表・署名制限・SQLite v9移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、既知の固定定義と一致しないinline JSON-LD context・未知暗号スイート・DID鍵は未対応です。4 blank-node等の上限により複数添付を含む投稿が拒否される場合があります。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
 
 Go 1.27.4以上（mkq v1.6.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
 
@@ -104,7 +106,7 @@ make freebsd
 
 ## 制限事項（公開前に対応必須）
 
-実サーバーとの相互接続、削除・非公開化の受信側反映、FreeBSD実機のrc.d、実負荷・ディスク容量は未検証です。一般Announceの受信中継、Linked Data Signature、Ed25519、完全なRFC 9421/JSON-LD、委任・別ホストの鍵やsharedInbox、分散ワーカー、鍵ローテーションは未対応です。単一RSA鍵・同一ホストという厳格な境界を維持しています。フォロワー一覧は空のCollectionを返します。同意済みのテスト投稿だけで使用し、実相互接続と運用検証が済むまでは公開しないでください。
+実サーバーとの相互接続、削除・非公開化の受信側反映、FreeBSD実機のrc.d、実負荷・ディスク容量は未検証です。完全なRFC 9421/JSON-LD、DID・別ホストのsharedInbox、分散ワーカー、鍵ローテーションは未対応です。一般AnnounceとRSA2017/eddsa-jcs-2022は上記の限定プロファイルを実装しています。単一RSA鍵・同一ホストという厳格な境界を維持しています。フォロワー一覧は空のCollectionを返します。同意済みのテスト投稿だけで使用し、実相互接続と運用検証が済むまでは公開しないでください。
 
 取消と配送は同一オブジェクト・同一参加先でHTTP処理を直列化しますが、ネットワーク結果が不明な場合やプロセス停止をまたぐ場合の受信側順序・複製消去は保証できません。配送はat-least-onceです。過去の著者未記録データについては、推測でUpdate/Deleteの権限を与えません。
 

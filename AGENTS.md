@@ -22,6 +22,12 @@ Go製ActivityPubリレーを段階的に完成させる。mkqを標準ジョブ�
 
 ## 完了条件
 
+現行SQLiteはv9。Objectの著者とActivityごとの配送元参加世代を分離する。新Activityを過去CreateのFollow世代へ束縛しない。v8のCreate受理記録だけを配送済みの根拠にせず、抑止されたCreateは認証済み再送でのみ回復する。判別不能な旧suspended状態は通信遮断として保守的に移行する。
+
+Delete/Undo原本を公開投稿本文の取消SQLで消さない。opt-out/退会後の取消は本人の過去履歴へ限定し、管理者の通信遮断を維持する。通信遮断対象の著者が別の参加者を経由しても受理・配送・retryを認めない。ただしFediSpan自身の過去Announceを取り消す自前Undoは、通信可能な過去の宛先へ送る。
+
+署名方式にかかわらず既知の固定JSON-LD定義だけを許可する。原本を検証前に書き換えない。4 blank-node等の正規化上限を互換性だけの理由で緩和しない。Updateの先行配送待ちはSQLiteから復元し、mkqのDelayで試行を消費しない。原本消去は論理的な消去であり、WAL・バックアップ・SSDの完全な物理消去を主張しない。詳細と残存検証はdocs/REVIEW-FIXES.md。
+
 Activityライフサイクルの現行契約は `docs/LIFECYCLE.md`。原本転送は独立検証済みの公開Activityだけとし、不正・未対応原本署名を署名なし参照方式へ降格しない。非公開Update原文を保存・転送しない。Delete/Undo tombstoneはActor単位で管理し、著者とBoost実行者の権限を混同しない。原本はSQLiteに共有保存、Redisは配送ID・世代だけ。保持時間は `original_retention_hours`。Tombstone・著者・recipient履歴を本文の清掃と一緒に消さない。HTTP 2xxと相手側の編集・削除反映を区別する。
 
 変更にはテストを追加。コードフォーマット・エラー処理・コンテキストによるキャンセル・秘密情報を含まないログを徹底。署名検証や実サーバー互換を「確認済み」とするのは実測時のみ。未解決事項・設計変更・検証結果は `docs/VALIDATION.md` とREADMEへ追記。独立した本番用ジョブキューを追加しない。将来のバックエンド抽象化よりmkqの正しさと性能を優先。

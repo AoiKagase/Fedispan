@@ -67,7 +67,9 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string)
 	if exists != 1 {
 		return ErrForbidden
 	}
-	rows, err := t.QueryContext(ctx, "SELECT id FROM objects WHERE source_actor=? AND state='public' ORDER BY id", actor)
+	// Legacy publications have no source activity row. New lifecycle work is
+	// cancelled per source below: enrollment never owns another actor's object.
+	rows, err := t.QueryContext(ctx, "SELECT id FROM objects WHERE source_actor=? AND state='public' AND EXISTS(SELECT 1 FROM messages m WHERE m.object_ref=objects.id AND m.source_activity='' AND m.kind='Announce' AND m.object_id IS NOT NULL) ORDER BY id", actor)
 	if err != nil {
 		return err
 	}
@@ -87,6 +89,32 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string)
 	}
 	for _, id := range ids {
 		if err := s.withdrawTx(ctx, t, id); err != nil {
+			return err
+		}
+	}
+	rows, err = t.QueryContext(ctx, "SELECT id FROM activity_sources WHERE source_actor=? AND kind IN ('Create','Announce','Update') AND state='active' ORDER BY id", actor)
+	if err != nil {
+		return err
+	}
+	ids = nil
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err = t.ExecContext(ctx, "UPDATE activity_sources SET state='cancelled' WHERE id=?", id); err != nil {
+			return err
+		}
+		if err = s.cancelSourceTx(ctx, t, id); err != nil {
 			return err
 		}
 	}
@@ -175,7 +203,7 @@ func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
 // withdrawTx cancels only nonterminal work. Undo is sent even to destinations
 // with ambiguous delivery results, since an in-flight POST may have succeeded.
 func (s *Store) withdrawTx(ctx context.Context, t *sql.Tx, object string) error {
-	if _, err := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE object_ref=? AND mode='original'", object); err != nil {
+	if _, err := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE object_ref=? AND mode='original' AND kind IN ('Create','Announce','Update')", object); err != nil {
 		return err
 	}
 	if _, err := t.ExecContext(ctx, "UPDATE activity_sources SET state='cancelled' WHERE object_ref=? AND kind IN ('Create','Announce','Update')", object); err != nil {

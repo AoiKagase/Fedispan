@@ -1,5 +1,41 @@
 # FediSpan 検証記録
 
+## 2026-12-09：外部レビュー指摘の修正（最新ソース）
+
+詳細は[REVIEW-FIXES.md](REVIEW-FIXES.md)。下記が今回の結果であり、後続の過去Linux/Redis/race成功記録を今回の変更へ流用しない。Go 1.27.5 windows/amd64。mkq v1.6.0、既存依存、EnqueueBatch、Redis payload、Actor identityを維持し、go.mod/go.sumは差分なし。
+
+| 検査 | 結果 |
+| --- | --- |
+| `go fmt ./...` / `go mod tidy` / 最終`go mod tidy -diff` / `go mod verify` | PASS。最終tidy差分なし、all modules verified。既存の追跡済みgo.sumに変更なし |
+| `go test ./... -json -count=1` | PASS。トップレベル119成功・8 skip・0失敗。サブテストを含む完了イベントは152成功・8 skip・0失敗。9 package成功、versionはテストなし |
+| `go vet ./...` | PASS |
+| `go test -race -count=1 ./...` | 実行不能。runtime/cgo構築時に既存MinGW GCCのIllegal System DLL Relocation。WSLもWsl/E_ACCESSDENIEDで利用不可。今回のrace検証は未完了 |
+| `govulncheck ./...` | 判定不能。既存Windows版はGo 1.26製で1.27ソースを読めないため、キャッシュ済みv1.9.0をGo 1.27.5で別途構築。再実行はvuln.go.devのDNS解決不可で停止。No vulnerabilities foundとは記録しない |
+| Linux/FreeBSD amd64 `CGO_ENABLED=0 go build -trimpath` | クロスビルドPASS。実機実行/rc.d確認ではない。Goの自身のmodule stat cache書込みに非致命的なAccess denied警告が出たが、両build終了コード0と出力生成を確認 |
+| ファズ | Parse、Legacy署名パラメーター、URL、RFC 9421 preflight/input、共通context/RDFの6対象を各3秒・2 worker、合計188,273回でPASS。最後のElythia語彙追加後、context/RDFだけさらに2,889回PASS。短時間試験であり完全なDoS監査ではない |
+| 実Redis・クラッシュ・同時喪失復元 | 今回は未実施。専用Redis executableなし、WSL起動不可。opt-inを設定せずskip。本番Redis/DB/鍵は使っていない |
+| 6実装の実相互接続 / FreeBSD実機 | 未実施。再現手順と未対応範囲はACTIVITYPUB-COMPATIBILITY.md |
+
+skipの内訳：WindowsのUnix権限非対応でTestBackupRestoreAndTamper、TestRestoreSupportedOlderBackup、TestRejectSharedDataDirectory、TestBackupRestoreAfterSQLiteAndRedisLossの4件。使い捨てRedisの環境変数未指定でTestRedisEnqueueBatch、TestProcessCrashRecovery、TestRedisRestartRecovery、TestRedisTerminalRetryGenerationの4件。HTTP成功後停止・stall・Redis再起動/消失・バックアップ復元が今回再検証済みであるとはしない。
+
+### 再現・回帰・独立レビュー
+
+最優先5項目をそれぞれREDで再現し、署名・Mastodon形式、Announce先行Create、booster退会、Delete/Undo原本保持、opt-out後の歴史的取消を修正。追加3項目では偽埋め込み本文、危険context付き正しいJCS署名、Update追越しをREDで再現した。unsafe unsigned/canonical context、大小文字衝突、Tombstoneの型/日時/巨大値、Mastodon #deleteも試験。
+
+v8を再現したDBからの移行と抑止Createの認証済み再送、旧Publish＋新Updateの退会取消、現参加世代の新Updateと旧ジョブ拒否、転送者を介した著者hardblock、通信遮断時の鍵取得抑止、自前Undoの継続を追加。bodyのバイト一致、原本期限切れ拒否、Tombstone非復活、他人の削除拒否、歴史的宛先限定・通常の再投入/世代契約は既存試験も再実行した。
+
+Mastodon v5.0.0/mainのContextHelper・Adapter・Note/Delete serializer、Misskey develop contexts、Elythia develop verifier/compact/renderer/typesを再取得して照合。架空のMastodon形式RSA Activity 5種と、JCS付きatomUri/#deleteのInbox→SQLite→workerを試験した。実サーバー生成原本ではない。RSA fixtureは同じjson-goldの別入口で署名し、手計算N-Quads期待値と既存W3C JCSベクトルを併用。独立したJSON-LD実装との完全な相互検証は未実施。複数添付は4 blank-node制限で拒否され得る。
+
+独立した読み取り専用レビューではv8の抑止Create誤認、legacy混在取消漏れ、遮断後GET、曖昧suspended移行、採番走査を指摘。さらに別転送元経由の著者遮断と自前Undoの区別、新旧参加世代の是正を確認した。独立overlay再現4件は修正後全PASS、最後の有限なElythia定義追加も安全性差分レビューで重大問題なし。網羅的な脆弱性監査とは区別する。
+
+### 性能・保存・残存制限
+
+最終小型Mastodon RDF profileのWindows 3反復は0.985 / 1.748 / 2.191 ms/op、395,674 / 403,196 / 404,545 B/op、約4,848 alloc/op。短い反復を他の検証と並行しておりばらつきが大きい。RSA/HTTP/SQLite/Redisを含まず、変更前との性能回帰比較・CPU/RSS上限・最大graphの測定でもない。EnqueueBatch再計測はRedisなしのため未実施。sequence単独索引でmax採番の全件走査を避ける。
+
+SQLite v9移行、接続再生成後secure_delete=1/auto checkpoint設定、PASSIVE checkpointと管理DB/WAL/順序/制御待ち集計を試験。論理消去後もWAL/バックアップ/SSD等の残存はあり得る。自動VACUUMやバックアップ世代削除は追加していない。本文・署名値・秘密鍵を管理集計へ含めない。ブラウザでの追加集計確認は未実施。
+
+未完了の公開ゲートはLinux race/Unixバックアップ、今回の実Redis障害復旧、到達可能な脆弱性DBでのgovulncheck、実装別ライフサイクルの相互接続、FreeBSD rc.d、長時間負荷と容量。Iceshrimp.NETの現行inline定義など再取得できなかった上流は未確認のまま。厳密な遠隔順序・完全な削除反映・exactly-onceを主張しない。
+
 ## 2026-12-09：ActivityPubライフサイクル拡張
 
 ### 実装と単体・結合試験
