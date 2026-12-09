@@ -1,0 +1,49 @@
+# FediSpan implementation progress
+
+## Release plan
+
+1. Fault recovery: real worker stall, enqueue/HTTP crash boundaries, retry generations, SQLite migrations, exclusive data-directory access, stopped-service backup and restore.
+2. Federation: strict input validation, lifecycle tracking, Update/Delete/visibility changes, subscription termination, signature compatibility.
+3. Operations: authenticated administration, readiness and metrics, circuit breaker, bounded cleanup.
+4. Interoperability: measured tests against Mastodon, Misskey, Elythia, Iceshrimp.NET, Pleroma and Akkoma.
+5. Release gate: full Go/Redis checks, Linux/FreeBSD runtime checks and documented limitations.
+
+## Invariants
+
+SQLite remains authoritative. Acknowledgement follows commit. mkq v1.6.0 stays pinned; only mkqadapter imports it. EnqueueBatch retains ordered per-input results and deterministic delivery/generation IDs. Official AddBulk adoption is conditional on verified upstream support. No production HTTP security bypass.
+
+## Current execution
+
+- Added passing process-crash/stall tests and HTTP-success-before-commit crash tests. Linux backup/restore tests passed before later schema additions; rerun all checks for final source.
+- Added schema migrations through v7, connection-local PRAGMAs, OS advisory locks, stopped-service backup/restore with identity checks, generation-checked retry. Immutable terminal delivery events preserve historical failures across retry; backlog samples distinguish unknown from zero. Recipient identity is retained in terminal history for correct per-destination metrics.
+- Added duplicate-JSON rejection, public Update/Delete withdrawal and Undo announcements, server termination and per-user Block/Undo Block opt-out. Added a bounded RSA RFC 9421 request profile; round-trip/base tests exist; final full checks pending.
+- Added public status/API, consent-controlled listing, source-volume charts and authenticated admin templates. Argon2id x/crypto v0.60.0 requires x/sys v0.50.0; mkq remains v1.6.0. Added circuit breaker and retention maintenance.
+- Latest UI requirements: dark navy/teal; no promotional headline or topology; main relay-wide time-series chart; compact source-volume sparklines at right of each participant row; server icons, display name/domain/software/version/registration metadata; participation instructions for Mastodon >=5 handle, older Mastodon/Misskey inbox, Pleroma/Akkoma actor.
+- Canonical handle is now handler@<PUBLIC_HOST>, with fedispan and relay discovery aliases retained. Actor URI/key remain unchanged.
+- docs/ui-preview.html and production templates now have the main graph switch, per-source received/delivered sparklines, metadata/icon presentation, error labels, participation instructions and bounded internal list scrolling. Live preview uses synthetic data; it is not the backend's measured status.
+- Browser tooling was restored with a temporary compatibility junction at the former checkout name. The junction was removed nonrecursively after verification and the fedispan checkout was verified intact. Future shell work must explicitly use the current checkout directory. Browser inventory and legacy reference were inspected; no real server identities were copied into fixtures.
+- The dedicated local preview server serves only the synthetic design HTML on loopback; its browser tab is a design deliverable, not production status. Keep it available for review.
+- Passed: gofmt; tidy -diff with no changes; mod verify; Windows unit suite; Linux race suite with all opt-in Redis tests, including simultaneous SQLite/Redis loss and backup recovery; vet; govulncheck; Linux/FreeBSD CGO0 trimpath builds; five short fuzz targets and sequential enqueue baseline. Independent review and regression fix pass are recorded below. Real server and FreeBSD runtime tests remain unavailable.
+- Existing basic Go, Redis restart and cross-build results are recorded in VALIDATION.md; they are not evidence for new changes.
+- External interoperability and operating-system runtime verification require separate test environments. Do not claim public-release readiness without these results.
+- Git was initially absent. It was subsequently initialized at the user's request; the initial commit records the source, documentation, and go.sum.
+
+## Final review and fix pass
+
+- Independent read-only review found four important issues: cancellation ordering/stale eligibility, shared Undo audience, withdrawn public Announce reads, and refusal of supported older snapshots. No critical or minor findings were reported.
+- A final local privacy check also found that a shared-readable data directory could expose the private ledger to other OS users; added a failing Unix permission regression and reject such directories before opening the lock/database.
+- A final migration check found that a wrong base_url could migrate an older database before being rejected. Added a failing regression and validate existing identity before schema writes; new database identity is committed with the initial schema.
+- A re-enrollment regression found cancellation skipped a previously delivered Actor after its Follow changed. Cancellation now targets that Actor's current approved membership, while normal delivery retains its original Follow check. The HTTP lineage guard remains stable across Follow changes.
+- Ruling: use connection-direction traffic as the default while the optional direction question is unanswered: received is peer to FediSpan; delivered/errors are FediSpan to that peer. Cost: callers wanting origin-attributed fanout totals need a separate metric. A failing direction/error attribution regression was added before the query change.
+- Added failing regressions for stale eligibility/retry/public reads/shared audience and older backup restore; implemented fixes. Added a paused HTTP-send test verifying Undo waits for the local in-flight Announce. No claim of cross-process or ambiguous-network ordering.
+- Instance Block IDs are now recorded. Matching Undo Block leaves participation disabled until a new Follow and administrator approval; it does not auto-approve.
+- Restores accept supported older schemas in a read-only source check, migrate only the destination, and verify identity again. Legacy snapshots without an independently recorded key fingerprint are rejected instead of silently binding an arbitrary key.
+- Historical ruling: implementation initially used the existing non-Git checkout, without fabricated commits or a worktree. The later user-requested Git initialization and initial commit supersede that limitation.
+- Ruling: retain active-public cancellation bookkeeping beyond configured retention and prioritize withdrawal work over normal admission limits. Cost: retention is not a disk-capacity ceiling; workload/capacity testing remains a release gate.
+- Ruling: instance Undo Block requires fresh enrollment, and unverifiable legacy keys require external verification. Cost: explicit administrator recovery/enrollment rather than automatic resumption.
+- External federation interoperability, FreeBSD runtime, exhaustive signature/SSRF conformance and remote ordering under ambiguous failures are not inferred from unit/static checks. Existing at-least-once guarantees remain the boundary.
+
+## Decisions
+
+- Implementation used the existing checkout while Git metadata was absent; Git was initialized afterwards at the user's request.
+- Recovery tests may inject a transport or synchronization barrier only in test code. Test keys are generated in temporary directories and never checked in.

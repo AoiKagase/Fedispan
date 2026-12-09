@@ -1,0 +1,386 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"example.com/fedispan/internal/datalock"
+	"example.com/fedispan/internal/federation"
+	"example.com/fedispan/internal/mkqadapter"
+	"example.com/fedispan/internal/relay"
+	"example.com/fedispan/internal/store"
+	"example.com/fedispan/internal/version"
+	"example.com/fedispan/internal/webui"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	_ "modernc.org/sqlite"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type Config struct {
+	BaseURL               string   `json:"base_url"`
+	Listen                string   `json:"listen"`
+	DataDir               string   `json:"data_dir"`
+	RedisAddr             string   `json:"redis_addr"`
+	RedisPrefix           string   `json:"redis_prefix"`
+	Workers               int      `json:"workers"`
+	BatchSize             int      `json:"batch_size"`
+	AllowedHosts          []string `json:"allowed_hosts"`
+	AutoApprove           bool     `json:"auto_approve"`
+	TerminalRetentionDays int      `json:"terminal_retention_days"`
+	ReceiptRetentionDays  int      `json:"receipt_retention_days"`
+	SignatureFormat       string   `json:"signature_format"`
+}
+
+func load(path string) (Config, error) {
+	c := Config{Listen: "127.0.0.1:8080", DataDir: "./data", RedisAddr: "127.0.0.1:6379", RedisPrefix: "fedispan", Workers: 16, BatchSize: 64, TerminalRetentionDays: 30, ReceiptRetentionDays: 90}
+	f, e := os.Open(path)
+	if e != nil {
+		return c, e
+	}
+	defer f.Close()
+	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(&c); e != nil {
+		return c, e
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		return c, fmt.Errorf("trailing config data")
+	}
+	c.BaseURL = strings.TrimSuffix(c.BaseURL, "/")
+	u, e := federation.URL(c.BaseURL)
+	if e != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Port() != "" {
+		return c, fmt.Errorf("base_url must be an HTTPS DNS origin without port/path/query")
+	}
+	if c.Workers < 1 || c.Workers > 128 || c.BatchSize < 1 || c.BatchSize > 1000 || len(c.AllowedHosts) > 100 || c.DataDir == "" || c.RedisAddr == "" || c.RedisPrefix == "" || strings.Contains(c.RedisPrefix, ":") {
+		return c, fmt.Errorf("invalid config limits or Redis prefix")
+	}
+	if c.TerminalRetentionDays < 7 || c.TerminalRetentionDays > 3650 || c.ReceiptRetentionDays < c.TerminalRetentionDays || c.ReceiptRetentionDays > 3650 {
+		return c, fmt.Errorf("invalid retention limits")
+	}
+	if c.SignatureFormat != "" && c.SignatureFormat != "legacy" && c.SignatureFormat != "rfc9421" {
+		return c, fmt.Errorf("invalid signature_format")
+	}
+	if c.AutoApprove {
+		return c, fmt.Errorf("administrator approval is required; auto_approve must be false")
+	}
+	for _, h := range c.AllowedHosts {
+		if federation.Host("https://"+h) != h || h == u.Hostname() {
+			return c, fmt.Errorf("invalid allowed host %q", h)
+		}
+	}
+	return c, nil
+}
+func initKey(path string) error {
+	if _, e := os.Stat(path); e == nil {
+		return nil
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	k, e := rsa.GenerateKey(rand.Reader, 3072)
+	if e != nil {
+		return e
+	}
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	if e = pem.Encode(f, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	return f.Close()
+}
+func readKey(path string) (*rsa.PrivateKey, error) {
+	info, e := os.Stat(path)
+	if e != nil {
+		return nil, e
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("key must not be group/world accessible")
+	}
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil, e
+	}
+	p, _ := pem.Decode(b)
+	if p == nil {
+		return nil, fmt.Errorf("invalid key PEM")
+	}
+	return x509.ParsePKCS1PrivateKey(p.Bytes)
+}
+func printJSON(v any) error {
+	e := json.NewEncoder(os.Stdout)
+	e.SetIndent("", "  ")
+	return e.Encode(v)
+}
+func run() error {
+	flags := flag.NewFlagSet("fedispan", flag.ContinueOnError)
+	path := flags.String("config", "config.json", "configuration file")
+	if e := flags.Parse(os.Args[1:]); e != nil {
+		return e
+	}
+	args := flags.Args()
+	if len(args) == 0 {
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|stats|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+	}
+	if args[0] == "version" {
+		if len(args) != 1 {
+			return fmt.Errorf("version takes no arguments")
+		}
+		_, err := fmt.Fprintln(os.Stdout, version.Name+" "+version.Version)
+		return err
+	}
+	if args[0] == "hash-password" {
+		if len(args) != 1 {
+			return fmt.Errorf("hash-password takes no arguments; supply FEDISPAN_ADMIN_PASSWORD")
+		}
+		hash, err := webui.PasswordHash(os.Getenv("FEDISPAN_ADMIN_PASSWORD"))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, hash)
+		return err
+	}
+	c, e := load(*path)
+	if e != nil {
+		return e
+	}
+	ctx := context.Background()
+	if args[0] == "restore" {
+		if len(args) != 2 {
+			return fmt.Errorf("backup directory required")
+		}
+		return restoreData(ctx, args[1], c.DataDir, c.BaseURL)
+	}
+	keyPath := filepath.Join(c.DataDir, "actor.pem")
+	dbPath := filepath.Join(c.DataDir, "fedispan.sqlite3")
+	if _, err := os.Stat(filepath.Join(c.DataDir, "relay.sqlite3")); err == nil {
+		return fmt.Errorf("legacy database found: stop the service, back up SQLite and actor key, and migrate to fedispan.sqlite3 before continuing")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check legacy database: %w", err)
+	}
+	if args[0] == "init" {
+		if e = os.MkdirAll(c.DataDir, 0700); e != nil {
+			return e
+		}
+	}
+	lock, e := datalock.Acquire(c.DataDir)
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
+	if args[0] == "init" {
+		if _, dbErr := os.Stat(dbPath); dbErr == nil {
+			if _, keyErr := os.Stat(keyPath); keyErr != nil {
+				return fmt.Errorf("existing database requires original actor key: %w", keyErr)
+			}
+		}
+		if e = initKey(keyPath); e != nil {
+			return e
+		}
+	} else {
+		if _, e = os.Stat(dbPath); e != nil {
+			return fmt.Errorf("run init first: %w", e)
+		}
+	}
+	s, e := store.Open(ctx, dbPath, c.BaseURL)
+	if e != nil {
+		return e
+	}
+	defer s.Close()
+	if e := bindKey(ctx, s, keyPath); e != nil {
+		return e
+	}
+	switch args[0] {
+	case "backup":
+		if len(args) != 2 {
+			return fmt.Errorf("backup destination required")
+		}
+		return backupData(ctx, s, c.DataDir, args[1], c.BaseURL)
+	case "init":
+		return printJSON(map[string]string{"data_dir": c.DataDir, "actor": c.BaseURL + "/actor"})
+	case "members":
+		m, e := s.Members(ctx)
+		if e != nil {
+			return e
+		}
+		return printJSON(m)
+	case "stats":
+		m, e := s.Stats(ctx)
+		if e != nil {
+			return e
+		}
+		return printJSON(m)
+	case "deliveries":
+		if len(args) != 2 {
+			return fmt.Errorf("state required: pending|queued|sent|dead|cancelled")
+		}
+		switch args[1] {
+		case "pending", "queued", "sent", "dead", "cancelled":
+		default:
+			return fmt.Errorf("unknown delivery state")
+		}
+		rows, e := s.Deliveries(ctx, args[1], 100)
+		if e != nil {
+			return e
+		}
+		return printJSON(rows)
+	case "approve", "reject", "suspend", "opt-out", "listing-show", "listing-hide", "retry":
+		if len(args) != 2 {
+			return fmt.Errorf("argument required")
+		}
+		switch args[0] {
+		case "approve":
+			allowed := false
+			for _, h := range c.AllowedHosts {
+				if h == federation.Host(args[1]) {
+					allowed = true
+				}
+			}
+			if !allowed {
+				return fmt.Errorf("host not invited")
+			}
+			return s.Approve(ctx, args[1])
+		case "reject":
+			return s.Reject(ctx, args[1])
+		case "listing-show":
+			return fmt.Errorf("record listing consent through the authenticated administration interface")
+		case "listing-hide":
+			return s.SetPublicListing(ctx, args[1], false)
+		case "suspend", "opt-out":
+			return s.Suspend(ctx, args[1])
+		default:
+			return s.Retry(ctx, args[1])
+		}
+	case "serve":
+		return serve(c, s, keyPath)
+	default:
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+}
+func serve(c Config, s *store.Store, keyPath string) error {
+	k, e := readKey(keyPath)
+	if e != nil {
+		return e
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	startup, done := context.WithTimeout(ctx, 15*time.Second)
+	adapter, e := mkqadapter.Open(startup, c.RedisAddr, os.Getenv("FEDISPAN_REDIS_PASSWORD"), c.RedisPrefix, c.Workers)
+	done()
+	if e != nil {
+		return e
+	}
+	defer adapter.Close()
+	allowed := map[string]bool{}
+	for _, h := range c.AllowedHosts {
+		allowed[h] = true
+	}
+	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
+	a.SignatureFormat = c.SignatureFormat
+	handler, e := webui.New(s, c.BaseURL, allowed, adapter.Ready, os.Getenv("FEDISPAN_ADMIN_PASSWORD_HASH"), a.Routes())
+	if e != nil {
+		return e
+	}
+	worker, e := adapter.Start(c.Workers, a.Deliver)
+	if e != nil {
+		return e
+	}
+	pumpCtx, pumpStop := context.WithCancel(context.Background())
+	pumpDone := make(chan struct{})
+	go func() { defer close(pumpDone); relay.RunOutbox(pumpCtx, s, adapter, adapter, c.BatchSize) }()
+	maintenanceDone := make(chan struct{})
+	if err := s.SampleQueue(ctx, time.Now()); err != nil {
+		slog.Warn("queue sampling failed")
+	}
+	go func() {
+		defer close(maintenanceDone)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pumpCtx.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(pumpCtx, 10*time.Second)
+				err := s.SampleQueue(ctx, time.Now())
+				if err == nil {
+					err = s.Cleanup(ctx, time.Now(), c.TerminalRetentionDays, c.ReceiptRetentionDays, 1000)
+				}
+				cancel()
+				if err != nil && pumpCtx.Err() == nil {
+					slog.Warn("retention cleanup failed")
+				}
+			}
+		}
+	}()
+	metadataDone := make(chan struct{})
+	go func() {
+		defer close(metadataDone)
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-pumpCtx.Done():
+				return
+			case <-timer.C:
+				if err := a.RefreshMetadata(pumpCtx); err != nil && pumpCtx.Err() == nil {
+					slog.Warn("metadata refresh failed")
+				}
+				timer.Reset(5 * time.Minute)
+			}
+		}
+	}()
+	server := &http.Server{Addr: c.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	errs := make(chan error, 1)
+	go func() { slog.Info("relay listening", "address", c.Listen); errs <- server.ListenAndServe() }()
+	var serverErr error
+	select {
+	case <-ctx.Done():
+	case serverErr = <-errs:
+	}
+	shutdown, stop := context.WithTimeout(context.Background(), 45*time.Second)
+	defer stop()
+	if e = server.Shutdown(shutdown); e != nil {
+		_ = server.Close()
+		slog.Warn("HTTP shutdown", "error", e)
+	}
+	pumpStop()
+	<-pumpDone
+	<-maintenanceDone
+	<-metadataDone
+	if e = worker.Drain(shutdown); e != nil {
+		slog.Warn("worker drain", "error", e)
+		stopCtx, end := context.WithTimeout(context.Background(), 5*time.Second)
+		defer end()
+		_ = worker.Stop(stopCtx)
+	}
+	if errors.Is(serverErr, http.ErrServerClosed) {
+		return nil
+	}
+	return serverErr
+}
+func main() {
+	if e := run(); e != nil {
+		slog.Error("relay", "error", e)
+		os.Exit(1)
+	}
+}

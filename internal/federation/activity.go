@@ -1,0 +1,189 @@
+package federation
+
+import (
+	"bytes"
+	"context"
+	"crypto/rsa"
+	"encoding/json"
+	"example.com/fedispan/internal/version"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const Public = "https://www.w3.org/ns/activitystreams#Public"
+const AS = "https://www.w3.org/ns/activitystreams"
+
+// RelayUsername is independent of the software/binary name and persistent
+// actor URI. Previous discovery handles remain aliases.
+const RelayUsername = "handler"
+
+type IRIs []string
+
+func (a *IRIs) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(b, []byte("null")) {
+		*a = nil
+		return nil
+	}
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*a = []string{s}
+		return nil
+	}
+	var ss []string
+	if e := json.Unmarshal(b, &ss); e != nil {
+		return e
+	}
+	*a = ss
+	return nil
+}
+func (a IRIs) Has(s string) bool {
+	for _, x := range a {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+type Activity struct {
+	ID     string          `json:"id"`
+	Type   string          `json:"type"`
+	Actor  string          `json:"actor"`
+	Object json.RawMessage `json:"object"`
+	To     IRIs            `json:"to"`
+	Bto    IRIs            `json:"bto"`
+	Bcc    IRIs            `json:"bcc"`
+}
+type Note struct {
+	ID           string `json:"id"`
+	Type         string `json:"type"`
+	AttributedTo IRIs   `json:"attributedTo"`
+	To           IRIs   `json:"to"`
+	Bto          IRIs   `json:"bto"`
+	Bcc          IRIs   `json:"bcc"`
+}
+
+func Parse(body []byte) (Activity, error) {
+	var a Activity
+	if e := strictJSON(body); e != nil {
+		return a, e
+	}
+	if e := json.Unmarshal(body, &a); e != nil {
+		return a, e
+	}
+	if Host(a.Actor) == "" || Host(a.ID) != Host(a.Actor) || a.Type == "" || len(a.Object) == 0 || a.Type != "Update" && (len(a.Bto) > 0 || len(a.Bcc) > 0) {
+		return a, fmt.Errorf("invalid activity envelope")
+	}
+	return a, nil
+}
+func (a Activity) PublicNote() (Note, error) {
+	var n Note
+	if a.Type != "Create" || !a.To.Has(Public) || len(a.Bto) > 0 || len(a.Bcc) > 0 {
+		return n, fmt.Errorf("only explicit public Create")
+	}
+	if e := json.Unmarshal(a.Object, &n); e != nil {
+		return n, e
+	}
+	if n.Type != "Note" || Host(n.ID) != Host(a.Actor) || !n.To.Has(Public) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor || len(n.Bto) > 0 || len(n.Bcc) > 0 {
+		return n, fmt.Errorf("note is not eligible")
+	}
+	return n, nil
+}
+
+// ChangedNote verifies authorship even for a withdrawal. Private addressing is
+// inspected only to cancel prior public announcements; it is never forwarded.
+func (a Activity) ChangedNote() (Note, bool, error) {
+	var n Note
+	if a.Type != "Update" {
+		return n, false, fmt.Errorf("expected Update")
+	}
+	if err := json.Unmarshal(a.Object, &n); err != nil {
+		return n, false, err
+	}
+	if n.Type != "Note" || Host(n.ID) != Host(a.Actor) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor {
+		return n, false, fmt.Errorf("invalid updated Note ownership")
+	}
+	public := a.To.Has(Public) && n.To.Has(Public) && len(a.Bto) == 0 && len(a.Bcc) == 0 && len(n.Bto) == 0 && len(n.Bcc) == 0
+	return n, public, nil
+}
+func (a Activity) DeletedObject() (string, error) {
+	var id string
+	if err := json.Unmarshal(a.Object, &id); err != nil {
+		var tombstone struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(a.Object, &tombstone); err != nil || tombstone.Type != "Tombstone" {
+			return "", fmt.Errorf("invalid deleted object")
+		}
+		id = tombstone.ID
+	}
+	if Host(id) != Host(a.Actor) {
+		return "", fmt.Errorf("deleted object origin mismatch")
+	}
+	return id, nil
+}
+func (a Activity) FollowTarget() (string, error) {
+	var s string
+	if e := json.Unmarshal(a.Object, &s); e != nil {
+		return "", e
+	}
+	return s, nil
+}
+
+type RemoteActor struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Inbox     string `json:"inbox"`
+	PublicKey struct {
+		ID    string `json:"id"`
+		Owner string `json:"owner"`
+		PEM   string `json:"publicKeyPem"`
+	} `json:"publicKey"`
+}
+
+func FetchActor(ctx context.Context, c *http.Client, id, keyID, localKeyID string, localKey *rsa.PrivateKey) (RemoteActor, *rsa.PublicKey, error) {
+	return FetchActorWithFormat(ctx, c, id, keyID, localKeyID, localKey, "legacy")
+}
+func FetchActorWithFormat(ctx context.Context, c *http.Client, id, keyID, localKeyID string, localKey *rsa.PrivateKey, format string) (RemoteActor, *rsa.PublicKey, error) {
+	var a RemoteActor
+	u, e := URL(id)
+	if e != nil {
+		return a, nil, e
+	}
+	r, e := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+	if e != nil {
+		return a, nil, e
+	}
+	r.Header.Set("Accept", MediaType)
+	r.Header.Set("User-Agent", version.UserAgent)
+	if e = SignWithFormat(r, nil, localKeyID, localKey, time.Now(), format); e != nil {
+		return a, nil, e
+	}
+	resp, e := c.Do(r)
+	if e != nil {
+		return a, nil, e
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return a, nil, fmt.Errorf("actor HTTP %d", resp.StatusCode)
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, (256<<10)+1))
+	if e != nil || len(b) > 256<<10 {
+		return a, nil, fmt.Errorf("actor body too large or unreadable")
+	}
+	if e = strictJSON(b); e != nil {
+		return a, nil, e
+	}
+	if e = json.Unmarshal(b, &a); e != nil {
+		return a, nil, e
+	}
+	if a.ID != id || a.PublicKey.Owner != id || a.PublicKey.ID != keyID || Host(a.Inbox) != Host(id) || !strings.HasPrefix(keyID, id+"#") {
+		return a, nil, fmt.Errorf("actor/key/inbox mismatch")
+	}
+	k, e := ParsePublic(a.PublicKey.PEM)
+	return a, k, e
+}

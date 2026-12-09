@@ -1,0 +1,6 @@
+# Merge with local Redis config; dedicated Redis instance recommended.
+bind 127.0.0.1
+protected-mode yes
+appendonly yes
+appendfsync everysec
+maxmemory-policy noeviction

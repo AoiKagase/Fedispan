@@ -1,0 +1,49 @@
+package telemetry
+
+import (
+	"fmt"
+	"io"
+	"sync/atomic"
+	"time"
+)
+
+var bounds = [...]time.Duration{5 * time.Millisecond, 20 * time.Millisecond, 100 * time.Millisecond, 500 * time.Millisecond, time.Second, 5 * time.Second, 20 * time.Second}
+
+type Histogram struct {
+	buckets     [8]atomic.Uint64
+	nanoseconds atomic.Uint64
+}
+
+func (h *Histogram) Observe(d time.Duration) {
+	d = max(d, 0)
+	h.nanoseconds.Add(uint64(d))
+	i := 0
+	for i < len(bounds) && d > bounds[i] {
+		i++
+	}
+	h.buckets[i].Add(1)
+}
+func (h *Histogram) Write(w io.Writer, name string) {
+	fmt.Fprintf(w, "# TYPE %s histogram\n", name)
+	var count uint64
+	for i := range h.buckets {
+		count += h.buckets[i].Load()
+		label := "+Inf"
+		if i < len(bounds) {
+			label = fmt.Sprintf("%g", bounds[i].Seconds())
+		}
+		fmt.Fprintf(w, "%s_bucket{le=%q} %d\n", name, label, count)
+	}
+	fmt.Fprintf(w, "%s_count %d\n%s_sum %g\n", name, count, name, float64(h.nanoseconds.Load())/float64(time.Second))
+}
+
+var EnqueueDuration Histogram
+var DeliveryDuration Histogram
+var EnqueueErrors atomic.Uint64
+
+func Write(w io.Writer) {
+	EnqueueDuration.Write(w, "fedispan_enqueue_batch_seconds")
+	DeliveryDuration.Write(w, "fedispan_delivery_attempt_seconds")
+	fmt.Fprintln(w, "# TYPE fedispan_enqueue_item_errors_total counter")
+	fmt.Fprintf(w, "fedispan_enqueue_item_errors_total %d\n", EnqueueErrors.Load())
+}

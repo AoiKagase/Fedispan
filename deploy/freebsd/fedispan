@@ -1,0 +1,17 @@
+#!/bin/sh
+# PROVIDE: fedispan
+# REQUIRE: NETWORKING LOGIN redis
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="fedispan"
+rcvar="fedispan_enable"
+load_rc_config "$name"
+: ${fedispan_enable:=NO}
+: ${fedispan_user:=fedispan}
+: ${fedispan_config:=/usr/local/etc/fedispan/config.json}
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-p ${pidfile} -u ${fedispan_user} -S /usr/local/bin/fedispan -config ${fedispan_config} serve"
+# daemon(8) switches users itself; do not let rc.subr run daemon as that user.
+unset fedispan_user
+run_rc_command "$1"

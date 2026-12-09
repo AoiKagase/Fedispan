@@ -1,0 +1,139 @@
+# FediSpan
+
+**Bridging the Fediverse.**
+
+A lightweight, high-performance ActivityPub relay server written in Go, powered by mkq.
+
+初期バージョンは `0.1.0-dev`。性能表現はプロジェクトの目標であり、ベンチマーク結果ではありません。
+Goモジュール名は所有者確定まで `example.com/fedispan` を使用します。推奨チェックアウト名は `fedispan` です。
+バージョンの正本は `internal/version/version.go`。CLI、NodeInfo、送信User-Agentが共有します。
+
+```sh
+fedispan version
+# fedispan 0.1.0-dev
+```
+
+Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標準配送キューとして採用し、SQLiteのTransactional Outboxで受信と配送の状態を永続化します。Codexでの継続開発を前提としたソース一式です。**実運用・公開リレー用の完成品ではありません。**
+
+## 現在の機能
+
+- Service Actor、WebFinger、NodeInfo、Inbox / Outbox、ヘルスチェック、Announce取得。
+- 招待ドメインのService/ApplicationによるFollow、管理者承認、Accept/Reject、Undo Follow、Block/opt-out。自動承認は無効。
+- 明示PublicのCreate/Noteを参照Announceとして配送。本人のUpdate/Delete・非公開化は未配送を取り消し、既存AnnounceのUndoを配送。投稿本文は保存しない。
+- Legacy RSA署名と限定したRFC 9421 RSAプロファイル、Digest・対象URI・鮮度・鍵所有関係の検証。HTTPS/SSRF防御、重複JSON拒否、サイズ制限を維持。
+- SQLite配送台帳、世代付き再投入、mkq `EnqueueBatch`、Retry-After、並列上限、ドメイン別サーキットブレーカー、Drain、バックアップ／復元、認証付き管理画面と公開ステータス。Redisジョブは配送IDと世代だけ。
+
+## 必要環境
+
+Go 1.27.4以上（mkq v1.6.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
+
+## 開発環境で起動する
+
+```sh
+cp config.example.json config.json
+# base_url、allowed_hosts（参加するサーバーの実際のActorホスト名）を編集
+# Redisは専用のローカルインスタンスを用意すること
+# go.sum を含めて依存関係を検証すること。
+go mod tidy
+go test ./...
+go vet ./...
+CGO_ENABLED=0 go build -trimpath -o fedispan ./cmd/fedispan
+./fedispan -config config.json init
+./fedispan -config config.json serve
+```
+
+Redisにパスワードを設定した場合は `FEDISPAN_REDIS_PASSWORD` 環境変数を使用。`redis_prefix` の既定値は `fedispan`。複数インスタンスでは専用の一意な値にします。Redisは `appendonly yes`、`appendfsync everysec`、`maxmemory-policy noeviction` を推奨。例は `deploy/redis.conf.example`。使い捨て環境で停止・再起動・データ消失後の同一ID再投入と、元DBを使わないSQLite/Redis同時喪失想定のバックアップ復元を検証済みです。実機運用の復旧演習は未実施です。
+
+HTTPSリバースプロキシは `deploy/nginx/fedispan.conf` を参考にし、Host・リクエストURIを書き換えないこと。送信元からアクセス可能な公開DNSと証明書が必要です。テスト用でもSSRF防御を無効化しないこと。実サーバーの署名付き通信で検証するまでは外部公開しないでください。
+
+初期設定の `allowed_hosts` は空です（全拒否）。意図したテスト用ホストだけ追加し、再起動します。`auto_approve` はfalseを必須とします。CLIはデータディレクトリの排他ロックを取得するため、サービス停止中に使用してください。稼働中の承認・停止・再投入は認証付き管理画面から行います。
+
+```sh
+./fedispan -config config.json members
+./fedispan -config config.json approve https://remote.example/actor
+./fedispan -config config.json stats
+./fedispan -config config.json deliveries dead
+./fedispan -config config.json retry DELIVERY_ID
+./fedispan -config config.json suspend https://remote.example/actor
+```
+
+参加時の指定先は、Mastodon 5.0以降では `handler@fedispan.example.org`、Mastodon 5.0より前とMisskeyでは `https://fedispan.example.org/inbox`、Pleroma/Akkoma方式では `https://fedispan.example.org/actor` です。旧 `fedispan` / `relay` ハンドルもWebFingerエイリアスとして受理します。入力方式を公式資料・ソースで確認したことと、各ソフトウェアとの相互接続試験は区別します。実接続は未検証であり、Actorの型・署名形式・ドメイン構造の違いにより接続できない場合があります。
+
+## ファイル構成
+
+```
+cmd/fedispan/             CLI、設定、起動・終了処理
+internal/federation/  ActivityPub形式、署名、SSRF対策
+internal/store/       SQLite・参加者・Transactional Outbox
+internal/jobqueue/    キュー抽象化・バッチ契約
+internal/mkqadapter/  mkq v1.6.0 adapter（将来のAddBulk実装箇所）
+internal/relay/       HTTP API・配送処理・outbox pump
+internal/webui/       公開ステータス・管理認証・embedテンプレート
+internal/datalock/    プロセス所有のデータディレクトリ排他ロック
+internal/telemetry/   固定ラベルの投入・配送ハンドラー計測
+deploy/              FreeBSD / Linux / Nginx / Redis設定例
+docs/                設計・検証記録・残課題
+AGENTS.md            Codexへの開発指示
+```
+
+## テスト
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+# 使い捨てのRedisインスタンスのみ。テスト用キーが残ります。
+FEDISPAN_TEST_REDIS_ADDR=127.0.0.1:6379 go test ./internal/mkqadapter -v
+# 停止・再起動・データ消失の試験は、別の使い捨てRedisを子プロセスとして起動する
+FEDISPAN_TEST_REDIS_SERVER=redis-server go test ./internal/mkqadapter -run TestRedisRestartRecovery -v
+# 実クラッシュ・SQLite/Redis同時喪失からの復元・世代付き再投入まで検証
+FEDISPAN_TEST_REDIS_ADDR=127.0.0.1:6379 FEDISPAN_TEST_REDIS_SERVER=redis-server go test -race -count=1 ./...
+# FreeBSDクロスビルド
+make freebsd
+```
+
+検証結果は `docs/VALIDATION.md`。Go 1.27.4で依存解決、全単体テスト（SQLite実ドライバを含む）、Linux上のraceテスト、vet、govulncheck、Linux/FreeBSD amd64のCGO無効ビルドを実施。Redis 8.0.2の実統合試験も成功。実Fediverse相互接続・FreeBSD実機のrc.d動作は未検証です。
+
+## 旧プロトタイプからの移行
+
+既存の `relay.sqlite3` を検出すると起動・initを拒否します。サービスを停止し、SQLiteの整合したバックアップと元の `actor.pem`、設定を保全してください。WALを含むDBを単体ファイルだけで移動せず、SQLiteのバックアップ機能で `fedispan.sqlite3` を作り、整合性を確認してから旧ファイル一式をデータディレクトリ外へ保管します。`base_url` とActor鍵は維持します。旧DBがデータディレクトリに残る間は起動できません。
+
+環境変数は `FEDISPAN_REDIS_PASSWORD` / `FEDISPAN_TEST_REDIS_ADDR`、配置例は `deploy/freebsd/fedispan`、`deploy/systemd/fedispan.service`、`deploy/nginx/fedispan.conf` に変更しました。Redis prefixを切り替える場合は旧ワーカーを停止し、SQLite台帳からの再投入を監視してください。自動移行は行いません。
+
+## 制限事項（公開前に対応必須）
+
+実サーバーとの相互接続、削除・非公開化の受信側反映、FreeBSD実機のrc.d、実負荷・ディスク容量は未検証です。一般Announceの受信中継、Linked Data Signature、Ed25519、完全なRFC 9421/JSON-LD、委任・別ホストの鍵やsharedInbox、分散ワーカー、鍵ローテーションは未対応です。単一RSA鍵・同一ホストという厳格な境界を維持しています。フォロワー一覧は空のCollectionを返します。同意済みのテスト投稿だけで使用し、実相互接続と運用検証が済むまでは公開しないでください。
+
+取消と配送は同一オブジェクト・同一参加先でHTTP処理を直列化しますが、ネットワーク結果が不明な場合やプロセス停止をまたぐ場合の受信側順序・複製消去は保証できません。配送はat-least-onceです。過去の著者未記録データについては、推測でUpdate/Deleteの権限を与えません。
+
+## 公開画面と管理
+
+公開トップは全体グラフと、公開に同意した参加サーバーの一覧です。全体は配送・受信・滞留・平均遅延を切り替え、サーバー別は受信（そのサーバー→FediSpan）／配送（FediSpan→そのサーバー）の2系列を表示します。制御通知も集計に含め、その宛先への24時間内の終端失敗があれば「エラー」と表示します。ソフトウェア情報・登録受付状態はNodeInfoの自己申告で、取得できなければ不明です。アイコンはSSRF対策付きの同一ホスト取得、サイズ検査、PNG変換を経てローカル配信し、取得できなければ頭文字を表示します。
+
+`/admin`は`FEDISPAN_ADMIN_PASSWORD_HASH`でArgon2idハッシュを渡した場合のみ有効です。パスワードはシークレット管理手段から`FEDISPAN_ADMIN_PASSWORD`へ供給し、`fedispan hash-password`の標準出力を同じ手段で保管・注入してください。値をソース・コマンド引数・履歴・ログへ保存しないでください。セッションは最大8時間、無操作1時間、再起動で失効します。管理操作には同一OriginとCSRFトークンが必要です。
+
+管理画面で参加承認／拒否／停止、失敗配送の世代付き再投入、公開掲載の同意確認を行います。秘密鍵取得・復元はWebから提供しません。`/readyz`はSQLiteとRedis、`/admin/metrics`は認証後に配送状態と投入・配送ハンドラーのヒストグラムを返します。メトリクスを外部収集する場合も認証を維持してください。
+
+## バックアップと保持期間
+
+サービス停止後、アクセス制御された新しい保存先に`fedispan -config config.json backup <BACKUP_DIRECTORY>`を実行します。DB、Actor鍵、base_url、チェックサム、スキーマ情報を一組で保管します。復元用設定の`data_dir`を新しいパスに変更し、`fedispan -config restore.json restore <BACKUP_DIRECTORY>`を実行します。既存ディレクトリは上書きしません。バックアップ原本は読み取り専用で検査し、対応する旧スキーマは復元先だけで移行します。DBに鍵の指紋がない旧バックアップは自動復元できません。元の鍵の外部検証が必要です。
+
+バックアップ時点より後の受信は復元できません。復元時は空の専用Redis／prefixを用意し、SQLiteからの未配送再投入を確認します。元のbase_urlと鍵を変えないでください。
+
+`terminal_retention_days`は既定30日、`receipt_retention_days`は90日。毎分最大1000件ずつ清掃します。公開状態の投稿については将来の取消に必要なメッセージ・配送記録を残し、削除済みの最小限の取消記録は保持します。期間設定はディスク使用量の絶対上限ではありません。
+
+`base_url` と秘密鍵は不変の連合アイデンティティです。データディレクトリを保護し、停止中にSQLite/鍵を整合した状態でバックアップしてください。1インスタンス1プロセス前提。詳細は `docs/DESIGN.md` と `AGENTS.md`。
+
+Unixではデータディレクトリを所有者だけがアクセスできる権限にしてください。共有読み取り可能なディレクトリは、非公開の配送台帳を保護するため起動時に拒否します。
+
+## 上流の参考資料
+
+- mkq v1.6.0: https://github.com/Elythia-Network/mkq/tree/v1.6.0
+- AddBulk: https://github.com/Elythia-Network/mkq/issues/151
+- Redis接続数: https://github.com/Elythia-Network/mkq/issues/153
+- ActivityPub: https://www.w3.org/TR/activitypub/
+- Mastodon relay: https://docs.joinmastodon.org/admin/relays/
+- 既存リレー互換性の参考: https://github.com/noellabo/pub-relay
+- modernc.org/sqlite: https://pkg.go.dev/modernc.org/sqlite@v1.64.0
+
+プロトタイプ自身のライセンスは所有者が決定してください（依存ライブラリのライセンスは各上流に従う）。既存リレーの実装ソースは転載していません。

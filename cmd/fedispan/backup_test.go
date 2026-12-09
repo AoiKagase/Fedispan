@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"example.com/fedispan/internal/store"
+)
+
+func TestBackupRestoreAndTamper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backup requires Unix key permission semantics; exercised on Linux/FreeBSD")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	backup := filepath.Join(root, "backup")
+	restored := filepath.Join(root, "restored")
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := initKey(filepath.Join(data, "actor.pem")); err != nil {
+		t.Fatal(err)
+	}
+	base := "https://fedispan.example"
+	s, err := store.Open(ctx, filepath.Join(data, "fedispan.sqlite3"), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Subscribe(ctx, store.Member{Actor: "https://remote.example/actor", Host: "remote.example", Inbox: "https://remote.example/inbox", FollowID: "https://remote.example/follow", Target: base + "/actor"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := backupData(ctx, s, data, backup, base); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if err := restoreData(ctx, backup, restored, base); err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.Open(ctx, filepath.Join(restored, "fedispan.sqlite3"), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	jobs, err := r.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("lost pending delivery: %v %v", jobs, err)
+	}
+	if err := restoreData(ctx, backup, restored, base); err == nil {
+		t.Fatal("overwrote existing data directory")
+	}
+	if err := restoreData(ctx, backup, filepath.Join(root, "wrong"), "https://other.example"); err == nil {
+		t.Fatal("wrong identity accepted")
+	}
+	if err := os.WriteFile(filepath.Join(backup, "actor.pem"), []byte("tampered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreData(ctx, backup, filepath.Join(root, "tampered"), base); err == nil {
+		t.Fatal("tampered key accepted")
+	}
+}
+
+func TestRestoreSupportedOlderBackup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix key permissions")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	source := filepath.Join(root, "backup")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(source, "actor.pem")
+	if err := initKey(key); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(source, "fedispan.sqlite3")
+	base := "https://fedispan.example"
+	s, err := store.Open(ctx, dbPath, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindKey(ctx, s, key); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `DROP TRIGGER delivery_terminal_event; DROP TABLE delivery_events; DROP TABLE queue_samples; DROP TABLE server_metadata; DROP TABLE icons; DROP TABLE optouts; DROP TABLE public_listing; DROP TABLE objects; DROP INDEX messages_object_ref; DROP INDEX deliveries_message; ALTER TABLE messages DROP COLUMN object_ref; PRAGMA user_version=1;`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := fileHash(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDigest, err := fileHash(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(backupManifest{Version: 1, Base: base, Database: digest, Key: keyDigest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "manifest.json"), manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "restored")
+	if err := restoreData(ctx, source, destination, base); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fileHash(dbPath)
+	if err != nil || after != digest {
+		t.Fatal("source backup was modified", err)
+	}
+	if err := store.CheckSnapshot(ctx, filepath.Join(destination, "fedispan.sqlite3"), base); err != nil {
+		t.Fatal(err)
+	}
+}

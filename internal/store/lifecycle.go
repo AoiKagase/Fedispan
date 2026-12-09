@@ -1,0 +1,234 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+)
+
+type ObjectChange struct {
+	Activity, Actor, Host, Object, Kind string
+	Public                              bool
+}
+
+func (s *Store) Reject(ctx context.Context, actor string) error {
+	return s.tx(ctx, func(t *sql.Tx) error {
+		m, err := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE actor=?", actor))
+		if err != nil {
+			return err
+		}
+		if m.State != "pending" {
+			return ErrConflict
+		}
+		if err := capacity(ctx, t, 1); err != nil {
+			return err
+		}
+		id := s.base + "/activities/" + Hash("reject", m.FollowID)
+		body, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": "Reject", "actor": s.base + "/actor", "to": []string{actor}, "object": map[string]any{"id": m.FollowID, "type": "Follow", "actor": actor, "object": m.Target}})
+		if err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, "UPDATE members SET state='left' WHERE actor=?", actor); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,created) VALUES(?,'Reject',?,?)", id, body, now()); err != nil {
+			return err
+		}
+		return insertDelivery(ctx, t, id, m)
+	})
+}
+
+func (s *Store) Block(ctx context.Context, id, actor string) error {
+	return s.tx(ctx, func(t *sql.Tx) error {
+		fresh, err := receipt(ctx, t, id, actor, "Block")
+		if err != nil || !fresh {
+			return err
+		}
+		var instance int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=?", actor).Scan(&instance); err != nil {
+			return err
+		}
+		if instance == 1 {
+			if _, err := t.ExecContext(ctx, "INSERT INTO optouts(actor,activity_id) VALUES(?,?) ON CONFLICT(actor) DO UPDATE SET activity_id=excluded.activity_id", actor, id); err != nil {
+				return err
+			}
+			return s.terminateTx(ctx, t, actor, "suspended")
+		}
+		return s.optOutTx(ctx, t, actor, id)
+	})
+}
+
+func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string) error {
+	var exists int
+	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=?", actor).Scan(&exists); err != nil {
+		return err
+	}
+	if exists != 1 {
+		return ErrForbidden
+	}
+	rows, err := t.QueryContext(ctx, "SELECT id FROM objects WHERE source_actor=? AND state='public' ORDER BY id", actor)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := s.withdrawTx(ctx, t, id); err != nil {
+			return err
+		}
+	}
+	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND state IN ('pending','queued')", now(), actor); err != nil {
+		return err
+	}
+	_, err = t.ExecContext(ctx, "UPDATE members SET state=? WHERE actor=?", state, actor)
+	return err
+}
+
+func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
+	if c.Kind != "Update" && c.Kind != "Delete" {
+		return ErrForbidden
+	}
+	return s.tx(ctx, func(t *sql.Tx) error {
+		var author, source, follow, state string
+		err := t.QueryRowContext(ctx, "SELECT author,source_actor,source_follow,state FROM objects WHERE id=?", c.Object).Scan(&author, &source, &follow, &state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+		// Historical rows with no recorded author require explicit migration;
+		// same-origin membership alone never authorizes a different user.
+		if author == "" || author != c.Actor {
+			return ErrForbidden
+		}
+		var eligible int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=? AND host=? AND follow_id=? AND state='approved'", source, c.Host, follow).Scan(&eligible); err != nil {
+			return err
+		}
+		if eligible != 1 {
+			return ErrForbidden
+		}
+		fresh, err := receipt(ctx, t, c.Activity, c.Actor, c.Kind)
+		if err != nil || !fresh {
+			return err
+		}
+		if state == "withdrawn" {
+			return nil
+		}
+		if c.Kind == "Delete" || !c.Public {
+			return s.withdrawTx(ctx, t, c.Object)
+		}
+		// A public edit causes a new reference announcement; the object body is
+		// fetched from its authenticated origin by receiving servers.
+		rows, err := t.QueryContext(ctx, "SELECT DISTINCT "+"m.actor,m.host,m.inbox,m.follow_id,m.target,m.state"+" FROM members m JOIN deliveries d ON d.recipient=m.actor JOIN messages x ON x.id=d.message_id WHERE x.object_ref=? AND x.kind='Announce' AND m.state='approved' ORDER BY m.actor", c.Object)
+		if err != nil {
+			return err
+		}
+		var members []Member
+		for rows.Next() {
+			m, err := scanMember(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			members = append(members, m)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if err := capacity(ctx, t, len(members)); err != nil {
+			return err
+		}
+		id := s.base + "/activities/" + Hash("update", c.Activity)
+		body, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": "Announce", "actor": s.base + "/actor", "object": c.Object, "to": []string{"https://www.w3.org/ns/activitystreams#Public"}, "cc": []string{s.base + "/followers"}})
+		if err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_ref,created) VALUES(?,'Announce',?,?,?,?,?)", id, body, source, follow, c.Object, now()); err != nil {
+			return err
+		}
+		for _, m := range members {
+			if err := insertDelivery(ctx, t, id, m); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// withdrawTx cancels only nonterminal work. Undo is sent even to destinations
+// with ambiguous delivery results, since an in-flight POST may have succeeded.
+func (s *Store) withdrawTx(ctx context.Context, t *sql.Tx, object string) error {
+	if _, err := t.ExecContext(ctx, "UPDATE objects SET state='withdrawn',updated=? WHERE id=?", now(), object); err != nil {
+		return err
+	}
+	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='object withdrawn' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE object_ref=? AND kind='Announce')", now(), object); err != nil {
+		return err
+	}
+	rows, err := t.QueryContext(ctx, `SELECT DISTINCT x.id,x.body,m.actor,m.host,m.inbox,m.follow_id,m.target,m.state
+FROM messages x JOIN deliveries d ON d.message_id=x.id JOIN members m ON m.actor=d.recipient
+WHERE x.object_ref=? AND x.kind='Announce' AND m.state='approved' ORDER BY x.id,m.actor`, object)
+	if err != nil {
+		return err
+	}
+	type undo struct {
+		id     string
+		body   []byte
+		member Member
+	}
+	var work []undo
+	for rows.Next() {
+		var u undo
+		m := &u.member
+		if err := rows.Scan(&u.id, &u.body, &m.Actor, &m.Host, &m.Inbox, &m.FollowID, &m.Target, &m.State); err != nil {
+			rows.Close()
+			return err
+		}
+		work = append(work, u)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	// Withdrawal is control-plane work derived from already admitted messages.
+	// Do not reject opt-out/deletion because normal admission is full. New
+	// publication remains backpressured until cancellation deliveries drain.
+	for _, u := range work {
+		id := s.base + "/activities/" + Hash("undo", u.id)
+		var audience struct {
+			To []string `json:"to"`
+			CC []string `json:"cc"`
+		}
+		if err := json.Unmarshal(u.body, &audience); err != nil {
+			return err
+		}
+		body, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": "Undo", "actor": s.base + "/actor", "object": json.RawMessage(u.body), "to": audience.To, "cc": audience.CC})
+		if err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,object_ref,created) VALUES(?,'Undo',?,?,?) ON CONFLICT(id) DO NOTHING", id, body, object, now()); err != nil {
+			return err
+		}
+		if err := insertDelivery(ctx, t, id, u.member); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -1,0 +1,14 @@
+{
+  "base_url": "https://fedispan.example.org",
+  "listen": "127.0.0.1:8080",
+  "data_dir": "./data",
+  "redis_addr": "127.0.0.1:6379",
+  "redis_prefix": "fedispan",
+  "workers": 16,
+  "batch_size": 64,
+  "allowed_hosts": [],
+  "auto_approve": false,
+  "signature_format": "legacy",
+  "terminal_retention_days": 30,
+  "receipt_retention_days": 90
+}

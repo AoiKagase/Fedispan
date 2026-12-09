@@ -1,0 +1,20 @@
+[Unit]
+Description=FediSpan ActivityPub relay
+After=network-online.target redis.service
+Wants=network-online.target
+[Service]
+User=fedispan
+Group=fedispan
+ExecStart=/usr/local/bin/fedispan -config /etc/fedispan/config.json serve
+Restart=on-failure
+WorkingDirectory=/var/lib/fedispan
+EnvironmentFile=-/etc/fedispan/runtime.env
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fedispan
+UMask=0077
+TimeoutStopSec=65
+[Install]
+WantedBy=multi-user.target
