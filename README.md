@@ -1,5 +1,15 @@
 # FediSpan
 
+## 現行：公開前改善（SQLite v12）
+
+新規受信のObject所有権・alias確認、Follow永続台帳、Announce観測版障壁、
+Outbox投入バックオフ、保存ジョブidentity照合、容量抑止を追加しました。
+実装・検証・未対応の区分は [第4次報告](docs/REVIEW4-REPORT.md)、
+公開阻害条件は [公開ゲート](docs/RELEASE-GATES.md) を参照してください。
+旧DBの誤所有権修復、六実装の実通信、FreeBSD実機、長時間負荷は残り、
+正式公開可能とは判定しません。以下のv11/v10検証節は過去の記録です。
+
+
 作業用ブランチはmkq v1.7.0とgo-redis v9.24.1を採用し、`EnqueueBatch`から公式`AddBulk`を呼び出します。重複・部分成功は要素ごとに判定し、結果不明・欠落・ID/世代不一致を成功扱いしません。SQLiteのCASとサイズ別メトリクスを維持します。仕様と検証の限界は [docs/DESIGN.md](docs/DESIGN.md) と [docs/VALIDATION.md](docs/VALIDATION.md) を参照してください。このworktreeではmasterの410対応（`62a605c`、SQLite v11）も内容統合しています。Git履歴の状態と今回の統合検証は検証記録を参照してください。
 
 410対応前の確定コミット `6717382` を起点とする作業用worktreeで、通常テスト・vet・依存整合性・Linux/FreeBSDクロスビルドを再確認しました。今回のWindows raceはMinGWのDLLエラー、脆弱性検査はDBのDNS解決不可、Linux/実Redis検証はWSL起動拒否のため未完了です。詳細は [docs/VALIDATION.md](docs/VALIDATION.md) の作業用worktree検証節を参照してください。

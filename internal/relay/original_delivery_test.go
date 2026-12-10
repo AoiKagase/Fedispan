@@ -92,6 +92,10 @@ func TestSignedOriginalDeliveryPreservesBytesAndRelayHTTPSignature(t *testing.T)
 			body, _ := json.Marshal(map[string]any{"id": actor, "type": "Person", "inbox": "https://source.example/inbox", "publicKey": map[string]string{"id": actor + "#key", "owner": actor, "publicKeyPem": federation.PublicPEM(httpKey)}, "assertionMethod": []any{map[string]string{"id": actor + "#ed25519", "type": "Multikey", "controller": actor, "publicKeyMultibase": testMultibase(append([]byte{0xed, 0x01}, pub...))}}})
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{federation.MediaType}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 		}
+		if r.URL.String() == "https://source.example/n" {
+			body := `{"id":"https://source.example/n","type":"Note","attributedTo":"https://source.example/one","to":["https://www.w3.org/ns/activitystreams#Public"],"atomUri":"tag:source.example,2026-12-09:objectId=1:objectType=Status","content":"public example"}`
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{federation.MediaType}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
 		return transport.RoundTrip(r)
 	})}
 	body := signOriginalTest(t, map[string]any{"@context": []any{federation.AS, "https://w3id.org/security/data-integrity/v2", map[string]any{"ostatus": "http://ostatus.org#", "atomUri": "ostatus:atomUri"}}, "id": "https://source.example/create/original", "type": "Create", "actor": actor, "to": []string{federation.Public}, "object": map[string]any{"id": "https://source.example/n", "type": "Note", "attributedTo": actor, "to": []string{federation.Public}, "atomUri": "tag:source.example,2026-12-09:objectId=1:objectType=Status", "content": "public example"}}, priv)

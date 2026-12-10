@@ -1,5 +1,15 @@
 # FediSpan implementation progress
 
+## Current pre-release hardening: SQLite v12
+
+See [REVIEW4-REPORT.md](REVIEW4-REPORT.md) for implementation evidence and
+[RELEASE-GATES.md](RELEASE-GATES.md) for unresolved release blockers.
+Durable Follow identity, bounded tentative ownership, canonical metadata trust,
+Announce observation barriers, content-aware Update recovery, enqueue backoff,
+stored-job identity checks and storage admission were added. Legacy poisoned
+ownership is not automatically reassigned. Older version sections are historical.
+
+
 ## mkq v1.7.0 adoption
 
 The adapter now calls official Queue.AddBulk while preserving EnqueueBatch's ordered per-input contract. BulkAddError is inspected per entry; a batch-level duplicate never acknowledges failures. Missing Jobs, wrong IDs/payloads, malformed result lengths and transport-only errors remain unconfirmed. The deterministic IDs, options, SQLite CAS and reference-only payload are unchanged. Empty/cancelled batches do not call Redis.

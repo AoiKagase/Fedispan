@@ -13,6 +13,12 @@ func recordVersion(ctx context.Context, t *sql.Tx, j jobqueue.Job, success bool)
  WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND m.activity_version>0
  AND (m.kind IN ('Create','Update') OR EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND a.kind IN ('Create','Update')))
  ON CONFLICT(delivery_id,generation) DO UPDATE SET http_success=max(http_success,excluded.http_success)`, success, j.DeliveryID, j.Generation)
+	if err != nil {
+		return err
+	}
+	// A reference may cause the recipient to fetch its observed version. This
+	// conservative barrier is separate from author-original attempts/HTTP success.
+	_, err = t.ExecContext(ctx, `INSERT INTO reference_versions SELECT d.id,d.generation,m.object_ref,m.activity_author,d.recipient,m.activity_version FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN activity_sources a ON a.id=m.source_activity WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND a.kind='Announce' AND m.activity_version>0 ON CONFLICT(delivery_id,generation) DO NOTHING`, j.DeliveryID, j.Generation)
 	return err
 }
 

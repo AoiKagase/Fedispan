@@ -3,9 +3,12 @@ package jobqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
+
+var ErrStoredIdentity = errors.New("stored queue job identity mismatch")
 
 // Job contains only a durable delivery reference, not an ActivityPub payload.
 // Generation changes only when an operator explicitly retries a terminal job.

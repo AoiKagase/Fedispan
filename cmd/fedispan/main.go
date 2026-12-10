@@ -30,6 +30,9 @@ import (
 )
 
 type Config struct {
+	DiskMinFreeMB          int      `json:"disk_min_free_mb"`
+	DiskWarnFreeMB         int      `json:"disk_warn_free_mb"`
+	DatabaseMaxMB          int      `json:"database_max_mb"`
 	BaseURL                string   `json:"base_url"`
 	Listen                 string   `json:"listen"`
 	DataDir                string   `json:"data_dir"`
@@ -80,6 +83,18 @@ func load(path string) (Config, error) {
 	}
 	if c.AutoApprove {
 		return c, fmt.Errorf("administrator approval is required; auto_approve must be false")
+	}
+	if c.DiskMinFreeMB == 0 {
+		c.DiskMinFreeMB = 256
+	}
+	if c.DiskWarnFreeMB == 0 {
+		c.DiskWarnFreeMB = 512
+	}
+	if c.DatabaseMaxMB == 0 {
+		c.DatabaseMaxMB = 10240
+	}
+	if c.DiskMinFreeMB < 64 || c.DiskWarnFreeMB < c.DiskMinFreeMB || c.DatabaseMaxMB < 64 || c.DiskWarnFreeMB > 1<<30 || c.DatabaseMaxMB > 1<<30 {
+		return c, fmt.Errorf("invalid storage capacity limits")
 	}
 	for _, h := range c.AllowedHosts {
 		if federation.Host("https://"+h) != h || h == u.Hostname() {
@@ -210,6 +225,7 @@ func run() error {
 		return e
 	}
 	defer s.Close()
+	s.ConfigureStorage(store.StorageLimits{MinFreeBytes: uint64(c.DiskMinFreeMB) << 20, WarnFreeBytes: uint64(c.DiskWarnFreeMB) << 20, MaxDatabaseBytes: uint64(c.DatabaseMaxMB) << 20})
 	if e := bindKey(ctx, s, keyPath); e != nil {
 		return e
 	}

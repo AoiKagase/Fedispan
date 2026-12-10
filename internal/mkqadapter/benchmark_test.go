@@ -13,12 +13,14 @@ import (
 
 // Opt-in measurement of the official AddBulk adapter.
 // The caller owns a disposable Redis; no shared keys are flushed or removed.
-func BenchmarkEnqueueBatch(b *testing.B) {
+func BenchmarkEnqueueBatch(b *testing.B)      { benchmarkEnqueue(b, false) }
+func BenchmarkSequentialEnqueue(b *testing.B) { benchmarkEnqueue(b, true) }
+func benchmarkEnqueue(b *testing.B, sequential bool) {
 	addr := os.Getenv("FEDISPAN_TEST_REDIS_ADDR")
 	if addr == "" {
 		b.Skip("set FEDISPAN_TEST_REDIS_ADDR to disposable Redis")
 	}
-	for _, size := range []int{1, 64, 256, 1000} {
+	for _, size := range []int{1, 16, 64, 256, 1000} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -38,7 +40,15 @@ func BenchmarkEnqueueBatch(b *testing.B) {
 					jobs[i] = jobqueue.Job{DeliveryID: fmt.Sprintf("%064x", iteration*size+i+1)}
 				}
 				start := time.Now()
-				results := a.EnqueueBatch(ctx, jobs)
+				var results []jobqueue.Result
+				if sequential {
+					results = jobqueue.Sequential(ctx, jobs, func(ctx context.Context, j jobqueue.Job) error {
+						_, err := a.queue.Add(ctx, j, a.options(j)...)
+						return err
+					})
+				} else {
+					results = a.EnqueueBatch(ctx, jobs)
+				}
 				latencies[iteration%len(latencies)] = time.Since(start)
 				if len(results) != len(jobs) {
 					b.Fatal("result count mismatch")

@@ -37,3 +37,12 @@ Delete/Undo原本を公開投稿本文の取消SQLで消さない。opt-out/退�
 Activityライフサイクルの現行契約は `docs/LIFECYCLE.md`。原本転送は独立検証済みの公開Activityだけとし、不正・未対応原本署名を署名なし参照方式へ降格しない。非公開Update原文を保存・転送しない。Delete/Undo tombstoneはActor単位で管理し、著者とBoost実行者の権限を混同しない。原本はSQLiteに共有保存、Redisは配送ID・世代だけ。保持時間は `original_retention_hours`。Tombstone・著者・recipient履歴を本文の清掃と一緒に消さない。HTTP 2xxと相手側の編集・削除反映を区別する。
 
 変更にはテストを追加。コードフォーマット・エラー処理・コンテキストによるキャンセル・秘密情報を含まないログを徹底。署名検証や実サーバー互換を「確認済み」とするのは実測時のみ。未解決事項・設計変更・検証結果は `docs/VALIDATION.md` とREADMEへ追記。独立した本番用ジョブキューを追加しない。将来のバックエンド抽象化よりmkqの正しさと性能を優先。
+
+
+## 第4次レビュー後の現行指示（v12）
+
+現行SQLiteはv12。mkq v1.7.0・公式AddBulk・EnqueueBatchを維持する。
+Follow永続台帳、暫定Object/検証済み所有権とalias、Announce観測版障壁、
+同版Updateの内容証拠、投入バックオフ、保存ジョブidentity、容量抑止を維持する。
+旧DBの誤所有権を自動再割当てしない。REVIEW4-REPORT/RELEASE-GATESの
+未対応事項を解決済みと推定しない。上のv11/v1.6.0現在表記は履歴として扱う。

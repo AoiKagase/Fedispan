@@ -1,0 +1,12 @@
+{
+  "command": "go test -trimpath -count=1 -json ./...",
+  "platform": "linux/amd64",
+  "go_version": "1.27.5",
+  "redis_version": "8.0.2",
+  "source_digest": "a2476374f23bda27801f723772f8040f006a29803c9dba6cfbe14b644467287d",
+  "exit": 0,
+  "passed_tests": 332,
+  "passed_packages": 9,
+  "skipped_tests": [],
+  "failed_tests": []
+}

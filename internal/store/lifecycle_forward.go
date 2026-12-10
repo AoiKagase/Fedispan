@@ -13,6 +13,9 @@ import (
 )
 
 type IncomingActivity struct {
+	ObservedVersion                                                time.Time
+	Fingerprint                                                    string
+	CanonicalVerified                                              bool // Object/author/alias verified through canonical HTTPS lookup.
 	AtomURI                                                        string
 	ID, Actor, Host, Kind, Object, Author, Target, Mode, Signature string
 	Public                                                         bool
@@ -59,6 +62,11 @@ func (s *Store) KnownAnnounce(ctx context.Context, id string) (AnnounceRecord, e
 }
 
 func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
+	if c.Public && (c.Kind == "Create" || c.Kind == "Announce" || c.Kind == "Update") {
+		if err := s.CheckStorageCapacity(ctx); err != nil {
+			return err
+		}
+	}
 	if c.ID == "" || c.Actor == "" || (c.Mode != "original" && c.Mode != "reference") {
 		return ErrForbidden
 	}
@@ -99,6 +107,18 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if control && (source.State != "approved" || opted > 0) {
 			if e = historicalControl(ctx, t, c, source); e != nil {
 				return e
+			}
+		}
+		if c.Kind == "Update" && c.Public {
+			var count int
+			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM objects WHERE id=?", c.Object).Scan(&count); e != nil {
+				return e
+			}
+			if count == 0 {
+				if c.Version.IsZero() {
+					return nil
+				}
+				return tentativeUpdate(ctx, t, c)
 			}
 		}
 		fresh, e := receipt(ctx, t, c.ID, c.Actor, c.Kind)
@@ -168,16 +188,65 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if known && author != "" && author != c.Author {
 			return ErrForbidden
 		}
-		if c.Public && c.Kind != "Delete" && c.AtomURI != "" {
-			var conflict int
-			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM objects WHERE atom_uri=? AND atom_uri<>'' AND id<>?", c.AtomURI, c.Object).Scan(&conflict); e != nil {
+		observed := int64(0)
+		if c.CanonicalVerified && !c.ObservedVersion.IsZero() {
+			observed = c.ObservedVersion.UnixNano()
+		}
+		if known && c.Public && observed > version {
+			if _, e = t.ExecContext(ctx, "UPDATE objects SET version=? WHERE id=?", observed, c.Object); e != nil {
 				return e
 			}
-			if conflict > 0 || known && atomURI != "" && atomURI != c.AtomURI {
+			version = observed
+		}
+		if !known && c.Kind == "Create" {
+			var tentative int64
+			if e = t.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM tentative_objects WHERE object_ref=? AND author=? AND created>=?", c.Object, c.Author, now()-7*86400).Scan(&tentative); e != nil {
+				return e
+			}
+			tentative = max(tentative, observed)
+			if tentative > versionValue {
+				if c.CanonicalVerified {
+					if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,'','','public',?,?,0)", c.Object, c.Author, now(), tentative); e != nil {
+						return e
+					}
+					metadata := c
+					metadata.AtomURI = ""
+					if e = verifyObjectMetadata(ctx, t, metadata); e != nil {
+						return e
+					}
+				}
+				_, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='stale' WHERE id=?", c.ID)
+				return e
+			}
+			if _, e = t.ExecContext(ctx, "DELETE FROM tentative_objects WHERE object_ref=? AND author=?", c.Object, c.Author); e != nil {
+				return e
+			}
+		}
+		if c.Public && c.Kind != "Delete" && c.AtomURI != "" {
+			if !federation.AtomURINamespace(c.AtomURI, c.Object, c.Author) {
+				return ErrForbidden
+			}
+			if !c.CanonicalVerified {
+				c.AtomURI = ""
+			}
+		}
+		if c.Public && c.Kind != "Delete" && c.AtomURI != "" {
+			var conflict int
+			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM verified_aliases WHERE alias=? AND object_ref<>?", c.AtomURI, c.Object).Scan(&conflict); e != nil {
+				return e
+			}
+			var verified string
+			if e = t.QueryRowContext(ctx, "SELECT coalesce((SELECT alias FROM verified_aliases WHERE object_ref=?),'')", c.Object).Scan(&verified); e != nil {
+				return e
+			}
+			if conflict > 0 || verified != "" && verified != c.AtomURI {
 				return ErrForbidden
 			}
 		}
 		if c.Kind == "Delete" {
+			if e = t.QueryRowContext(ctx, "SELECT coalesce((SELECT alias FROM verified_aliases WHERE object_ref=?),'')", c.Object).Scan(&atomURI); e != nil {
+				return e
+			}
 			if known && author != c.Actor {
 				return ErrForbidden
 			}
@@ -230,6 +299,18 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if !known || c.Version.IsZero() || versionValue < version || versionValue < updateVersion {
 				return nil
 			}
+			if c.Fingerprint != "" {
+				var different int
+				if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN activity_fingerprints f ON f.activity_id=a.id WHERE a.object_ref=? AND a.author=? AND a.kind='Update' AND a.version=? AND f.digest<>?`, c.Object, c.Author, versionValue, c.Fingerprint).Scan(&different); e != nil {
+					return e
+				}
+				if different > 0 {
+					return ErrConflict
+				}
+				if _, e = t.ExecContext(ctx, "INSERT INTO activity_fingerprints VALUES(?,?)", c.ID, c.Fingerprint); e != nil {
+					return e
+				}
+			}
 			if _, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='superseded' WHERE object_ref=? AND kind='Update' AND id<>? AND version<?", c.Object, c.ID, versionValue); e != nil {
 				return e
 			}
@@ -237,6 +318,9 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				return e
 			}
 			if _, e = t.ExecContext(ctx, "UPDATE objects SET version=max(version,?),update_version=?,updated=? WHERE id=?", versionValue, versionValue, now(), c.Object); e != nil {
+				return e
+			}
+			if e = verifyObjectMetadata(ctx, t, c); e != nil {
 				return e
 			}
 			return s.forwardTx(ctx, t, c, source, true)
@@ -273,11 +357,8 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				return e
 			}
 		}
-		if c.AtomURI != "" {
-			// Never replace an established alias with a different claim.
-			if _, e = t.ExecContext(ctx, "UPDATE objects SET atom_uri=? WHERE id=? AND atom_uri=''", c.AtomURI, c.Object); e != nil {
-				return e
-			}
+		if e = verifyObjectMetadata(ctx, t, c); e != nil {
+			return e
 		}
 		return s.forwardTx(ctx, t, c, source, false)
 	})
@@ -320,6 +401,13 @@ func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
+		"tentative_objects":           "SELECT count(*) FROM tentative_objects",
+		"verified_aliases":            "SELECT count(*) FROM verified_aliases",
+		"legacy_alias_claims":         "SELECT count(*) FROM legacy_alias_claims",
+		"enqueue_backoff":             "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.next_at>unixepoch()",
+		"enqueue_unknown":             "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.error_class='unknown'",
+		"queue_identity_mismatch":     "SELECT count(*) FROM deliveries WHERE last_error LIKE 'stored queue identity mismatch%'",
+		"reference_version_barriers":  "SELECT count(*) FROM reference_versions",
 		"inbox_gone_total":            "SELECT count(*) FROM membership_events WHERE reason='inbox_gone'",
 		"ordering_wait":               orderingWaitSQL,
 		"stale_suppressed":            "SELECT count(*) FROM activity_sources WHERE state='stale'",
@@ -354,6 +442,7 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 		counts[file.name] = info.Size()
 	}
 	for _, kind := range []string{"Create", "Announce", "Update", "Delete", "Undo"} {
+		// Fixed aggregate names are authenticated by the administration routes.
 		var received int64
 		if e := s.db.QueryRowContext(ctx, "SELECT count(*) FROM activity_sources WHERE kind=?", kind).Scan(&received); e != nil {
 			return nil, e
@@ -375,6 +464,19 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 			}
 			counts[mode+"_"+state] = n
 		}
+	}
+	storage, err := s.StorageStatus()
+	if err != nil {
+		return nil, err
+	}
+	counts["disk_free_bytes"] = int64(min(storage.FreeBytes, uint64(1<<63-1)))
+	counts["storage_warning"] = 0
+	counts["storage_suppressed"] = 0
+	if storage.Warning {
+		counts["storage_warning"] = 1
+	}
+	if storage.Suppressed {
+		counts["storage_suppressed"] = 1
 	}
 	return counts, nil
 }
@@ -452,11 +554,20 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 		if c.Kind == "Update" {
 			var existing int
 			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN messages p ON p.source_activity=a.id WHERE a.object_ref=? AND a.actor=? AND a.kind='Update' AND a.version=? AND a.id<>? AND a.state IN ('active','superseded') AND
- (EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=p.id AND d.recipient=? AND d.recipient_follow=? AND d.state<>'cancelled') OR
- EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=a.object_ref AND v.author=a.author AND v.version=a.version AND v.recipient=? AND v.recipient_follow=?))`, c.Object, c.Actor, version, c.ID, m.Actor, m.FollowID, m.Actor, m.FollowID).Scan(&existing); e != nil {
+ (EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=p.id AND d.recipient=? AND d.recipient_follow=? AND
+ (d.state='sent' OR (d.state IN ('pending','queued') AND (p.mode<>'original' OR p.original_expires>unixepoch() AND length(p.body)>0)) OR
+ (d.state='dead' AND (?='' OR NOT EXISTS(SELECT 1 FROM activity_fingerprints f WHERE f.activity_id=a.id AND f.digest=?))))) OR
+ EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=a.object_ref AND v.author=a.author AND v.version=a.version AND v.recipient=? AND v.recipient_follow=?))`, c.Object, c.Actor, version, c.ID, m.Actor, m.FollowID, c.Fingerprint, c.Fingerprint, m.Actor, m.FollowID).Scan(&existing); e != nil {
 				return e
 			}
 			if existing > 0 {
+				continue
+			}
+			var opportunities int
+			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity WHERE a.object_ref=? AND a.author=? AND a.kind='Update' AND a.version=? AND d.recipient=? AND d.recipient_follow=?`, c.Object, c.Author, version, m.Actor, m.FollowID).Scan(&opportunities); e != nil {
+				return e
+			}
+			if opportunities >= 3 {
 				continue
 			}
 		}

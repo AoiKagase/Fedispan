@@ -30,7 +30,7 @@ func lifecycleStore(t testing.TB) *Store {
 	return s
 }
 func incoming(id, kind string) IncomingActivity {
-	return IncomingActivity{ID: "https://source.example/" + id, Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: kind, Object: "https://source.example/note", Mode: "reference", Public: true, Version: time.Now()}
+	return IncomingActivity{CanonicalVerified: true, ID: "https://source.example/" + id, Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: kind, Object: "https://source.example/note", Mode: "reference", Public: true, Version: time.Now()}
 }
 func TestLifecycleDeleteBeforeCreateIsActorScoped(t *testing.T) {
 	s := lifecycleStore(t)

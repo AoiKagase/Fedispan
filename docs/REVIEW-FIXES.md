@@ -1,5 +1,13 @@
 # 外部レビュー修正報告
 
+## 第4次レビュー（SQLite v12）
+
+最新の修正・試験・独立レビューと未対応事項は
+[REVIEW4-REPORT.md](REVIEW4-REPORT.md)。
+正式公開の達成状況は [RELEASE-GATES.md](RELEASE-GATES.md)。
+以下の第3次以前の結果は履歴であり、今回の検証結果とは分ける。
+
+
 ## 第3次レビュー（2026-12-10）
 
 コミット`535663f`に対する今回の再現・変更・テスト・性能・リリース残作業は[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。SQLite v10の現行契約をDESIGN.md/LIFECYCLE.mdへ追記した。以下は前回の履歴として保持する。

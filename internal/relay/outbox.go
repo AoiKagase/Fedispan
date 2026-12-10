@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"example.com/fedispan/internal/jobqueue"
 	"example.com/fedispan/internal/store"
 	"fmt"
@@ -12,24 +13,79 @@ import (
 // Pump makes the transactional outbox available to mkq. Each result is
 // acknowledged individually; missing/ambiguous results remain pending.
 func Pump(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int) error {
-	jobs, e := s.Batch(ctx, "pending", time.Now().Unix(), limit)
+	return pumpAt(ctx, s, p, limit, time.Now())
+}
+func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int, at time.Time) error {
+	jobs, e := s.Batch(ctx, "pending", at.Unix(), limit)
 	if e != nil || len(jobs) == 0 {
 		return e
+	}
+	var first error
+	if inspector, ok := p.(jobqueue.Inspector); ok {
+		ready := make([]jobqueue.Job, 0, len(jobs))
+		for _, j := range jobs {
+			uncertain, err := s.EnqueueUncertain(ctx, j)
+			if err != nil {
+				return err
+			}
+			if !uncertain {
+				ready = append(ready, j)
+				continue
+			}
+			status, err := inspector.Inspect(ctx, j)
+			if err != nil && !errors.Is(err, jobqueue.ErrStoredIdentity) {
+				if first == nil {
+					first = err
+				}
+				if err = s.DeferEnqueue(ctx, j, err); err != nil {
+					return err
+				}
+				continue
+			}
+			if err == nil && status == jobqueue.Missing {
+				ready = append(ready, j)
+				continue
+			}
+			next, reason := "queued", ""
+			if err != nil || status == jobqueue.Completed || status == jobqueue.Failed {
+				next, reason = "dead", "queue reconciliation requires operator review"
+			}
+			if errors.Is(err, jobqueue.ErrStoredIdentity) {
+				reason = "stored queue identity mismatch; inspect and repair before retry"
+			}
+			if err = s.Transition(ctx, j, "pending", next, reason); err != nil {
+				return err
+			}
+		}
+		jobs = ready
+	}
+	if len(jobs) == 0 {
+		return first
+	}
+	deferAll := func(cause error) error {
+		for _, j := range jobs {
+			if err := s.DeferEnqueue(ctx, j, cause); err != nil {
+				return err
+			}
+		}
+		return cause
 	}
 	// Preserve SQLite's identities even if a producer reuses or mutates its
 	// input buffer. Validate the entire response before acknowledging any row.
 	results := p.EnqueueBatch(ctx, append([]jobqueue.Job(nil), jobs...))
 	if len(results) != len(jobs) {
-		return fmt.Errorf("producer result length mismatch")
+		return deferAll(fmt.Errorf("producer result length mismatch"))
 	}
 	for i, r := range results {
 		if r.Job != jobs[i] {
-			return fmt.Errorf("producer result identity mismatch")
+			return deferAll(fmt.Errorf("producer result identity mismatch"))
 		}
 	}
-	var first error
 	for _, r := range results {
 		if r.Err != nil {
+			if e = s.DeferEnqueue(ctx, r.Job, r.Err); e != nil {
+				return e
+			}
 			if first == nil {
 				first = r.Err
 			}
@@ -54,6 +110,12 @@ func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, 
 	}
 	for _, j := range jobs {
 		st, e := p.Inspect(ctx, j)
+		if errors.Is(e, jobqueue.ErrStoredIdentity) {
+			if e = s.Transition(ctx, j, "queued", "dead", "stored queue identity mismatch; inspect and repair before retry"); e != nil {
+				return e
+			}
+			continue
+		}
 		if e != nil {
 			return e
 		}

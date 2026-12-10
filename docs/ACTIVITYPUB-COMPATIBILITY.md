@@ -1,5 +1,16 @@
 # ActivityPub 上流調査と実機検証手順
 
+## 第4次：現在の互換性と未検証範囲
+
+URI Undo Follow/Block、埋め込みNote形式Undo Announce、Update alias補完を
+ローカルInbox回帰で検証。初回Createとalias申告には正規HTTPS取得を用いる。
+Mastodonの現行NoteSerializerとDeleteのalias検索を再確認したが、六実装の
+実通信・実際の編集/削除反映を今回確認したものではない。
+Question/Bot Announce/双方向Follow/追加署名/別ホスト委任は未拡張。
+固定contextと4 blank-node等の上限は維持する。詳細・表は
+[REVIEW4-REPORT.md](REVIEW4-REPORT.md)、残条件は [RELEASE-GATES.md](RELEASE-GATES.md)。
+
+
 ## 2026-12-10 HTTP 410による自動参加解除
 
 指定のMastodonコミット`0de93163c80dbf94627cd8fcca8c02b5e618207c`の一次ソースを再取得した。

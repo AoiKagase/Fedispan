@@ -58,12 +58,15 @@ func (a *Adapter) EnqueueBatch(ctx context.Context, jobs []jobqueue.Job) []jobqu
 	return results
 }
 func (a *Adapter) Inspect(ctx context.Context, j jobqueue.Job) (jobqueue.Status, error) {
-	_, s, err := a.queue.Get(ctx, j.ID())
+	stored, s, err := a.queue.Get(ctx, j.ID())
 	if errors.Is(err, mkq.ErrJobNotFound) {
 		return jobqueue.Missing, nil
 	}
 	if err != nil {
 		return jobqueue.Pending, err
+	}
+	if !validJob(stored) || stored.Data != j {
+		return jobqueue.Pending, jobqueue.ErrStoredIdentity
 	}
 	if s == nil {
 		return jobqueue.Pending, errors.New("mkq returned no job state")
@@ -86,17 +89,7 @@ func (e *retryAfter) Error() string { return e.cause.Error() }
 func (e *retryAfter) Unwrap() error { return e.cause }
 func (a *Adapter) Start(concurrency int, h jobqueue.Handler) (*mkq.Worker, error) {
 	return mkq.Process(a.queue, func(ctx context.Context, j *mkq.Job[jobqueue.Job]) (any, error) {
-		o := h(ctx, j.Data)
-		if o.Permanent {
-			return nil, fmt.Errorf("terminal: %v: %w", o.Err, mkq.ErrUnrecoverable)
-		}
-		if o.Delay > 0 {
-			return nil, mkq.Delay(o.Delay)
-		}
-		if o.Err != nil && o.RetryAfter > 0 {
-			return nil, &retryAfter{o.Err, o.RetryAfter}
-		}
-		return nil, o.Err
+		return runJob(ctx, j, h)
 	}, mkq.WithConcurrency(concurrency), mkq.WithMaxStalledCount(3), mkq.WithRetryDelayOverride(func(bc mkq.BackoffContext) (time.Duration, bool) {
 		var ra *retryAfter
 		if errors.As(bc.Err, &ra) {
@@ -104,4 +97,25 @@ func (a *Adapter) Start(concurrency int, h jobqueue.Handler) (*mkq.Worker, error
 		}
 		return 0, false
 	}))
+}
+
+func validJob(j *mkq.Job[jobqueue.Job]) bool {
+	return j != nil && j.Data.DeliveryID != "" && j.Data.Generation >= 0 && j.ID == j.Data.ID()
+}
+
+func runJob(ctx context.Context, j *mkq.Job[jobqueue.Job], h jobqueue.Handler) (any, error) {
+	if !validJob(j) {
+		return nil, fmt.Errorf("%w: %w", jobqueue.ErrStoredIdentity, mkq.ErrUnrecoverable)
+	}
+	o := h(ctx, j.Data)
+	if o.Permanent {
+		return nil, fmt.Errorf("terminal: %v: %w", o.Err, mkq.ErrUnrecoverable)
+	}
+	if o.Delay > 0 {
+		return nil, mkq.Delay(o.Delay)
+	}
+	if o.Err != nil && o.RetryAfter > 0 {
+		return nil, &retryAfter{o.Err, o.RetryAfter}
+	}
+	return nil, o.Err
 }

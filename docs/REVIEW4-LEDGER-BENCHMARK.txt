@@ -1,0 +1,6 @@
+BenchmarkReview4Ledger/10000/Batch   	      10	    326417 ns/op	    9896 B/op	     154 allocs/op
+BenchmarkReview4Ledger/10000/Eligible         	      10	    360723 ns/op	    2088 B/op	      42 allocs/op
+BenchmarkReview4Ledger/10000/BeginAttempt     	      10	    642322 ns/op	    5006 B/op	      76 allocs/op
+BenchmarkReview4Ledger/100000/Batch           	      10	    344187 ns/op	    9896 B/op	     154 allocs/op
+BenchmarkReview4Ledger/100000/Eligible        	      10	    327988 ns/op	    2088 B/op	      42 allocs/op
+BenchmarkReview4Ledger/100000/BeginAttempt    	      10	    562416 ns/op	    4412 B/op	      75 allocs/op

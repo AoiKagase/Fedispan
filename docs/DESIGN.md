@@ -1,5 +1,18 @@
 # FediSpan 設計ノート
 
+## v12：公開前品質改善の現行契約
+
+第4次の設計判断と根拠は [REVIEW4-REPORT.md](REVIEW4-REPORT.md)。
+Follow IDはreceiptとは独立して永続予約する。未知UpdateはObject/申告著者別の
+暫定情報とし、初回Createの正規HTTPS取得で著者と観測版を確認する。
+予約に使えるaliasは正規Objectとの対応と名前空間を検証したものだけ。
+旧aliasは保全するが無条件に信頼しない。
+Announce試行の観測版障壁と著者原本の試行/HTTP成功を分離する。
+投入は永続バックオフと不明結果照合を使い、制御/通常の索引付き選択を行う。
+SQLiteのみを正本とし、mkq v1.7.0/公式AddBulk/EnqueueBatchを維持する。
+以下のv11以前の節は、この変更と矛盾する箇所では履歴として扱う。
+
+
 ## mkq v1.7.0採用（現在のキュー契約）
 
 本節は後続のv1.6.0固定・AddBulk未実装の履歴記述に優先する。mkq v1.7.0/go-redis v9.24.1を採用し、アプリ側のEnqueueBatchは維持したまま公式Queue.AddBulkを使用する。Goは1.27.4以上、配送ID+世代・attempts=12・指数backoff 1分/jitter 0.2・完了24時間/失敗7日の保持設定を維持する。mkqが1000件までを一つのパイプラインにまとめる。workerの共有waiter等の追加APIは導入していない。

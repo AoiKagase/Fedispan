@@ -231,19 +231,67 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		return errInvalidActivity
 	}
 	if act.Type == "Create" || act.Type == "Update" || act.Type == "Announce" {
-		if n.AtomURI != "" && !safeAtomURI(n.AtomURI) {
+		if c.Public && n.AtomURI != "" && !safeAtomURI(n.AtomURI) {
 			return errInvalidActivity
 		}
-		c.AtomURI = n.AtomURI
-		c.Version, err = n.Version()
-		if err != nil || c.Version.After(time.Now().Add(5*time.Minute)) {
-			return errInvalidActivity
+		if c.Public {
+			c.AtomURI = n.AtomURI
 		}
+		if c.Public {
+			c.Version, err = n.Version()
+			if err != nil || c.Version.After(time.Now().Add(5*time.Minute)) {
+				return errInvalidActivity
+			}
+		}
+	}
+	// Same-origin IDs and a valid signature authenticate the claimant, not the
+	// owner of an unknown Object. Confirm first Create and all alias claims at
+	// the canonical HTTPS resource before allowing durable ownership/reservation.
+	if c.Public && (act.Type == "Create" || act.Type == "Update" && c.AtomURI != "") {
+		known, err := a.Store.CanonicalAuthor(ctx, c.Object)
+		if err != nil {
+			return err
+		}
+		if known != "" && known != c.Author {
+			return store.ErrForbidden
+		}
+		if known == "" || c.AtomURI != "" {
+			canonical, err := federation.FetchPublicNote(ctx, a.HTTP, c.Object, a.keyID(), a.Key, a.SignatureFormat)
+			if err != nil {
+				if errors.Is(err, federation.ErrFetchTemporary) {
+					return err
+				}
+				return store.ErrForbidden
+			}
+			if canonical.AttributedTo[0] != c.Author {
+				return store.ErrForbidden
+			}
+			c.ObservedVersion, err = canonical.Version()
+			if err != nil || c.ObservedVersion.After(time.Now().Add(5*time.Minute)) {
+				return store.ErrForbidden
+			}
+			if c.AtomURI != "" && canonical.AtomURI != c.AtomURI {
+				return store.ErrForbidden
+			}
+			if c.AtomURI == "" && federation.AtomURINamespace(canonical.AtomURI, c.Object, c.Author) {
+				c.AtomURI = canonical.AtomURI
+			}
+		}
+		c.CanonicalVerified = true
+	}
+	if act.Type == "Announce" {
+		c.CanonicalVerified = true
 	}
 	if v.Status == "verified" && c.Public {
 		c.Mode = "original"
 		c.Body = body
 		c.Expires = v.Expires
+	}
+	if act.Type == "Update" && c.Public {
+		c.Fingerprint, err = federation.NoteFingerprint(act.Object)
+		if err != nil {
+			return errInvalidActivity
+		}
 	}
 	return a.Store.Ingest(ctx, c)
 }
@@ -457,6 +505,18 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		if err != nil {
 			return errInvalidActivity
 		}
+		if target == nil {
+			kind, object, e := a.Store.ControlReference(ctx, id, act.Actor)
+			if e != nil {
+				return e
+			}
+			if kind == "Follow" {
+				return a.Store.Undo(ctx, act.ID, act.Actor, id, object)
+			}
+			if kind == "Block" {
+				return a.Store.UndoBlock(ctx, act.ID, act.Actor, id)
+			}
+		}
 		if target != nil && (target.Type == "Follow" || target.Type == "Block") {
 			object, e := target.FollowTarget()
 			if e != nil || object != a.actor() && (target.Type != "Follow" || object != federation.Public) {
@@ -475,7 +535,7 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 			return store.ErrForbidden
 		}
 		if err == nil && target != nil {
-			object, e := target.FollowTarget()
+			object, e := undoAnnounceObject(target.Object)
 			if e != nil || object != known.Object {
 				return store.ErrForbidden
 			}
@@ -490,4 +550,21 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		return a.Store.Ingest(ctx, c)
 	}
 	return errInvalidActivity
+}
+
+// Undo authorization uses recorded identities, never a fresh fetch of a Note
+// which may already be deleted. Embedded content is not forwarded by this path.
+func undoAnnounceObject(raw json.RawMessage) (string, error) {
+	var id string
+	if json.Unmarshal(raw, &id) == nil && federation.Host(id) != "" {
+		return id, nil
+	}
+	var note struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &note) != nil || note.Type != "Note" || federation.Host(note.ID) == "" {
+		return "", errInvalidActivity
+	}
+	return note.ID, nil
 }

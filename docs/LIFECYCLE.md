@@ -1,5 +1,25 @@
 # ActivityPub lifecycle delivery
 
+## v12 consistency contract
+
+This section supersedes conflicting v10/v11 ordering and metadata statements.
+Follow IDs remain reserved after receipt cleanup. Unknown public Update metadata
+is scoped by Object/claimed author, bounded to 10,000 pairs and seven days; no raw
+body or per-Activity source/receipt is retained for that unverified observation.
+First Create ownership and observed version are checked by canonical HTTPS fetch.
+Only canonical verified aliases reserve namespace; legacy hints remain preserved.
+Announce attempts in both forwarding modes persist conservative destination
+observation barriers, separately from author-original attempts and HTTP success.
+Same-version Update recovery requires matching content evidence and no ambiguous
+HTTP attempt, with at most three opportunities per destination enrollment/version.
+URI Undo Follow/Block is resolved from local records; embedded Note Undo checks
+recorded Announce identities without fetching or forwarding embedded content.
+Enqueue backoff is durable and separate from HTTP retry; queue payload identity
+is enforced before the handler and through public Get inspection.
+Legacy poisoned ownership requires a separate safe repair, not automatic reset.
+See [REVIEW4-REPORT.md](REVIEW4-REPORT.md) and [RELEASE-GATES.md](RELEASE-GATES.md).
+
+
 ## v10 consistency contract
 
 This section supersedes older v8/v9 ordering restrictions below. See

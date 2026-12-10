@@ -1,5 +1,15 @@
 # FediSpan 検証記録
 
+## 2026-12-10：第4次公開前品質改善（v12）
+
+今回の実装、独立レビュー、実Redis/race、移行、FULL、性能計測、環境制約は
+[REVIEW4-REPORT.md](REVIEW4-REPORT.md) に記録。
+[テスト集計](REVIEW4-TEST-RESULTS.json) のsource_digestが検証対象を示す。
+過去の成功を今回へ流用せず、未対応・未検証は [公開ゲート](RELEASE-GATES.md)
+に残す。旧DB誤所有権、相互接続、FreeBSD実機、長時間負荷が残り、公開判定は保留。
+下のv11以前の記録を削除・変更しない。
+
+
 ## 2026-12-10：HTTP 410（v11）とAddBulkの内容統合
 
 masterの `62a605cc3dba07221571622e2fcd32ae3766524c` を、mkq v1.7.0採用作業中のworktreeへ内容統合した。Git mergeはworktree側ORIG_HEAD.lockの作成拒否で開始できなかったため、統合前の変更・未追跡ファイルを一時ZIP/patchへ退避し、6717382を共通祖先とする3者比較を実施。ソース、v11移行、旧DB fixture、管理画面、CI、開発指示を取り込んだ。競合はREADME/DESIGN/IMPLEMENTATION/VALIDATIONの冒頭追加だけで、両側の内容を残して解消した。

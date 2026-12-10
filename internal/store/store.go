@@ -30,7 +30,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 11
+const SchemaVersion = 12
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -41,9 +41,11 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
-	db   *sql.DB
-	base string
-	path string
+	storageLimits StorageLimits
+	diskFree      func(string) (uint64, error)
+	db            *sql.DB
+	base          string
+	path          string
 }
 type Member struct{ Actor, Host, Inbox, FollowID, Target, State string }
 type Delivery struct {
@@ -294,6 +296,12 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 11 {
+		if e = migrateReview4(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -307,7 +315,7 @@ PRAGMA user_version=7;`)
 		db.Close()
 		return nil, fmt.Errorf("base_url differs from initialized identity")
 	}
-	return &Store{db: db, base: base, path: absolute}, nil
+	return &Store{db: db, base: base, path: absolute, storageLimits: defaultStorageLimits(), diskFree: diskFreeBytes}, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
@@ -375,6 +383,20 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 		}
 		if opted != 0 {
 			return ErrForbidden
+		}
+		var savedActor, savedTarget string
+		e := t.QueryRowContext(ctx, "SELECT actor,target FROM follow_history WHERE id=?", m.FollowID).Scan(&savedActor, &savedTarget)
+		if e == nil {
+			if savedActor != m.Actor || savedTarget != "" && savedTarget != m.Target {
+				return ErrConflict
+			}
+			return nil
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		if _, e = t.ExecContext(ctx, "INSERT INTO follow_history VALUES(?,?,?)", m.FollowID, m.Actor, m.Target); e != nil {
+			return e
 		}
 		fresh, e := receipt(ctx, t, m.FollowID, m.Actor, "Follow")
 		if e != nil || !fresh {
@@ -590,7 +612,13 @@ func (s *Store) Members(ctx context.Context) ([]Member, error) {
 	return ms, rows.Err()
 }
 func (s *Store) Batch(ctx context.Context, state string, before int64, limit int) ([]jobqueue.Job, error) {
-	rows, e := s.db.QueryContext(ctx, "SELECT id,generation FROM deliveries WHERE state=? AND updated<=? ORDER BY updated,id LIMIT ?", state, before, limit)
+	query := "SELECT id,generation FROM deliveries WHERE state=? AND updated<=? ORDER BY updated,id LIMIT ?"
+	args := []any{state, before, limit}
+	if state == "pending" {
+		query = pendingBatchSQL
+		args = []any{before, before, limit, before, before, limit, limit}
+	}
+	rows, e := s.db.QueryContext(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -708,7 +736,8 @@ const messagePolicySQL = `(m.mode<>'original' OR (m.original_expires>unixepoch()
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=m.source_actor)`
 
 const deliveryPolicySQL = messagePolicySQL + `
-AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version))
+AND (m.kind IN ('Delete','Undo') OR (NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)
+AND NOT EXISTS(SELECT 1 FROM reference_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)))
 AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 

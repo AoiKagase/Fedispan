@@ -16,8 +16,73 @@ import (
 // earlier result acknowledged, even if the producer mutates its input slice.
 type resultProducer func([]jobqueue.Job) []jobqueue.Result
 
+type review4Inspector func(jobqueue.Job) (jobqueue.Status, error)
+
+func (f review4Inspector) Inspect(_ context.Context, j jobqueue.Job) (jobqueue.Status, error) {
+	return f(j)
+}
+
 func (p resultProducer) EnqueueBatch(_ context.Context, jobs []jobqueue.Job) []jobqueue.Result {
 	return p(jobs)
+}
+
+func TestReview4FailedHeadDoesNotBlockLaterJobs(t *testing.T) {
+	ctx := context.Background()
+	s := outboxContractStore(t)
+	failed := resultProducer(func(jobs []jobqueue.Job) []jobqueue.Result {
+		out := make([]jobqueue.Result, len(jobs))
+		for i, j := range jobs {
+			out[i] = jobqueue.Result{Job: j, Err: errors.New("reply unknown")}
+		}
+		return out
+	})
+	if err := Pump(ctx, s, failed, 3); err == nil {
+		t.Fatal("failure lost")
+	}
+	if err := s.Publish(ctx, "https://a.example/new-create", "https://a.example/alice", "a.example", "https://a.example/n"); err != nil {
+		t.Fatal(err)
+	}
+	good := resultProducer(func(jobs []jobqueue.Job) []jobqueue.Result {
+		out := make([]jobqueue.Result, len(jobs))
+		for i, j := range jobs {
+			out[i].Job = j
+		}
+		return out
+	})
+	if err := Pump(ctx, s, good, 3); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.Stats(ctx)
+	if err != nil || stats["queued"] != 2 || stats["pending"] != 3 {
+		t.Fatal("failed head starved later jobs", stats, err)
+	}
+}
+
+func TestReview4QuarantineDoesNotBlockReconcile(t *testing.T) {
+	ctx := context.Background()
+	s := outboxContractStore(t)
+	jobs, err := s.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range jobs {
+		if err = s.Transition(ctx, j, "pending", "queued", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inspector := review4Inspector(func(j jobqueue.Job) (jobqueue.Status, error) {
+		if j == jobs[0] {
+			return jobqueue.Pending, jobqueue.ErrStoredIdentity
+		}
+		return jobqueue.Missing, nil
+	})
+	if err = reconcileBefore(ctx, s, inspector, 10, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.Stats(ctx)
+	if err != nil || stats["dead"] != 1 || stats["pending"] != 2 {
+		t.Fatal("corrupt head blocked reconciliation", stats, err)
+	}
 }
 
 func TestPumpRejectsMalformedBatchBeforeAcknowledging(t *testing.T) {

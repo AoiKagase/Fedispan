@@ -50,7 +50,7 @@ func TestPartialBatchRecovery(t *testing.T) {
 		t.Fatalf("%v %v", m, e)
 	}
 	q.fail = false
-	if e = Pump(ctx, s, q, 10); e != nil {
+	if e = pumpAt(ctx, s, q, 10, time.Now().Add(time.Hour)); e != nil {
 		t.Fatal(e)
 	}
 	m, e = s.Stats(ctx)
