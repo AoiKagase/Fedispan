@@ -1,0 +1,84 @@
+diff --git a/internal/store/actor_delete.go b/internal/store/actor_delete.go
+index f20b8c8..dfc20e7 100644
+--- a/internal/store/actor_delete.go
++++ b/internal/store/actor_delete.go
+@@ -22,3 +22,3 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
+- (SELECT count(*) FROM verified_objects WHERE author=?) +
+- (SELECT count(*) FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')) +
+- (SELECT count(*) FROM members WHERE actor=?)`, c.Actor, c.Actor, c.Actor).Scan(&known); err != nil {
++ EXISTS(SELECT 1 FROM verified_objects WHERE author=?) +
++ EXISTS(SELECT 1 FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')) +
++ EXISTS(SELECT 1 FROM members WHERE actor=?)`, c.Actor, c.Actor, c.Actor).Scan(&known); err != nil {
+@@ -79,17 +79 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
+-	// Revoke verified owned Objects and actor-owned boosts in set operations.
+-	// In particular, a boost never grants ownership of its third-party Object.
+-	owned := `SELECT o.id FROM objects o JOIN verified_objects v ON v.object_ref=o.id AND v.author=o.author WHERE v.author=? AND NOT EXISTS(SELECT 1 FROM object_quarantine q WHERE q.object_ref=o.id)`
+-	condition := `(object_ref IN (` + owned + `) OR source_activity IN (SELECT id FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')))`
+-	if err = s.referenceUndosTx(ctx, t, condition, c.Actor, c.Actor); err != nil {
+-		return err
+-	}
+-	for _, q := range []string{
+-		`UPDATE deliveries SET state='cancelled',updated=unixepoch(),last_error='actor deleted' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE kind IN ('Create','Update','Announce') AND ` + condition + `)`,
+-		`UPDATE messages SET body=x'' WHERE mode='original' AND kind IN ('Create','Update','Announce') AND ` + condition,
+-		`UPDATE activity_sources SET state='cancelled' WHERE kind IN ('Create','Update','Announce') AND (object_ref IN (` + owned + `) OR actor=?)`,
+-	} {
+-		if _, err = t.ExecContext(ctx, q, c.Actor, c.Actor); err != nil {
+-			return err
+-		}
+-	}
+-	if _, err = t.ExecContext(ctx, `UPDATE objects SET state='withdrawn',updated=unixepoch() WHERE id IN (`+owned+`)`, c.Actor); err != nil {
++	if err = s.revokeActorContentTx(ctx, t, c.Actor); err != nil {
+diff --git a/internal/store/actor_delete_selection.go b/internal/store/actor_delete_selection.go
+new file mode 100644
+index 0000000..0a1857e
+--- /dev/null
++++ b/internal/store/actor_delete_selection.go
+@@ -0,0 +1,48 @@
++package store
++
++import (
++	"context"
++	"database/sql"
++)
++
++// Materialize only identifiers on the transaction's own SQLite connection.
++// No durable state can commit before these tables are dropped; any failure
++// rolls their creation and every lifecycle change back with the outer Tx.
++func (s *Store) revokeActorContentTx(ctx context.Context, t *sql.Tx, actor string) error {
++	for _, statement := range []string{
++		`CREATE TEMP TABLE fedispan_actor_delete_objects (id TEXT PRIMARY KEY) WITHOUT ROWID`,
++		`CREATE TEMP TABLE fedispan_actor_delete_sources (id TEXT PRIMARY KEY) WITHOUT ROWID`,
++	} {
++		if _, err := t.ExecContext(ctx, statement); err != nil {
++			return err
++		}
++	}
++	if _, err := t.ExecContext(ctx, `INSERT INTO temp.fedispan_actor_delete_objects
++ SELECT o.id FROM objects o JOIN verified_objects v ON v.object_ref=o.id AND v.author=o.author
++ WHERE v.author=? AND NOT EXISTS(SELECT 1 FROM object_quarantine q WHERE q.object_ref=o.id)`, actor); err != nil {
++		return err
++	}
++	if _, err := t.ExecContext(ctx, `INSERT INTO temp.fedispan_actor_delete_sources
++ SELECT id FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')`, actor); err != nil {
++		return err
++	}
++	owned := `SELECT id FROM temp.fedispan_actor_delete_objects`
++	sources := `SELECT id FROM temp.fedispan_actor_delete_sources`
++	condition := `(object_ref IN (` + owned + `) OR source_activity IN (` + sources + `))`
++	if err := s.referenceUndosTx(ctx, t, condition); err != nil {
++		return err
++	}
++	for _, statement := range []string{
++		`UPDATE deliveries SET state='cancelled',updated=unixepoch(),last_error='actor deleted' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE kind IN ('Create','Update','Announce') AND ` + condition + `)`,
++		`UPDATE messages SET body=x'' WHERE mode='original' AND kind IN ('Create','Update','Announce') AND ` + condition,
++		`UPDATE activity_sources SET state='cancelled' WHERE kind IN ('Create','Update','Announce') AND (object_ref IN (` + owned + `) OR id IN (` + sources + `))`,
++		`UPDATE objects SET state='withdrawn',updated=unixepoch() WHERE id IN (` + owned + `)`,
++		`DROP TABLE temp.fedispan_actor_delete_sources`,
++		`DROP TABLE temp.fedispan_actor_delete_objects`,
++	} {
++		if _, err := t.ExecContext(ctx, statement); err != nil {
++			return err
++		}
++	}
++	return nil
++}

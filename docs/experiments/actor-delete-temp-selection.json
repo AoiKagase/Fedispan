@@ -1,0 +1,15 @@
+{
+  "base_commit": "bfdc867e539d9acbd7fe2cc97272de40d3bc89f2",
+  "patch_sha256": "62beca9c70b174c77e9eee8841b70f14e991bce9fac8fe86c6774f6be9ff3ea5",
+  "status": "rejected: no measured improvement",
+  "go_version": "go1.27.5 linux/amd64",
+  "command": "go test ./internal/store -run ^$ -bench ^BenchmarkReview5Cancellation/1000000/ActorDelete$ -benchtime=1x -benchmem -timeout=150s",
+  "rows": 1000000,
+  "iterations": 1,
+  "seconds_per_op": 26.132303876,
+  "bytes_per_op": 38160,
+  "allocations_per_op": 292,
+  "baseline_seconds_per_op": 25.158943816,
+  "scope": "Exploratory single synthetic sample; not a latency percentile or HTTP result.",
+  "patch_apply_option": "--unidiff-zero"
+}

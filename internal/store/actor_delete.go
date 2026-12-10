@@ -19,9 +19,9 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
 		return s.upgradeActorDeleteTx(ctx, t, c, source)
 	}
 	if err := t.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM verified_objects WHERE author=?) +
- (SELECT count(*) FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')) +
- (SELECT count(*) FROM members WHERE actor=?)`, c.Actor, c.Actor, c.Actor).Scan(&known); err != nil {
+ EXISTS(SELECT 1 FROM verified_objects WHERE author=?) +
+ EXISTS(SELECT 1 FROM activity_sources WHERE actor=? AND kind IN ('Create','Update','Announce')) +
+ EXISTS(SELECT 1 FROM members WHERE actor=?)`, c.Actor, c.Actor, c.Actor).Scan(&known); err != nil {
 		return err
 	}
 	// Unknown accounts cannot allocate one durable tombstone per arbitrary URI.
