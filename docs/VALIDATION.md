@@ -1,5 +1,105 @@
 # FediSpan 検証記録
 
+## 2026-12-10：HTTP 410（v11）とAddBulkの内容統合
+
+masterの `62a605cc3dba07221571622e2fcd32ae3766524c` を、mkq v1.7.0採用作業中のworktreeへ内容統合した。Git mergeはworktree側ORIG_HEAD.lockの作成拒否で開始できなかったため、統合前の変更・未追跡ファイルを一時ZIP/patchへ退避し、6717382を共通祖先とする3者比較を実施。ソース、v11移行、旧DB fixture、管理画面、CI、開発指示を取り込んだ。競合はREADME/DESIGN/IMPLEMENTATION/VALIDATIONの冒頭追加だけで、両側の内容を残して解消した。
+
+410コミットが変更した文書4件以外の全ファイルは、Gitオブジェクトの62a605c版とのバイト一致を確認。AddBulkのgo.mod/go.sum/adapter、Pump、計測・試験の変更も保持した。現在のStore.SchemaVersionは11。元のmasterチェックアウトに変更を加えていない。
+
+統合用にTestInboxGoneBeforeBatchAcknowledgementを追加した。実SQLiteとworkerを使い、Producer成功応答の前にHTTP POST 410が確定する順序を作る。後から成功ackを受けても対象dead・残存cancelledがqueuedへ戻らず、古いジョブの再実行もHTTP送信せず、解除履歴が1件のままであることを確認する。Redis境界はテスト用Producer、HTTP境界はテスト用Transportであり、実Redis/外部サーバー試験とは区別する。
+
+| 統合後の検査 | 結果 |
+| --- | --- |
+| `go test -count=1 ./...` | PASS。追加した遅延ackと410既存のStore/worker/管理/実子プロセスクラッシュ回帰を含む。9テストパッケージ成功、versionはテストなし。Redis/Unix opt-inのskipは別扱い |
+| `go vet ./...` | PASS |
+| `go mod tidy -diff` / `go mod verify` | PASS。依存追加なし、all modules verified |
+| Linux/FreeBSD amd64 CGO無効trimpath build | 両方PASS、終了コード0。実機実行ではない |
+| govulncheck v1.10.0 | 統合後に再試行したがvuln.go.devのDNS解決不可。前節の利用者による成功は統合前のv1.7.0構成であり、統合後成功へ流用しない |
+| race / 実Redis / リモートCI | 今回は未実施。既存MinGW DLL障害と実Redis環境不足が残る。取り込んだworkflow_dispatch/Redis/race/artifact定義は保持したがリモートCIは実行していない |
+
+内容の統合とGit履歴更新は別である。この記録作成時点で開発ブランチのHEAD/indexは6717382のまま。元masterは62a605cでクリーンだった。通常端末で、開発ブランチの作業ファイルを保持する `git reset --mixed 62a605cc3dba07221571622e2fcd32ae3766524c` により基点/indexを揃え、差分をコミットし、元masterで `git merge --ff-only codex/development` とする手順を利用者へ提示する。masterが先に進んだ場合はこの手順を停止し、新しい変更を先に取り込む。正式公開の判定は保留する。
+
+## 2026-12-10：mkq v1.7.0・公式AddBulkの採用
+
+作業用worktree `codex/development`（起点 `6717382`）で、mkq v1.7.0とその要求するgo-redis v9.24.1を採用。上流Issue #151のcompleted、v1.7.0のqueue.go/go.mod/CHANGELOGとリリース内容を確認し、利用者が通常端末で取得したキャッシュから依存を更新した。新APIのローカル置換・架空API・本番キューの追加はない。masterのHTTP 410/v11コミットはこのworktreeに未統合で、今回SQLite schemaは変更していない。
+
+### 実装と依存差分
+
+EnqueueBatchから公式Queue.AddBulkへ切替。BulkAddError.Errsを要素別に確認し、重複と実エラーが混在するバッチを一括成功にしない。成功/重複でも返却Jobの存在、ID、配送ID/世代payloadを照合する。個別証拠のない一括エラー、件数不一致は全要素未確認、個別エラー・欠落・ID不一致は該当要素を未確認として返す。Adapter内で通信結果不明の自動再送を追加しない。SQLiteの既存Pump/CASと決定的ジョブIDで回復する。
+
+既存のattempts=12、指数backoff 1分/jitter 0.2、完了24時間/失敗7日保持、参照だけのpayloadを維持。開始前のcontext取消と空バッチはRedisを呼ばない。サイズ別の時間・投入結果メトリクスは維持し、既存ベンチマークは公式AddBulk経路を使う。速度向上の実測値は今回報告しない。
+
+go.modはmkqとgo-redisの2直接依存だけを変更。go.sumは両者と上流要求のgo.yaml.in/yaml/v3 3.0.6の3組（各本体/go.mod）を置換。手動download allで一時的に増えた不要なsumはtidyで整理された。その他の直接依存は変更なし。初回のoffline更新で不足したOpenTelemetry 1.48.0群/auto sdk 1.2.2/yaml 3.0.6は利用者が追加取得し、その後tidy/verifyが成功した。
+
+### 今回ソースの試験結果
+
+Go 1.27.5 windows/amd64。最初に結果変換のテストを追加し、未実装の結果変換で入力identity喪失・混在エラーの誤成功・不正結果の誤受理をRED確認した後に実装した。成功、重複のみ、重複＋実エラーの部分成功、Jobが返っても結果不明の一括エラー、nil Job、Errs長不一致、返却不足/余剰/並べ替え/別ID/別payload、取消、空入力、64件一括呼出しと同一IDの入力位置保持を検証した。
+
+| 検査 | 結果 |
+| --- | --- |
+| 変更Goファイルのgofmt / `git diff --check` | PASS |
+| `go mod tidy` / `go mod tidy -diff` / `go mod verify` | PASS。最終tidy差分なし、all modules verified |
+| `go test -count=1 ./...` | PASS。9テストパッケージ成功、versionはテストなし。Unix依存・Redis opt-inのskipは別扱い |
+| `go vet ./...` | PASS |
+| Linux/FreeBSD amd64、CGO無効・trimpath build | 両方PASS、終了コード0と生成物を確認。実機実行ではない |
+| `go test -race -count=1 ./...` | 実行不能。runtime/cgoの既存MinGW GCCでIllegal System DLL Relocationが発生しbuild failed |
+| 更新後のgovulncheck | 利用者が更新後worktreeでv1.10.0を通常PowerShellから実行し、No vulnerabilities foundと報告。この環境からの直接実行はvuln.go.devのDNS解決不可で停止したため、手動検証の結果として区別する |
+| 実Redis・クラッシュ/復元・負荷 | 今回未実施。新しいopt-in試験もskip。v1.6.0時の成功記録はv1.7.0へ流用しない |
+
+実Redis用の追加試験TestRedisBulkPayloadOptionsAndDuplicatesは1/64/256/1000件を二度投入し、公開Queue.Getだけで保存ID/payload/attempts/backoff/保持設定を照合する。既存の重複worker実行/Drain、stall、プロセスクラッシュ、HTTP成功後停止、Redis停止/再起動/消失、世代retry、同時喪失バックアップ復元の試験も残した。既存CIのRedis/race/full-testで実行対象となるが、今回リモートCIは実行していない。
+
+利用者が最初に共有したNo vulnerabilities foundは更新前v1.6.0構成の結果。その後、今回のv1.7.0採用後に別途実行した成功報告を上記へ記録した。実Redisとworker変更の再検証、Linux race、v11への統合回帰、六実装との実相互接続、FreeBSD rc.d実機、長時間負荷を完了するまで正式リリース可能とは判定しない。
+
+## 2026-12-10：バッチ投入結果の保全・サイズ別計測の実装
+
+`codex/development`、起点 `6717382`。元チェックアウトのHTTP 410対応は取り込まず、SQLite v10・mkq v1.6.0・EnqueueBatch・配送ID/世代・署名/HTTPS/SSRF・管理認証を維持した。go.mod/go.sumに変更なし。
+
+### 変更と回帰
+
+Pumpは、入力のコピーをProducerへ渡し、SQLite由来の期待ID/世代を保持する。返却件数・順序・ID・世代をすべて検証してから個別の成功だけqueuedへCAS遷移する。不正応答の途中までackすることや、Producerによる入力変更を受け入れることを防ぐ。RED試験では並べ替え/重複/別世代で先頭行がqueuedになり、入力改変では不正結果そのものが受理されることを再現。修正後はすべてpendingを維持する。
+
+追加試験は欠落/余剰も含めた6形状、非連続の部分成功、先にsent/dead/cancelledになった行の不変性を実SQLiteで確認。Redis境界だけテスト用Producerを使用した。サイズ別メトリクスは初期キャンセルによる未確認3件を実Adapterから検証し、0/1/2/64/65/256/257/1000/1001の区分・成功/不明件数・累積histogram・並行800観測をローカルで検証した。個別配送IDの非露出も確認する。
+
+既存の使い捨てRedis用ベンチマークへ、最後の最大10,000呼出しのp50/p95/p99と標本数の出力を追加した。今回Redisは起動できないため、この新出力の実測値・高速化・Redis往復数は報告しない。サイズ別メトリクスとAPI確認内容はDESIGN.mdを参照。
+
+### 最終ソースでの検査
+
+| 検査 | 今回の結果 |
+| --- | --- |
+| 変更Goファイルのgofmt / `git diff --check` | PASS |
+| `go test -count=1 ./...` | PASS。9テストパッケージ成功、versionはテストなし。OS依存/Redis opt-inのskipは実測成功に含めない |
+| `go vet ./...` | PASS。検証中のbenchmark編集と競合した最初のvetはslices import解決に失敗したため、編集を止めて全体test→vetを再実行し成功を確認 |
+| Linux/FreeBSD amd64 `CGO_ENABLED=0 go build -trimpath` | 両方PASS、終了コード0。module stat cache書込み拒否の警告あり。実機実行ではない |
+| race / govulncheck / 実Redis・同時喪失復旧 | 今回変更後は未検証。下の基本検証で確認したMinGW DLLエラー、WSL起動拒否、脆弱性DBのDNS解決不可が残る。過去成功を今回コードへ流用しない |
+
+### 開発指示に対する残作業
+
+| 指示 | 今回の状態 |
+| --- | --- |
+| 基本品質ゲート | 通常test/vet/buildは再実行済み。raceと到達可能な脆弱性DBでの検査が未完了 |
+| 実Redis・クラッシュ・復元 | 試験実装は既存。今回の環境では実行できず、再実測が必要 |
+| 各ActivityPub実装との互換性 | 既存ライフサイクル実装を変更していない。六実装の実サーバー経路と相手側の反映確認は未完了 |
+| AddBulkと計測 | 結果保全・サイズ別計測を実装。Issue #151完了とv1.7.0公開API/リリースノートをGitHubから取得確認。ただしproxy.golang.orgのDNS解決不可で依存取得できず、公式AddBulkの有効化・実Redisでの部分成功/不明応答/worker再検証は未完了 |
+| 管理/運用/FreeBSD | 既存機能を維持。FreeBSD rc.d実機、ブラウザ手動確認、長時間負荷/容量は未完了 |
+
+正式リリース可能とは判定しない。新しい本番キュー・架空の上流API・依存のローカル置換は追加していない。
+
+## 2026-12-10：410対応前の作業用worktreeの基本検証
+
+起点は `6717382`（第3次レビュー修正のマージ）、作業ブランチは `codex/development`。元チェックアウトで進行中のHTTP 410対応は取り込んでいない。以下はGo 1.27.5 windows/amd64で今回再実行した結果であり、過去のLinux/Redis成功記録とは区別する。
+
+| 検査 | 今回の結果 |
+| --- | --- |
+| `go mod tidy` / `go mod verify` | PASS。go.mod/go.sum差分なし、all modules verified。依存更新なし |
+| `go test -count=1 ./...` | PASS。テストのある9パッケージ成功、versionはテストなし。OS依存・Redis opt-in試験のskipは成功に含めない |
+| `go vet ./...` | PASS |
+| `go test -race ./...` | 実行不能。runtime/cgo構築時に既存MinGW GCCのIllegal System DLL Relocationで失敗 |
+| `govulncheck ./...` | 判定不能。既存v1.6.0はGo 1.26製でソース読込に失敗。キャッシュ済みv1.9.0をGo 1.27.5で別途構築して再試行したが、vuln.go.devのDNS解決不可で停止 |
+| Linux/FreeBSD amd64 `CGO_ENABLED=0 go build -trimpath` | 両方PASS。終了コード0と各バイナリ生成を確認。module stat cacheの書込み拒否警告あり。実機実行ではない |
+| 実Redis・Linux race・Unixバックアップ復旧 | 今回は未実施。Windowsのredis-serverなし、WSLはWsl/E_ACCESSDENIEDで起動不可。既存のLinux用一時ツールをWindows用と誤認して使用しない |
+
+実サーバー相互接続、FreeBSD rc.d実機、長時間負荷は今回も未実施。今回の検証で公開ゲートが完了したとは判定しない。本番データ・鍵・Redisは使用していない。
+
 ## 2026-12-10：通信設定変更後の脆弱性検査
 
 ユーザーの設定変更後、エージェントの通常コマンドからvuln.go.devのindexへHTTP 200を確認。Go1.27.5で構築済みのgovulncheckを今回の作業ツリーに再実行し、終了コード0・`No vulnerabilities found.`を確認した。これにより下記の過去試行で未完了だった脆弱性検査は完了した。race・実Redis・リモートCIの未検証状態は変更しない。

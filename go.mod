@@ -4,9 +4,9 @@ go 1.27.4
 
 require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
-	github.com/elythia-network/mkq v1.6.0
+	github.com/elythia-network/mkq v1.7.0
 	github.com/piprate/json-gold v0.9.1
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0

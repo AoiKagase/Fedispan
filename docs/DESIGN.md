@@ -1,5 +1,13 @@
 # FediSpan 設計ノート
 
+## mkq v1.7.0採用（現在のキュー契約）
+
+本節は後続のv1.6.0固定・AddBulk未実装の履歴記述に優先する。mkq v1.7.0/go-redis v9.24.1を採用し、アプリ側のEnqueueBatchは維持したまま公式Queue.AddBulkを使用する。Goは1.27.4以上、配送ID+世代・attempts=12・指数backoff 1分/jitter 0.2・完了24時間/失敗7日の保持設定を維持する。mkqが1000件までを一つのパイプラインにまとめる。workerの共有waiter等の追加APIは導入していない。
+
+BulkAddError.Errsと返却Jobを入力順に照合する。nilまたは重複エラーの要素でも、非nil Job・決定的ID・配送ID/世代のpayload完全一致がなければ未確認とする。個別の実エラーはその要素だけへ返す。個別結果がない一括エラー、返却件数やErrs長の不一致は全要素を未確認とし、Adapter内で自動再送しない。原子性を仮定せず、SQLiteのpendingと同一IDによる後の照合/再投入を維持する。空入力と開始前のcontext取消ではRedisを呼ばない。
+
+依存は利用者が通常端末で取得したキャッシュを用い、go mod tidy/verifyで整合性を確認した。go.sumはmkq・go-redis・依存元要求のgo.yaml.in/yaml/v3 3.0.6のチェックサムを更新。その他の直接依存は据え置き。上流API/リリースノートは下の確認記録、今回のテスト結果と未実施ゲートはVALIDATION.mdに記録する。その後masterの410対応（62a605c）を内容統合し、現在のSQLiteはv11。今回の統合検証とGit履歴の状態はVALIDATION.mdを参照する。
+
 ## HTTP 410と参加世代（SQLite v11）
 
 HTTP transportの410判定は`relay.App.Deliver`のPOST結果だけに置く。`Store.HandleInboxGone(ctx, Delivery)`は送信に使ったsnapshotを受け、SQLiteの配送ID/ジョブ世代/未終端、recipient Actor/Inbox/Follow完全一致、現approved、共通資格（版障壁・送信元・遮断等）を再評価する。登録Inboxを明示的に共有する場合も判定は配送のrecipient一つのみ。型・パス・ソフトウェア名・ドメイン一致へ一般化しない。対応が確定しなければ配送だけを恒久エラーとする。GETエラー経路は参加解除を呼ばない。
@@ -8,7 +16,7 @@ HTTP transportの410判定は`relay.App.Deliver`のPOST結果だけに置く。`
 
 `membership_events`のactor/follow部分unique indexと未終端CASで410の重複を抑止。取消件数は同一トランザクション内のcancelled行数の増分で、当該dead一件を含まず、宛先取消と公開source取消の重複も数えない。履歴は清掃せず、管理画面のみ直近100件、counterは全履歴から集計する。高カーディナリティラベルを作らない。410歴のあるActorは新Follow受理時の自動承認を省略し、明示的な管理者承認を必要とする。
 
-SQLiteだけを正本とし、EnqueueBatch/mkq v1.6.0/Redis payloadは変更しない。台帳確定後に残るRedisジョブは終端チェックで終了。HTTPとSQLite間はat-least-onceであり、失われた未確定410を捏造しない。詳細・復旧範囲は[LIFECYCLE.md](LIFECYCLE.md)、今回の実施/未実施は[VALIDATION.md](VALIDATION.md)。以下のv10節は従来契約として併存する。
+SQLiteだけを正本とし、EnqueueBatch/Redis payloadは維持し、mkq v1.7.0の公式AddBulkを使う。台帳確定後に残るRedisジョブは終端チェックで終了。HTTPとSQLite間はat-least-onceであり、失われた未確定410を捏造しない。詳細・復旧範囲は[LIFECYCLE.md](LIFECYCLE.md)、今回の実施/未実施は[VALIDATION.md](VALIDATION.md)。以下のv10節は従来契約として併存する。
 
 ## 第3次レビューの現行契約（SQLite v10）
 
@@ -45,7 +53,7 @@ Redis prefixの既定値は `fedispan`。旧prefixやDBファイル名を使っ�
 DB名は `fedispan.sqlite3`。旧DBファイル名やActor秘密鍵の自動移動・削除・再生成はしない。現DBのスキーマは、更新前のバックアップを前提にバージョン管理して移行する。既存base_urlの一致をスキーマ変更より先に検証する。
 Actor ID・base_url・署名鍵は名称変更と別の永続アイデンティティであり、再生成しない。
 preferredUsernameとWebFingerの正規ハンドルは `handler`。ソフトウェア名・バイナリ名とは独立させ、旧 `fedispan` / `relay` ハンドルも発見用エイリアスとして維持する。Actor ID・署名鍵は変更しない。
-mkqはv1.6.0を維持し、EnqueueBatchの部分成功契約とAddBulk移行点は変更しない。
+mkqはv1.7.0を採用し、EnqueueBatchの部分成功契約とRedisの参照payloadを維持する。
 
 ## データフローと永続性
 
@@ -56,7 +64,7 @@ HTTPS Inbox
   -> commit -> HTTP 202
   -> outbox pump: pendingを設定件数取得
   -> jobqueue.Producer.EnqueueBatch(jobs)
-  -> mkqadapter: 現行は順次Add
+  -> mkqadapter: 公式AddBulk（最大1000件/パイプライン）
   -> 成功結果単位で pending -> queued (CAS)
   -> mkq Worker: SQLiteから配送情報を取得 -> 参加条件再検証
   -> HTTPS POST + リレー署名
@@ -69,9 +77,34 @@ HTTPS Inbox
 
 ## AddBulkへの移行契約（重要）
 
-`internal/jobqueue/queue.go` の `Producer.EnqueueBatch(ctx, []Job) []Result` は、入力と同じ長さ・同じ順序・同じJob参照を返す。成功（既存の同じIDを含む）だけ `Err=nil`。送信済みか不明、未実行、失敗は `Err!=nil`。原子性は要求しない。現在 `Sequential` がこの契約を実現している。
+### 2026-12-10：移行準備時点の上流確認（経緯）
 
-公式AddBulk公開後の変更箇所は `internal/mkqadapter/adapter.go` の `EnqueueBatch`。実際のAddBulkの引数・戻り値・重複挙動を上流で確認し、`options(j)` のID、試行回数、バックオフ、保持期間を維持する。Bulkが一括エラーしか返さない場合は不明結果を個別エラーにマップして同一IDで再投入するか、Inspectorで確認してから再投入する。部分成功を一括ロールバックしたと仮定しない。旧逐次方式は互換性試験用に維持してよい。設定 `batch_size`（初期64、上限1000）でチャンク化済み。bulk APIを実装するまで「本物の一括Redis通信」と称しない。
+上流[Issue #151](https://github.com/Elythia-Network/mkq/issues/151)のcompleted終了、[v1.7.0リリース](https://github.com/Elythia-Network/mkq/releases/tag/v1.7.0)、同タグのqueue.go/go.modを確認した。公開APIは `Queue.AddBulk(ctx, []BulkJob[T]) ([]*Job[T], error)`。`BulkJob`はPayload/Opts、`BulkAddError.Errs`は入力順の個別結果。`errors.Is(batchError, ErrDuplicateJob)`は一部の重複だけでもtrueになるため、バッチ全体を成功扱いしてはならない。通信エラーのパイプライン結果は不明で、決定的IDを保持した再投入が必要。v1.7.0はgo-redis v9.24.1を要求し、workerのretry処理も変更している。
+
+移行準備時はproxy.golang.orgへの通信制限で依存取得できずv1.6.0を維持した。その後、利用者によるキャッシュ取得で上記v1.7.0の実装へ進んだ。旧方式の成功履歴をAddBulkの実測成功として扱わず、実Redisの重複・障害復旧・worker回帰と性能比較は更新後の構成で再確認する。
+
+Outbox PumpはSQLiteから取得した入力ID/世代を別に保持し、返却件数と全要素の順序/ID/世代を先に検証する。形式不正ならその呼出しからのackを一切適用せずpendingを維持する。形式が正しい部分成功では成功要素だけCASでqueuedへ変更し、先にsent/dead/cancelledになった行を上書きしない。
+
+認証済み `/admin/metrics` に以下を追加した。すべてプロセスローカルで、Actor/Object/配送ID・本文・秘密情報のラベルを持たない。
+
+| メトリクス | 意味 |
+| --- | --- |
+| `fedispan_enqueue_batch_size_seconds` | サイズ区分別のEnqueueBatch時間の累積histogram。sizeは0 / 1 / 2_64 / 65_256 / 257_1000 / over_1000の固定6値 |
+| `fedispan_enqueue_items_total` | 同じsize区分とresult=confirmed/unconfirmed別の投入件数。confirmedは重複を含むProducer成功応答、unconfirmedは未試行・結果不明・失敗を含む |
+
+confirmedは新規の一意ジョブ数・SQLiteのack・HTTP成功を意味しない。再投入で件数は増え、再起動でカウンターはリセットする。既存のサイズ非依存histogramとエラーカウンターも維持する。例としてサイズ別p95は `histogram_quantile(0.95, sum by (le, size) (rate(fedispan_enqueue_batch_size_seconds_bucket[5m])))`、確認済み投入速度は `sum by (size) (rate(fedispan_enqueue_items_total{result="confirmed"}[5m]))`。histogramからの分位点はバケットによる近似である。
+
+既存のサイズ1/64/256/1000ベンチマークはjobs/s・B/op・allocs/opに加え、EnqueueBatch呼出し時間のp50/p95/p99と標本数を出力する。分位点は最後の最大10,000呼出しをnearest-rankで集計し、標本領域確保・ソートは計時外。ns/opとjobs/sにはテスト側のジョブ構築/結果確認も含む。SQLite/HTTP配送・遠隔反映・Redis往復数・プロセスRSSの測定ではない。今回実Redisの値は未測定。
+
+```sh
+FEDISPAN_TEST_REDIS_ADDR=127.0.0.1:6379 go test ./internal/mkqadapter -run '^$' -bench BenchmarkEnqueueBatch -benchtime=100x -benchmem
+```
+
+使い捨てRedis専用の手順であり、既存の本番Redisを指定しない。CPU/heapの計測は同じコマンドへ `-cpuprofile` / `-memprofile` を追加できる。長時間容量、最大RSS、公式AddBulkとの比較は別途実測が必要。
+
+`internal/jobqueue/queue.go` の `Producer.EnqueueBatch(ctx, []Job) []Result` は、入力と同じ長さ・同じ順序・同じJob参照を返す。成功（既存の同じIDを含む）だけ `Err=nil`。送信済みか不明、未実行、失敗は `Err!=nil`。原子性は要求しない。現在はmkqadapterの公式AddBulk変換がこの契約を実現し、旧Sequential helperは比較/契約試験用に保持している。
+
+公式AddBulkの入口は `internal/mkqadapter/adapter.go` の `EnqueueBatch`、結果の変換は `bulk.go`。上流で確認したAPIを使い、`options(j)` のID、試行回数、バックオフ、保持期間を維持する。Bulkが一括エラーしか返さない場合は不明結果を個別エラーにマップし、後のPump/Inspectorによる同一IDの復旧へ委ねる。部分成功を一括ロールバックしたと仮定しない。設定 `batch_size`（初期64、上限1000）は維持する。
 
 追加テスト:
 - N件投入→N件の一意な配送IDが処理される。
@@ -98,7 +131,7 @@ Updateは既存オブジェクトの記録済み著者と参加世代を照合�
 
 - SQLiteはWAL/FULL・接続1本。接続再生成時もDSNのPRAGMAを適用する。user_versionを順次移行し、将来版を拒否する。OSのadvisory lockで同一データディレクトリを排他利用し、プロセス停止時はOSが解放する。分散実行は非対応。
 - 招待ドメイン上限100、通常の未完了配送10万件、ボディ256KiB、受信同時8、ワーカー16（既定）、1ホスト並列2。これらは測定済み容量ではない。終端・受信IDの保持は既定30/90日、毎分最大1000件で清掃する。公開物の将来の取消に必要な配送・メッセージと最小限の取消記録は保持するため、ディスク使用量の絶対上限にはならない。
-- 配送台帳再確認の走査は60秒経過後、5秒おきにbatch_size件。大量バックログ時は遅れる。mkqの失敗理由の反映は概略のみ。対象キューは専用Redis prefix。Redis接続プールの必要数に注意。現行のAddBulk未実装および接続数については上流 #151, #153。
+- 配送台帳再確認の走査は60秒経過後、5秒おきにbatch_size件。大量バックログ時は遅れる。mkqの失敗理由の反映は概略のみ。対象キューは専用Redis prefix。Redis接続プールの必要数に注意。上流 #151の公式AddBulkを採用したが、#153関連の共有waiterは導入していない。
 - DNSの結果すべてをチェックし、チェックしたIPへ直接接続、TLSでは本来のホスト名を検証する。リダイレクト・環境プロキシ・非443・IPリテラル禁止。パブリックIPで運用される内部資産等はネットワークACL/egress firewallでも防御する。Actorは都度フェッチ、キャッシュなし。アプリのチェックのみを完全なSSRF防御と見なさない。
 - 一部のHTTP署名ヘッダー、時刻ズレ、Actor型、JSON表現は未対応。JSON-LDコンテキストは展開せずリモートロードもしない。曖昧なJSON/署名パラメータ処理をファジングと相互接続テストで改善する。
 - CLIはOSのアクセス制御と排他ロックに依存する。稼働中の操作は認証付き管理画面へ集約する。healthzはSQLiteのみ、readyzはSQLiteとRedisを確認する。管理セッション必須のmetricsは固定ラベルの台帳集計と投入・配送ハンドラーのヒストグラムを返し、投稿本文・ホスト別識別情報・認証情報を含めない。

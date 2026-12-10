@@ -1,5 +1,9 @@
 # FediSpan
 
+作業用ブランチはmkq v1.7.0とgo-redis v9.24.1を採用し、`EnqueueBatch`から公式`AddBulk`を呼び出します。重複・部分成功は要素ごとに判定し、結果不明・欠落・ID/世代不一致を成功扱いしません。SQLiteのCASとサイズ別メトリクスを維持します。仕様と検証の限界は [docs/DESIGN.md](docs/DESIGN.md) と [docs/VALIDATION.md](docs/VALIDATION.md) を参照してください。このworktreeではmasterの410対応（`62a605c`、SQLite v11）も内容統合しています。Git履歴の状態と今回の統合検証は検証記録を参照してください。
+
+410対応前の確定コミット `6717382` を起点とする作業用worktreeで、通常テスト・vet・依存整合性・Linux/FreeBSDクロスビルドを再確認しました。今回のWindows raceはMinGWのDLLエラー、脆弱性検査はDBのDNS解決不可、Linux/実Redis検証はWSL起動拒否のため未完了です。詳細は [docs/VALIDATION.md](docs/VALIDATION.md) の作業用worktree検証節を参照してください。
+
 GitHub Actionsの`Validation`はpush/PRに加えてActions画面から手動実行できます。Linuxで実Redis・410/クラッシュ回帰・全体/race試験、独立ジョブでgovulncheckとLinux/FreeBSD amd64のCGO無効ビルドを実行します。試験ログはartifactとして7日間保存します。定義の追加はリモートCIの成功を意味しません。
 
 HTTP 410による自動参加解除を実装し、SQLiteはv11へ移行します。配送workerのPOST応答について、配送ID・ジョブ世代・recipient Actor・登録Inboxの完全一致・Follow世代・現在のapproved状態と配送資格をSQLiteトランザクション内で再照合し、一致した参加登録だけをleftへ変更します。対象配送はdead、同参加世代の残存配送はcancelledとし、URLパス・Actor型・ソフトウェア名・ドメイン一致から解除対象を推測しません。一般ユーザーのInbox/Actor/Note等の410で別の参加Actorを解除しません。
@@ -23,7 +27,7 @@ fedispan version
 # fedispan 0.1.0-dev
 ```
 
-Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標準配送キューとして採用し、SQLiteのTransactional Outboxで受信と配送の状態を永続化します。Codexでの継続開発を前提としたソース一式です。**実運用・公開リレー用の完成品ではありません。**
+Go製の招待制ActivityPubリレーの初期実装。mkq v1.7.0 + Redisを標準配送キューとして採用し、SQLiteのTransactional Outboxで受信と配送の状態を永続化します。Codexでの継続開発を前提としたソース一式です。**実運用・公開リレー用の完成品ではありません。**
 
 ## 現在の機能
 
@@ -37,7 +41,7 @@ Go製の招待制ActivityPubリレーの初期実装。mkq v1.6.0 + Redisを標�
 
 ライフサイクルの対応表・署名制限・SQLite v10移行手順は [docs/LIFECYCLE.md](docs/LIFECYCLE.md)、上流ソース調査と実サーバー試験手順は [docs/ACTIVITYPUB-COMPATIBILITY.md](docs/ACTIVITYPUB-COMPATIBILITY.md) を参照してください。`original_retention_hours` は既定24、範囲1〜168です。時刻なし公開Update／Create前Updateはメタデータ受理のみ、既知の固定定義と一致しないinline JSON-LD context・未知暗号スイート・DID鍵は未対応です。4 blank-node等の上限により複数添付を含む投稿が拒否される場合があります。非公開化では原本の今後の配送を止めますが、既に原本を受信した相手側からの削除を保証しません。実サーバー相互接続は未検証です。
 
-Go 1.27.4以上（mkq v1.6.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
+Go 1.27.4以上（mkq v1.7.0 の go.mod）、Redis 7以上、HTTPSを提供するリバースプロキシ、SQLite用ローカルディスク。Linux/FreeBSD amd64を想定。SQLiteは `modernc.org/sqlite` のCGO不要ドライバ。Valkey、Windowsネイティブ実行、FreeBSDでの実ビルドは未確認です。
 
 ## 開発環境で起動する
 
@@ -81,7 +85,7 @@ cmd/fedispan/             CLI、設定、起動・終了処理
 internal/federation/  ActivityPub形式、署名、SSRF対策
 internal/store/       SQLite・参加者・Transactional Outbox
 internal/jobqueue/    キュー抽象化・バッチ契約
-internal/mkqadapter/  mkq v1.6.0 adapter（将来のAddBulk実装箇所）
+internal/mkqadapter/  mkq v1.7.0 adapter（公式AddBulk・個別結果の変換）
 internal/relay/       HTTP API・配送処理・outbox pump
 internal/webui/       公開ステータス・管理認証・embedテンプレート
 internal/datalock/    プロセス所有のデータディレクトリ排他ロック
@@ -143,7 +147,7 @@ Unixではデータディレクトリを所有者だけがアクセスできる�
 
 ## 上流の参考資料
 
-- mkq v1.6.0: https://github.com/Elythia-Network/mkq/tree/v1.6.0
+- mkq v1.7.0: https://github.com/Elythia-Network/mkq/tree/v1.7.0
 - AddBulk: https://github.com/Elythia-Network/mkq/issues/151
 - Redis接続数: https://github.com/Elythia-Network/mkq/issues/153
 - ActivityPub: https://www.w3.org/TR/activitypub/

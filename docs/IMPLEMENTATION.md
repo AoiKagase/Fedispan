@@ -1,5 +1,19 @@
 # FediSpan implementation progress
 
+## mkq v1.7.0 adoption
+
+The adapter now calls official Queue.AddBulk while preserving EnqueueBatch's ordered per-input contract. BulkAddError is inspected per entry; a batch-level duplicate never acknowledges failures. Missing Jobs, wrong IDs/payloads, malformed result lengths and transport-only errors remain unconfirmed. The deterministic IDs, options, SQLite CAS and reference-only payload are unchanged. Empty/cancelled batches do not call Redis.
+
+mkq is v1.7.0 and go-redis is v9.24.1; tidy/verify passed using the user-populated cache. The checksum change also includes the upstream-required go.yaml.in/yaml/v3 v3.0.6. Other direct dependency versions are unchanged. The source/API/release were reviewed; shared waiters and a second queue backend were not added. Local result-mapping tests passed; real Redis payload/options/replay checks are opt-in. See the latest VALIDATION entry for updated-source checks and remaining gates. The working files now incorporate master's v11/HTTP 410 commit 62a605c. Git metadata updates remain blocked in this environment; see the integration entry in VALIDATION.md.
+
+## Worktree continuation: batch contract and measurement (history)
+
+Development continues from `6717382` on `codex/development`; the separate HTTP 410 work is excluded. Pump now keeps SQLite's input identities private and validates the complete response before any acknowledgement. Regressions cover missing/extra/reordered/duplicate results, generation changes, producer input mutation, noncontiguous partial success and concurrent terminal transitions.
+
+Batch-size duration histograms and confirmed/unconfirmed item counters are exported through the existing authenticated metrics route. Fixed labels contain no peer or delivery identity. The opt-in enqueue benchmark also reports sampled p50/p95/p99. These are producer measurements, not durable unique jobs or HTTP delivery results.
+
+Upstream Issue #151 is completed and the v1.7.0 release/API/go.mod were read. Adoption is blocked by module-proxy DNS failure in this environment; mkq v1.6.0 and all dependency versions remain unchanged. The official AddBulk implementation is **not** active. See DESIGN.md for the verified API and migration gates, and VALIDATION.md for this source's checks. Existing real-server, Redis crash recovery, Linux race and FreeBSD runtime evidence is not newly claimed by this change.
+
 ## Inbox Gone (current schema v11)
 
 Worker POST 410 now invokes a transactional Store transition, matching its immutable send snapshot to the current delivery ID/generation, recipient Actor, exact registered Inbox, Follow generation, approved membership and shared lifecycle/block/version policy. Generic GET failures never terminate participation. The triggering delivery becomes dead; pending/queued destination and publication-source work for that enrollment is cancelled. Source cancellation reuses existing lifecycle helpers, preserves third-party objects and control originals, and routes our own Undo only to remaining approved peers. Legacy references are cancelled without withdrawing the referenced object.

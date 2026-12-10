@@ -16,15 +16,19 @@ func Pump(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int) e
 	if e != nil || len(jobs) == 0 {
 		return e
 	}
-	results := p.EnqueueBatch(ctx, jobs)
+	// Preserve SQLite's identities even if a producer reuses or mutates its
+	// input buffer. Validate the entire response before acknowledging any row.
+	results := p.EnqueueBatch(ctx, append([]jobqueue.Job(nil), jobs...))
 	if len(results) != len(jobs) {
 		return fmt.Errorf("producer result length mismatch")
 	}
-	var first error
 	for i, r := range results {
 		if r.Job != jobs[i] {
 			return fmt.Errorf("producer result identity mismatch")
 		}
+	}
+	var first error
+	for _, r := range results {
 		if r.Err != nil {
 			if first == nil {
 				first = r.Err

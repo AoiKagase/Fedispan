@@ -38,20 +38,20 @@ func (a *Adapter) options(j jobqueue.Job) []mkq.AddOption {
 	return []mkq.AddOption{mkq.WithJobID(j.ID()), mkq.WithAttempts(12), mkq.WithBackoff(mkq.ExponentialBackoffWithJitter(time.Minute, 0.2)), mkq.WithKeepCompletedAge(24 * time.Hour), mkq.WithKeepFailedAge(7 * 24 * time.Hour)}
 }
 
-// FUTURE AddBulk integration: replace only this method, mapping per-item
-// outcomes back to the input indices. Do not use mkq internals or Lua directly.
+// EnqueueBatch uses mkq's official pipelined API and preserves ordered,
+// per-input outcomes. SQLite remains the authority for every delivery.
 func (a *Adapter) EnqueueBatch(ctx context.Context, jobs []jobqueue.Job) []jobqueue.Result {
 	start := time.Now()
-	defer func() { telemetry.EnqueueDuration.Observe(time.Since(start)) }()
-	results := jobqueue.Sequential(ctx, jobs, func(ctx context.Context, j jobqueue.Job) error {
-		_, err := a.queue.Add(ctx, j, a.options(j)...)
-		if errors.Is(err, mkq.ErrDuplicateJob) {
-			return nil
-		}
-		return err
-	})
+	failed := 0
+	defer func() {
+		elapsed := time.Since(start)
+		telemetry.EnqueueDuration.Observe(elapsed)
+		telemetry.EnqueueBatches.Observe(len(jobs), failed, elapsed)
+	}()
+	results := a.enqueueBulk(ctx, jobs, a.queue.AddBulk)
 	for _, r := range results {
 		if r.Err != nil {
+			failed++
 			telemetry.EnqueueErrors.Add(1)
 		}
 	}

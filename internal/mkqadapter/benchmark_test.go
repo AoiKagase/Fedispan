@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"example.com/fedispan/internal/jobqueue"
 )
 
-// Opt-in baseline for the current sequential Add adapter, never a Bulk claim.
+// Opt-in measurement of the official AddBulk adapter.
 // The caller owns a disposable Redis; no shared keys are flushed or removed.
 func BenchmarkEnqueueBatch(b *testing.B) {
 	addr := os.Getenv("FEDISPAN_TEST_REDIS_ADDR")
@@ -26,6 +27,9 @@ func BenchmarkEnqueueBatch(b *testing.B) {
 				b.Fatal(err)
 			}
 			defer a.Close()
+			// Bound benchmark memory independently of b.N. Percentiles describe
+			// the last at most 10,000 enqueue calls, not end-to-end delivery.
+			latencies := make([]time.Duration, min(b.N, 10000))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for iteration := 0; iteration < b.N; iteration++ {
@@ -33,7 +37,9 @@ func BenchmarkEnqueueBatch(b *testing.B) {
 				for i := range jobs {
 					jobs[i] = jobqueue.Job{DeliveryID: fmt.Sprintf("%064x", iteration*size+i+1)}
 				}
+				start := time.Now()
 				results := a.EnqueueBatch(ctx, jobs)
+				latencies[iteration%len(latencies)] = time.Since(start)
 				if len(results) != len(jobs) {
 					b.Fatal("result count mismatch")
 				}
@@ -45,6 +51,12 @@ func BenchmarkEnqueueBatch(b *testing.B) {
 			}
 			b.StopTimer()
 			b.ReportMetric(float64(b.N*size)/b.Elapsed().Seconds(), "jobs/s")
+			slices.Sort(latencies)
+			for _, percentile := range []int{50, 95, 99} {
+				index := (len(latencies)*percentile+99)/100 - 1
+				b.ReportMetric(float64(latencies[index])/float64(time.Millisecond), fmt.Sprintf("enqueue_p%d_ms", percentile))
+			}
+			b.ReportMetric(float64(len(latencies)), "latency_samples")
 		})
 	}
 }
