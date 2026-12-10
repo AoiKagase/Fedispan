@@ -2,11 +2,16 @@ name: Validation
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       redis:
         image: redis:8.0.2
@@ -32,13 +37,61 @@ jobs:
           test -z "$(gofmt -l .)"
           go mod tidy -diff
           go mod verify
-      - name: Uncached tests and migrations
-        run: go test -trimpath -count=1 ./...
-      - name: Race and Redis crash recovery
-        run: go test -trimpath -race -count=1 ./...
-      - run: go vet ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-      - name: Native Go cross builds
+      - name: Static analysis
+        run: go vet ./...
+      - name: Real Redis integration
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /tmp/fedispan-linux ./cmd/fedispan
-          CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -o /tmp/fedispan-freebsd ./cmd/fedispan
+          mkdir -p test-results
+          go test -trimpath -count=1 -v ./internal/mkqadapter | tee test-results/redis.log
+      - name: Inbox Gone and crash recovery regressions
+        run: |
+          mkdir -p test-results
+          go test -trimpath -count=1 -v -run '^TestInboxGone' ./internal/store ./internal/relay ./internal/webui | tee test-results/inbox-gone.log
+      - name: Uncached tests and migrations
+        run: |
+          mkdir -p test-results
+          go test -trimpath -count=1 -json ./... | tee test-results/unit.jsonl
+      - name: Race and Redis crash recovery
+        run: |
+          mkdir -p test-results
+          go test -trimpath -race -count=1 -json ./... | tee test-results/race.jsonl
+      - name: Upload test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-test-results
+          path: test-results/*
+          if-no-files-found: ignore
+          retention-days: 7
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Check reachable vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, freebsd]
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+      GOOS: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build native Go executable
+        run: go build -trimpath -o dist/fedispan-${{ matrix.target }}-amd64 ./cmd/fedispan

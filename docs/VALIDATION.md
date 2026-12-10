@@ -1,5 +1,68 @@
 # FediSpan 検証記録
 
+## 2026-12-10：通信設定変更後の脆弱性検査
+
+ユーザーの設定変更後、エージェントの通常コマンドからvuln.go.devのindexへHTTP 200を確認。Go1.27.5で構築済みのgovulncheckを今回の作業ツリーに再実行し、終了コード0・`No vulnerabilities found.`を確認した。これにより下記の過去試行で未完了だった脆弱性検査は完了した。race・実Redis・リモートCIの未検証状態は変更しない。
+
+同じセッションでgit addも再試行したが、`.git/index.lock`作成は引き続きPermission denied。ネットワーク許可とGitメタデータの書込許可は別であり、コミットは未完了。下記のDNS失敗記録は設定変更前の試行履歴として残す。
+
+## 2026-12-10：GitHub Actionsによる外部環境検証の整備
+
+既存`.github/workflows/validation.yml`へ手動起動（workflow_dispatch）を追加。Linuxの実Redis/410・クラッシュ回帰/全体/race試験、独立したgovulncheckジョブ、CGO無効Linux/FreeBSD amd64の並列クロスビルドを定義した。Go1.27.5と既存依存を維持。各ジョブにtimeoutを設け、試験ログを失敗時にも7日間artifactとして保存する。明示的なbash shellのpipefailでtee経由の試験失敗を正しく失敗扱いにする。
+
+YAMLのローカル構文チェックとgit diff --checkを実施。リモートCIの成功は未確認。今回の通信エラーは通常PowerShellでHTTP200になることをユーザーが確認しており、エージェント実行環境の通信制限による取得失敗として扱う。ホスト側DNS障害を示すものではない。push/pull_requestまたはGitHubのActions画面から手動実行し、結果が出るまでrace/実Redis/govulncheckの未検証状態を維持する。
+
+## 2026-12-10：410対応の再確認・再検証
+
+ユーザーの再実行依頼により、作業ツリーに残るv11実装のActor/Inbox/Follow/配送世代照合、終端CAS、参加解除とsource/recipient取消、再参加時の明示承認、管理履歴を再確認した。今回の確認で本体コードの追加修正は行っていない。
+
+Go 1.27.5 windows/amd64で`go fmt ./...`、`go mod tidy`、`go mod verify`、`go vet ./...`、`go test ./... -count=1 -json`を再実行。248成功・9skip・0失敗（subtest込み、トップレベル154成功）。依存差分なし、all modules verified、`git diff --check`もPASS。Linux/FreeBSD amd64のCGO無効・trimpathビルドも両方終了コード0で再成功した。module stat cache書込のAccess denied警告は引き続き発生するが、ビルドは成功している。
+
+`go test -race -count=1 ./...`は再度runtime/cgoのMinGW DLL再配置障害でビルド失敗。Go1.27.5製govulncheckも再度vuln.go.devのDNS解決失敗で判定不能。専用Redis executableは見つからず、実Redisの5件およびWindows非対応の権限/CLI復元4件はskip。リモートCI・実サーバー相互接続も今回実施していない。前回の未検証項目を成功へ変更しない。
+
+## 2026-12-10：HTTP 410による安全な自動参加解除（SQLite v11）
+
+基準はmaster `6717382caaae98508fc75464986e420c9ec1c082`。作業開始時の差分なし。shellのfetchは`.git/FETCH_HEAD`書込拒否、ls-remoteはDNS不可だったが、GitHubの読み取り経路でmasterのSHAを取得し、ローカルと一致することを確認した。指定Mastodonコミットの4ファイルも同経路で取得し、個別Inboxの410と代表Actorの利用を確認した（ACTIVITYPUB-COMPATIBILITY.md）。ソース調査は実サーバー試験ではない。
+
+### 実装・設計判断
+
+- `internal/relay/relay.go`：配送worker POSTの410だけをStoreへ渡す。SQL失敗はretryable、対応を確定できない410は配送だけ恒久エラー。400/401/403/404は既存の恒久失敗、408/429/5xx/ネットワーク障害は既存retry、429のRetry-Afterも維持。
+- `internal/store/inbox_gone.go`、`store.go`：v11移行、snapshotと現在のActor/登録Inbox/Follow/配送ID・世代/approved/共通資格の再照合、dead・left・同世代取消・イベントを単一トランザクションで確定。終端CAS/unique履歴で冪等。管理者遮断/opt-out/招待を変更せず、410歴のあるActorはauto_approveでも新Follow後に管理者承認が必要。
+- `lifecycle.go`、`lifecycle_forward.go`：既存source取消/Undo生成を再利用。消失Inboxを自前Undoの宛先に含めず、第三者Objectはwithdrawnにしない。legacy referenceも参加世代のsourceだけを取消。正当なDelete/Undo原本、他source/boost、版障壁/Tombstoneを維持。
+- `internal/webui/server.go`、`assets/page.html`、`assets/membership.html`：認証済み参加画面に理由・UTC日時・Follow世代・取消件数・再参加待ち、直近100件の履歴。履歴は再参加/本文清掃後も残る。認証済みmetricsへ固定名`fedispan_lifecycle_inbox_gone_total` counterを追加。公開一覧は既存approved/同意チェック（既存snapshot cacheの短時間遅延あり）。
+- `README.md`、`AGENTS.md`、DESIGN/LIFECYCLE/IMPLEMENTATION/VALIDATION/ACTIVITYPUB-COMPATIBILITYを更新。mkq v1.6.0、EnqueueBatch、Redisの配送ID・世代だけのpayloadと依存関係を維持。自動Inbox再取得/書換えは追加しない。
+
+取消件数は同じトランザクションのcancelled増分。対象dead一件は含めず、sourceとrecipientが重なる配送を二重計上しない。イベント全履歴から累積値を求めるためプロセス再起動でリセットしない。イベントは自動清掃しないが画面表示は100件まで。移行時に過去の解除理由を推測して補完しない。
+
+### 追加回帰テスト
+
+| ファイル | 観点 |
+| --- | --- |
+| internal/relay/inbox_gone_test.go | workerのHTTP状態表・ネットワークtimeout・Retry-After、queued取消、再参加承認、旧Retry拒否、異なる登録Inboxパス、Actor/Note GET410、再参加/Suspend/Block途中の遅延410、同時worker、SQL失敗時のworker retry |
+| internal/relay/inbox_gone_crash_test.go | 実子プロセス停止：410応答受信後かつSQL前、SQL内変更後かつ確定前、SQL確定後かつキューハンドラー応答前。Redis実接続の残存ジョブ試験はopt-inで追加（今回はskip） |
+| internal/store/inbox_gone_test.go | Actor/Inbox/Follow/ジョブ世代/現登録不一致、sent/dead/cancelled/旧版/管理遮断の不変性、SQL rollback、同時呼出し一度だけ、第三者Object/他source/制御原本/版障壁/Tombstone保全、v10移行、SQLite snapshot復元 |
+| internal/webui/inbox_gone_test.go | 認証保護、解除理由/世代/日時表示、再参加後の履歴、固定名累積値とURI非露出、退会先の公開一覧除外 |
+| cmd/fedispan/backup_test.go、internal/store/review3_test.go、review_regression_test.go | v1/v7/v8/v9 fixture作成時にv11テーブルも除去し、実際の旧schemaから移行する |
+
+最初にworker410とStore契約の失敗を確認し、その後実装して成功。全体試験で旧schema fixtureにmembership_eventsが残る6ケースを検出し、fixture修正後に全体を再実行した。管理画面も履歴未表示を先に再現した。HTTPローカル接続・クラッシュ関数・SQLトリガーはテストfixtureだけで、本番HTTP/Storeへバイパスやテスト用フックを追加していない。
+
+### 今回の検証結果と制限
+
+Go 1.27.5 windows/amd64。`go fmt ./...`、`go mod tidy`、最終`go mod tidy -diff`/`go mod verify`を実施し、依存差分なし、all modules verified。最終`go test ./... -count=1 -json`は248成功・9skip・0失敗（subtest込み、トップレベル154成功・9skip）。`go vet ./...`と`git diff --check`はPASS。skipはWindows権限/CLIバックアップの4件と、実Redis opt-inの5件。JSON検証ログは一時領域に保存しソース管理には含めない。
+
+| 検査 | 今回の結果 |
+| --- | --- |
+| 410応答後/SQL確定前/確定後の実子プロセス停止 | PASS。確定前はapproved/pending・履歴なしへrollback、確定後はleft/dead・履歴一件、旧ジョブ再実行でHTTPなし |
+| SQLite snapshot作成・別pathからOpen/再実行、v10→v11移行、既存旧schema回帰 | PASS。DB snapshotの復元試験。鍵/manifestを含むCLI復元のWindows skipは別扱い |
+| go test -race -count=1 ./... | 実行不能。runtime/cgoで既存MinGW GCCのIllegal System DLL Relocation。WSLもWsl/E_ACCESSDENIED。今回raceは未検証 |
+| govulncheck ./... | 判定不能。既存PATH版はGo1.26製で読めず、Go1.27.5製の別バイナリでも再実行したがvuln.go.devのDNS解決に失敗。脆弱性なしとは記録しない |
+| Linux/FreeBSD amd64、CGO_ENABLED=0 go build -trimpath | 両方PASS、出力生成・終了コード0。module stat cacheへのAccess denied警告は非致命的。実機実行ではない |
+| 実Redis統合、停止/再起動/データ消失、SQLite/Redis同時喪失からCLI復元 | 未実施。利用可能な専用Redisがなく、WSL起動拒否。既存と新設opt-inはskip。本番Redisは使用していない |
+| GitHub Actions | 既存workflowの全体/raceテストが新テストを含む。Redis専用環境変数も既存定義にあり、新残存ジョブ試験が実行対象。今回sourceをpushしておらずリモートCI未実施 |
+| 実Mastodon/Misskey/Elythia/Iceshrimp.NET/Pleroma/Akkoma、FreeBSD rc.d、ブラウザ手動確認、長時間負荷 | 未実施 |
+
+保証範囲はSQLite確定後の解除・履歴・配送無効化。HTTP受信から確定までに失われた410は復元できるとはしない。バックアップより後の解除は古いバックアップに存在しないため、過去時点の復元で保持できるとは主張しない。Redis再起動で確定済みSQL状態を戻さず、at-least-once/既存台帳復旧を維持する。新しい本番用キュー・mkq内部操作・署名/SSRF緩和はない。正式リリース判定は保留。
+
 ## 2026-12-10：第3次レビュー修正（SQLite v10）
 
 この節は`535663f`に対する今回の変更へ実施した検査。過去の成功履歴とは分離する。詳細は[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。Go 1.27.5、mkq v1.6.0を維持し、tidy後のgo.mod/go.sum差分はない。

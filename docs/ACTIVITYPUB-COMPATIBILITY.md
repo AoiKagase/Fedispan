@@ -1,5 +1,18 @@
 # ActivityPub 上流調査と実機検証手順
 
+## 2026-12-10 HTTP 410による自動参加解除
+
+指定のMastodonコミット`0de93163c80dbf94627cd8fcca8c02b5e618207c`の一次ソースを再取得した。
+
+- [inboxes_spec.rb](https://github.com/mastodon/mastodon/blob/0de93163c80dbf94627cd8fcca8c02b5e618207c/spec/requests/activitypub/inboxes_spec.rb)：恒久停止/完全削除の個別Inbox POSTが410、一時停止/削除待ちが202であるテストを確認。Shared Inboxも署名ありの通常POSTは202とする。
+- [account_owned_concern.rb](https://github.com/mastodon/mastodon/blob/0de93163c80dbf94627cd8fcca8c02b5e618207c/app/controllers/concerns/account_owned_concern.rb)：ユーザー名/数値IDによるActor選択と恒久利用不能時のgone応答。
+- [tag_manager.rb](https://github.com/mastodon/mastodon/blob/0de93163c80dbf94627cd8fcca8c02b5e618207c/app/lib/activitypub/tag_manager.rb)：インスタンスActor・numeric AP ID・ユーザー名でInboxルートを切り替える。
+- [relay.rb](https://github.com/mastodon/mastodon/blob/0de93163c80dbf94627cd8fcca8c02b5e618207c/app/models/relay.rb)：Follow/Undo配送のActorにAccount.representativeを利用する。
+
+FediSpanはこれらのパスやActor型を判定条件にしない。workerのPOSTについて、SQLiteの現在の登録Actor・Inbox完全一致・Follow/配送世代・approved・配送資格が一致する参加登録だけをleftへ変更する。一般ユーザーの個別Inbox/Actor/Note GETの410で同じドメインの参加Actorを解除しない。Shared Inboxは明示的にその参加登録のInboxとして記録されているときだけ同様に処理し、同じInboxの他Actorへ解除を広げない。実装詳細は[LIFECYCLE.md](LIFECYCLE.md)。
+
+ローカルTransport試験で`/actor/inbox`、`/inbox`、任意パス、登録済みActorの`/users/bot/inbox`と`/ap/users/12345/inbox`を試験。GET410、遅延410、再参加、管理者/リモート遮断との競合も合成データで検証した。実Mastodon/Misskey等のサーバー試験とは区別する。各実装の実環境では、他参加者の継続・個別ユーザーの削除・参加Actor Inboxの410・新Follow→管理者承認・旧ジョブ不復活を追加測定する。実相互接続は未実施。
+
 ## 2026-12-10 第3次レビュー追記
 
 最新の実装/ローカル検証と未検証マトリクスは[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。6実装の実サーバー相互接続は引き続き未実施。既存の再現手順を使い、各ケースに管理者Suspend→Unblock→新Follow→承認→新世代配送を追加する。リモートBlockは相手のUndo Blockが必要で、管理者解除とは別に試験する。

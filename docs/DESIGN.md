@@ -1,5 +1,15 @@
 # FediSpan 設計ノート
 
+## HTTP 410と参加世代（SQLite v11）
+
+HTTP transportの410判定は`relay.App.Deliver`のPOST結果だけに置く。`Store.HandleInboxGone(ctx, Delivery)`は送信に使ったsnapshotを受け、SQLiteの配送ID/ジョブ世代/未終端、recipient Actor/Inbox/Follow完全一致、現approved、共通資格（版障壁・送信元・遮断等）を再評価する。登録Inboxを明示的に共有する場合も判定は配送のrecipient一つのみ。型・パス・ソフトウェア名・ドメイン一致へ一般化しない。対応が確定しなければ配送だけを恒久エラーとする。GETエラー経路は参加解除を呼ばない。
+
+単一トランザクションでdead→参加世代left→同世代宛先/公開source取消→`membership_events`を記録する。参加状態は自前Undo宛先選択より先にleftへ変更し、消失Inboxへの制御配送を生成しない。既存のsource取消・Undo生成処理を再利用し、v10以前のlegacy referenceもObjectをwithdrawnにせずその参加世代のreferenceだけ取り消す。原本Delete/Undo・他source・版障壁・Tombstoneは維持する。管理者/リモート解除も同じ履歴表へ理由を分けて記録するが、旧状態の理由を推測して埋めない。
+
+`membership_events`のactor/follow部分unique indexと未終端CASで410の重複を抑止。取消件数は同一トランザクション内のcancelled行数の増分で、当該dead一件を含まず、宛先取消と公開source取消の重複も数えない。履歴は清掃せず、管理画面のみ直近100件、counterは全履歴から集計する。高カーディナリティラベルを作らない。410歴のあるActorは新Follow受理時の自動承認を省略し、明示的な管理者承認を必要とする。
+
+SQLiteだけを正本とし、EnqueueBatch/mkq v1.6.0/Redis payloadは変更しない。台帳確定後に残るRedisジョブは終端チェックで終了。HTTPとSQLite間はat-least-onceであり、失われた未確定410を捏造しない。詳細・復旧範囲は[LIFECYCLE.md](LIFECYCLE.md)、今回の実施/未実施は[VALIDATION.md](VALIDATION.md)。以下のv10節は従来契約として併存する。
+
 ## 第3次レビューの現行契約（SQLite v10）
 
 この節とLIFECYCLE.mdのv10節が旧説明に優先する。詳細と検証は[REVIEW3-REPORT.md](REVIEW3-REPORT.md)。SQLiteの正本、mkq v1.6.0、EnqueueBatch、連合identityを維持する。

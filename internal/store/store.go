@@ -30,7 +30,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 10
+const SchemaVersion = 11
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -288,6 +288,12 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 10 {
+		if e = migrateMembershipEvents(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -384,7 +390,11 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 		if _, e = t.ExecContext(ctx, "INSERT INTO members VALUES(?,?,?,?,?,'pending') ON CONFLICT(actor) DO UPDATE SET inbox=excluded.inbox,follow_id=excluded.follow_id,target=excluded.target,state='pending'", m.Actor, m.Host, m.Inbox, m.FollowID, m.Target); e != nil {
 			return e
 		}
-		if auto {
+		var gone int
+		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM membership_events WHERE actor=? AND reason='inbox_gone'", m.Actor).Scan(&gone); e != nil {
+			return e
+		}
+		if auto && gone == 0 {
 			return s.approveTx(ctx, t, m.Actor)
 		}
 		return nil
@@ -436,12 +446,12 @@ func (s *Store) Undo(ctx context.Context, id, actor, follow, target string) erro
 		if e != nil || !fresh {
 			return e
 		}
-		return s.terminateTx(ctx, t, actor, "left")
+		return s.terminateTx(ctx, t, actor, "left", "remote_unfollow")
 	})
 }
 func (s *Store) Suspend(ctx context.Context, actor string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
-		if err := s.terminateTx(ctx, t, actor, "suspended"); err != nil {
+		if err := s.terminateTx(ctx, t, actor, "suspended", "admin_suspend"); err != nil {
 			return err
 		}
 		_, err := t.ExecContext(ctx, "INSERT OR IGNORE INTO communication_blocks VALUES(?)", actor)

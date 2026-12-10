@@ -1,5 +1,13 @@
 # FediSpan implementation progress
 
+## Inbox Gone (current schema v11)
+
+Worker POST 410 now invokes a transactional Store transition, matching its immutable send snapshot to the current delivery ID/generation, recipient Actor, exact registered Inbox, Follow generation, approved membership and shared lifecycle/block/version policy. Generic GET failures never terminate participation. The triggering delivery becomes dead; pending/queued destination and publication-source work for that enrollment is cancelled. Source cancellation reuses existing lifecycle helpers, preserves third-party objects and control originals, and routes our own Undo only to remaining approved peers. Legacy references are cancelled without withdrawing the referenced object.
+
+Schema v11 adds persistent membership_events for inbox_gone / remote_unfollow / admin_suspend / remote_block, timestamps, Follow generations and cancellation counts. Authenticated administration renders the most recent 100 events across re-enrollment, a waiting-to-rejoin state, and a fixed-name cumulative inbox_gone_total metric. No public diagnostic exposure or peer labels. Old events are not inferred at migration. A fresh Follow following Gone always requires administrator approval, even when auto approval is configured. No block, opt-out, invite or endpoint rewrite.
+
+Added Store rollback/concurrency/snapshot/migration/lifecycle tests, worker Transport status/path/GET/late-response/rejoin tests, actual subprocess exits before/after the SQLite boundary, a real-Redis opt-in residual-job regression, and authenticated UI history/metrics tests. Older-schema fixtures now also remove v11 objects. See the newest VALIDATION entry for measured results; previous Linux/race/Redis success below does not validate these changes. Existing GitHub Actions will run the additional tests through the existing full-suite gates when this source is pushed; no remote success is asserted.
+
 ## Third review pass (current schema v10)
 
 The current implementation supersedes the v9 pass below. See

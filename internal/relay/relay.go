@@ -263,6 +263,12 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 		return terminal("sent", "")
 	}
 	reason := fmt.Sprintf("HTTP %d", code)
+	if code == http.StatusGone {
+		if _, err := a.Store.HandleInboxGone(ctx, d); err != nil {
+			return retry(err)
+		}
+		return terminal("dead", reason)
+	}
 	if code == 408 || code == 429 || code >= 500 {
 		return jobqueue.Outcome{Err: errors.New(reason), RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	}

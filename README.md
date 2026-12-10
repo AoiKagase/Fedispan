@@ -1,5 +1,13 @@
 # FediSpan
 
+GitHub Actionsの`Validation`はpush/PRに加えてActions画面から手動実行できます。Linuxで実Redis・410/クラッシュ回帰・全体/race試験、独立ジョブでgovulncheckとLinux/FreeBSD amd64のCGO無効ビルドを実行します。試験ログはartifactとして7日間保存します。定義の追加はリモートCIの成功を意味しません。
+
+HTTP 410による自動参加解除を実装し、SQLiteはv11へ移行します。配送workerのPOST応答について、配送ID・ジョブ世代・recipient Actor・登録Inboxの完全一致・Follow世代・現在のapproved状態と配送資格をSQLiteトランザクション内で再照合し、一致した参加登録だけをleftへ変更します。対象配送はdead、同参加世代の残存配送はcancelledとし、URLパス・Actor型・ソフトウェア名・ドメイン一致から解除対象を推測しません。一般ユーザーのInbox/Actor/Note等の410で別の参加Actorを解除しません。
+
+管理者遮断・Block/opt-out・allowed_hostsは変更しません。再参加は新しいFollow→管理者承認が必要で、`auto_approve`設定でもこの承認を省略しません。登録Inboxの自動再取得/書換えは行いません。認証済み管理画面の参加サーバー欄で理由・日時・参加世代・取消件数・直近100件の履歴を確認できます。累積監視値は`fedispan_lifecycle_inbox_gone_total`です。Redis残存ジョブはSQLite終端/資格確認で終了します。確定済み解除をRedis再起動で復活させませんが、HTTP受信からSQLite確定までのクラッシュでは410受信事実を復元できるとは保証しません。
+
+アップグレード前に停止バックアップを取得してください。詳細は[ライフサイクル](docs/LIFECYCLE.md)と[今回の検証結果](docs/VALIDATION.md)。実サーバー相互接続、今回のrace/実Redis試験等は未検証で、正式公開判定は保留します。以下のv10検証記録は今回の変更前の履歴です。
+
 第3次レビューの変更・再現・検証結果は [docs/REVIEW3-REPORT.md](docs/REVIEW3-REPORT.md)。SQLiteはv10へ移行します。管理者unblock、観測版と配送版の分離、旧版Retry防止、旧Publishの順序、一時取得障害、atomUri対応関係、公開GET認可を改善しました。最新ソースのLinux race・専用Redis障害復旧・govulncheck・Linux/FreeBSDクロスビルドを検証しています。実サーバー相互接続・FreeBSD実機・長時間負荷は未検証で、正式公開可能とは判定していません。
 
 **Bridging the Fediverse.**

@@ -58,7 +58,7 @@ func TestReviewV8SuppressedCreateCanBeReplayedAfterMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = s.db.Exec(`
- ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions;
+ ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events;
  UPDATE objects SET source_actor='https://destination.example/actor',source_follow='https://destination.example/follow';
  DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence; DROP TABLE communication_blocks;
  DROP INDEX activity_sources_member; ALTER TABLE activity_sources DROP COLUMN source_actor; ALTER TABLE activity_sources DROP COLUMN source_follow; ALTER TABLE objects DROP COLUMN create_seen; PRAGMA user_version=8;`)

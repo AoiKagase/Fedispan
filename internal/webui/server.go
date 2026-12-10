@@ -43,6 +43,7 @@ type page struct {
 	FetchTemporary, FetchPermanent, NormalizationLimited                 uint64
 	Oldest                                                               int64
 	Members                                                              []store.Member
+	MembershipEvents                                                     []store.MembershipEvent
 	Restrictions                                                         map[string]store.MemberRestriction
 	Deliveries                                                           []store.DeliverySummary
 	Listing                                                              map[string]bool
@@ -327,6 +328,9 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	case "members":
 		p.Members, err = v.s.Members(ctx)
 		if err == nil {
+			p.MembershipEvents, err = v.s.MembershipEvents(ctx)
+		}
+		if err == nil {
 			p.Restrictions, err = v.s.MemberRestrictions(ctx)
 		}
 		if err == nil {
@@ -475,6 +479,7 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintln(w, "# TYPE fedispan_oldest_outstanding_seconds gauge")
 	fmt.Fprintf(w, "fedispan_oldest_outstanding_seconds %d\n", age)
+	fmt.Fprintln(w, "# TYPE fedispan_lifecycle_inbox_gone_total counter")
 	for name, count := range lifecycle {
 		fmt.Fprintf(w, "fedispan_lifecycle_%s %d\n", name, count)
 	}

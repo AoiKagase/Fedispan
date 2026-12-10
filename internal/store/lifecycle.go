@@ -53,13 +53,31 @@ func (s *Store) Block(ctx context.Context, id, actor string) error {
 			if _, err := t.ExecContext(ctx, "INSERT INTO optouts(actor,activity_id) VALUES(?,?) ON CONFLICT(actor) DO UPDATE SET activity_id=excluded.activity_id", actor, id); err != nil {
 				return err
 			}
-			return s.terminateTx(ctx, t, actor, "suspended")
+			return s.terminateTx(ctx, t, actor, "suspended", "remote_block")
 		}
 		return s.optOutTx(ctx, t, actor, id)
 	})
 }
 
-func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string) error {
+func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state, reason string) error {
+	var follow, oldState string
+	if err := t.QueryRowContext(ctx, "SELECT follow_id,state FROM members WHERE actor=?", actor).Scan(&follow, &oldState); err != nil {
+		return err
+	}
+	before, err := cancelledCount(ctx, t)
+	if err != nil {
+		return err
+	}
+	if err = s.terminateEnrollmentTx(ctx, t, actor, state, ""); err != nil {
+		return err
+	}
+	if oldState == state {
+		return nil
+	}
+	return recordMembershipEvent(ctx, t, actor, follow, reason, before)
+}
+
+func (s *Store) terminateEnrollmentTx(ctx context.Context, t *sql.Tx, actor, state, follow string) error {
 	var exists int
 	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=?", actor).Scan(&exists); err != nil {
 		return err
@@ -67,9 +85,13 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string)
 	if exists != 1 {
 		return ErrForbidden
 	}
+	// Exclude the departed Inbox before generating our own Undo destinations.
+	if _, err := t.ExecContext(ctx, "UPDATE members SET state=? WHERE actor=?", state, actor); err != nil {
+		return err
+	}
 	// Legacy publications have no source activity row. New lifecycle work is
 	// cancelled per source below: enrollment never owns another actor's object.
-	rows, err := t.QueryContext(ctx, "SELECT id FROM objects WHERE source_actor=? AND state='public' AND EXISTS(SELECT 1 FROM messages m WHERE m.object_ref=objects.id AND m.source_activity='' AND m.kind='Announce' AND m.object_id IS NOT NULL) ORDER BY id", actor)
+	rows, err := t.QueryContext(ctx, "SELECT id FROM objects WHERE source_actor=? AND state='public' AND ?='' AND EXISTS(SELECT 1 FROM messages m WHERE m.object_ref=objects.id AND m.source_activity='' AND m.kind='Announce' AND m.object_id IS NOT NULL) ORDER BY id", actor, follow)
 	if err != nil {
 		return err
 	}
@@ -92,7 +114,17 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string)
 			return err
 		}
 	}
-	rows, err = t.QueryContext(ctx, "SELECT id FROM activity_sources WHERE source_actor=? AND kind IN ('Create','Announce','Update') AND state='active' ORDER BY id", actor)
+	if follow != "" {
+		// Legacy relay references belong to this enrollment, not to the object
+		// author. Cancel only that source and preserve the public object.
+		if _, err = t.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE source_activity='' AND source_actor=? AND source_follow=? AND kind='Announce')`, now(), actor, follow); err != nil {
+			return err
+		}
+		if err = s.referenceUndosTx(ctx, t, "source_activity='' AND source_actor=? AND source_follow=?", actor, follow); err != nil {
+			return err
+		}
+	}
+	rows, err = t.QueryContext(ctx, "SELECT id FROM activity_sources WHERE source_actor=? AND (?='' OR source_follow=?) AND kind IN ('Create','Announce','Update') AND state='active' ORDER BY id", actor, follow, follow)
 	if err != nil {
 		return err
 	}
@@ -118,11 +150,10 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state string)
 			return err
 		}
 	}
-	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND state IN ('pending','queued')", now(), actor); err != nil {
+	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND (?='' OR recipient_follow=?) AND state IN ('pending','queued')", now(), actor, follow, follow); err != nil {
 		return err
 	}
-	_, err = t.ExecContext(ctx, "UPDATE members SET state=? WHERE actor=?", state, actor)
-	return err
+	return nil
 }
 
 func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {

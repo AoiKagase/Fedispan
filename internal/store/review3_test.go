@@ -380,7 +380,7 @@ func TestReview3V9MigrationPreservesVersionBarrier(t *testing.T) {
 			if _, err = s.db.Exec("UPDATE deliveries SET state=? WHERE message_id=(SELECT id FROM messages WHERE source_activity=?)", state, u.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; PRAGMA user_version=9;`); err != nil {
+			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events; PRAGMA user_version=9;`); err != nil {
 				t.Fatal(err)
 			}
 			path, base := s.path, s.base
@@ -498,7 +498,7 @@ func TestReview3V7BackupRestoresLegacyOrdering(t *testing.T) {
 	if err := s.Publish(ctx, c.ID, c.Actor, c.Host, c.Object); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.db.Exec(`DROP TABLE delivery_versions; DROP INDEX objects_author_atom;
+	_, err := s.db.Exec(`DROP TABLE delivery_versions; DROP TABLE membership_events; DROP INDEX objects_author_atom;
  ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; ALTER TABLE objects DROP COLUMN atom_uri;
  ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author;
  DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence;

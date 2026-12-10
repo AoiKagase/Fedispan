@@ -320,6 +320,7 @@ func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
+		"inbox_gone_total":            "SELECT count(*) FROM membership_events WHERE reason='inbox_gone'",
 		"ordering_wait":               orderingWaitSQL,
 		"stale_suppressed":            "SELECT count(*) FROM activity_sources WHERE state='stale'",
 		"atom_uri_mismatch":           "SELECT count(*) FROM activity_sources WHERE state='alias_mismatch'",
@@ -512,8 +513,8 @@ func (s *Store) cancelSourceTx(ctx context.Context, t *sql.Tx, target string) er
 	return e
 }
 
-func (s *Store) referenceUndosTx(ctx context.Context, t *sql.Tx, condition string, value string) error {
-	rows, e := t.QueryContext(ctx, "SELECT id,body,object_ref FROM messages WHERE mode='reference' AND kind='Announce' AND "+condition, value)
+func (s *Store) referenceUndosTx(ctx context.Context, t *sql.Tx, condition string, values ...any) error {
+	rows, e := t.QueryContext(ctx, "SELECT id,body,object_ref FROM messages WHERE mode='reference' AND kind='Announce' AND "+condition, values...)
 	if e != nil {
 		return e
 	}
