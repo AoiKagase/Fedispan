@@ -57,7 +57,14 @@ Windows再構築はモジュール取得先のDNS障害で失敗した。Linux�
 ### CGO無効ビルド・配布候補・SBOM・CI
 
 Linux/FreeBSD amd64のCGO無効trimpathクロスビルドは成功。
-配布候補・SBOM生成とGitHub Actionsは、観測した結果を後段に追記する。
+コード`827562d`のGitHub Actions実行48588129317は全4ジョブ成功。
+CI原本の通常/race集計も各505成功・失敗0・skip0。
+証拠は[OUTBOUND-PROXY-CI-RESULTS.json](OUTBOUND-PROXY-CI-RESULTS.json)。
+CIのclean checkout由来の両候補で、再ビルド一致・各4チェックサム・SBOM機密情報検査を確認。
+ローカルの作業コピーには既存のCRLF/LF差が3ファイルあり、そのままの候補はCIと不一致だった。
+元ファイルを変更せず、コミットの必要ソースを`git archive`で一時展開した再ビルドでは
+Linux/FreeBSDともCIのSHA-256と一致した。確認した2環境での比較であり、一般的な
+再現性認証や全環境の保証ではない。配布候補は`dist/outbound-proxy-ci-artifacts/`に保存。
 実機実行・署名・正式Release・独立環境での再現性は別ゲート。
 
 ### 性能と未検証

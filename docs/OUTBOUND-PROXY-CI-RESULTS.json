@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-11",
+  "code_commit": "827562de262f6b3b83f66ac8fd647d7e57a319fc",
+  "workflow_run_id": 48588129317,
+  "conclusion": "success",
+  "jobs": {
+    "linux": "success",
+    "build (freebsd)": "success",
+    "security": "success",
+    "build (linux)": "success"
+  },
+  "test_counts": {
+    "unit": {
+      "pass": 505,
+      "fail": 0,
+      "skip": 0
+    },
+    "race": {
+      "pass": 505,
+      "fail": 0,
+      "skip": 0
+    }
+  },
+  "candidates": [
+    {
+      "target": "linux/amd64",
+      "source_dirty": false,
+      "repeated_build_matches": true,
+      "cgo_enabled": false,
+      "components": 22,
+      "sha256": "bd3807efff105350d644ef5c9279f1f1129e3bab50f7a0d83fe1490204e049f4",
+      "checksums_verified": 4,
+      "sbom_privacy": "PASS",
+      "local_candidate_binary_matches_ci": false
+    },
+    {
+      "target": "freebsd/amd64",
+      "source_dirty": false,
+      "repeated_build_matches": true,
+      "cgo_enabled": false,
+      "components": 24,
+      "sha256": "4716ea6ade051b703fafb19249fef320adcf1c85bd642339adbe9ddd1608179e",
+      "checksums_verified": 4,
+      "sbom_privacy": "PASS",
+      "local_candidate_binary_matches_ci": false
+    }
+  ],
+  "local_manifest_dirty_explanation": "Linux Git detected only three CRLF/LF differences; no other content changes. CI candidates use a clean checkout.",
+  "release_approved": false,
+  "limitations": [
+    "External proxy egress IP verification, real Squid, FreeBSD runtime and prolonged load remain unverified.",
+    "Candidate license detection does not approve distribution, signing or publication."
+  ],
+  "canonical_committed_source_binaries_match_ci": {
+    "linux/amd64": true,
+    "freebsd/amd64": true
+  },
+  "canonical_build_scope": "Committed Go module, cmd and internal trees, exported with git archive; same Go version and trimpath/CGO flags. Two observed environments, not a general reproducibility certification."
+}

@@ -3,6 +3,9 @@
 ## 追加ゲート：外部通信プロキシ
 
 HTTP/HTTPS CONNECT・SOCKS5のローカルトンネル試験と、実プロキシでのIP秘匿は別の証拠。
+コード`827562d`は実Redis込み通常/race各505項目成功・skip0、CI実行48588129317の
+全4ジョブ成功。CIのclean候補/SBOM、二重ビルド、チェックサムと、同コミットの正規改行
+ソースからのLinux/FreeBSD再ビルドとの一致を確認した。これを一般的な再現性保証とは扱わない。
 外部ネットワークでの配送元IP確認、Squidとの実接続、FreeBSD実機、長時間障害復旧と
 負荷試験は未検証。既存の未達事項を削除しない。設定と試験範囲は
 [OUTBOUND-PROXY](OUTBOUND-PROXY.md)、実行結果は[VALIDATION](VALIDATION.md)。

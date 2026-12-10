@@ -8,6 +8,9 @@
 元のホスト名を使用し、外側HTTPSプロキシTLSとは独立に検証する。
 プロキシCircuit Breakerはプロセスで共有し、障害時30秒の待機と単一half-openを行う。
 プロキシ失敗はmkq Delayで待機し、宛先再試行回数/宛先Circuitへ加算しない。
+net/httpが接続プールのdial取消を要求から切り離すため、元の要求contextを明示的に渡す。
+内側TLSの期限/取消も管理し、二重TLSの失敗/取消時はclose-notify待ちを避けて
+基底TCPを中断する。正常時のTLS・Keep-Alive・HTTP/2プールは維持する。
 既存の配送期限・SQLite v15/世代/BeginAttempt/410/Actor Delete契約は維持する。
 詳細は[OUTBOUND-PROXY](OUTBOUND-PROXY.md)と承認済み設計書を参照。
 
