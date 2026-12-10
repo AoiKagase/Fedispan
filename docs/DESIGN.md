@@ -1,5 +1,17 @@
 # FediSpan 設計ノート
 
+## v14：現行契約
+
+Actor Deleteは認証済みactorとobjectの完全一致で処理し、検証済み所有Objectと
+本人のBoostを取り消す。過去の配送先だけに検証済み公開原本を転送する。
+一般ユーザー削除と参加Actorの退会は区別する。削除URIの自動復活は行わない。
+旧未検証Objectはobject_quarantineに隔離し、worker/BeginAttempt/Retry/公開GETと
+Ingestの認可で抑止する。所有権・履歴の自動再割当てはしない。
+Redis操作後の確定にはバッチ共通2秒の独立期限を使用する。
+Outbox/Reconcileは最大8バッチ・250msのサイクル開始予算で処理し、操作中は
+既存30秒/20秒期限と確定期限で制限する。250msは進行中操作の中断保証ではない。
+詳細、認証前負荷の制限、清掃と性能の範囲は[第5次報告](REVIEW5-REPORT.md)。
+
 ## v12：公開前品質改善の現行契約
 
 第4次の設計判断と根拠は [REVIEW4-REPORT.md](REVIEW4-REPORT.md)。

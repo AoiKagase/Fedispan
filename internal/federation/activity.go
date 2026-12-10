@@ -71,6 +71,7 @@ type Note struct {
 	Updated      string          `json:"updated"`
 	Published    string          `json:"published"`
 	Raw          json.RawMessage `json:"-"`
+	Poll         *PollEvidence   `json:"-"`
 }
 
 func (n Note) ExplicitPublic() bool {
@@ -105,7 +106,7 @@ func (a Activity) AnnouncedObject() (string, json.RawMessage, error) {
 		return id, nil, nil
 	}
 	var n Note
-	if err := json.Unmarshal(a.Object, &n); err != nil || n.Type != "Note" || Host(n.ID) == "" || !n.ExplicitPublic() || len(n.AttributedTo) != 1 || Host(n.AttributedTo[0]) != Host(n.ID) {
+	if err := json.Unmarshal(a.Object, &n); err != nil || !publicPostType(n.Type) || Host(n.ID) == "" || !n.ExplicitPublic() || len(n.AttributedTo) != 1 || Host(n.AttributedTo[0]) != Host(n.ID) {
 		return "", nil, fmt.Errorf("invalid embedded announced Note")
 	}
 	return n.ID, a.Object, nil
@@ -170,8 +171,11 @@ func (a Activity) PublicNote() (Note, error) {
 	if e := json.Unmarshal(a.Object, &n); e != nil {
 		return n, e
 	}
-	if n.Type != "Note" || Host(n.ID) != Host(a.Actor) || !n.To.Has(Public) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor || len(n.Bto) > 0 || len(n.Bcc) > 0 {
+	if !publicPostType(n.Type) || Host(n.ID) != Host(a.Actor) || !n.To.Has(Public) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor || len(n.Bto) > 0 || len(n.Bcc) > 0 {
 		return n, fmt.Errorf("note is not eligible")
+	}
+	if err := inspectPublicPost(&n, a.Object); err != nil {
+		return n, err
 	}
 	return n, nil
 }
@@ -183,24 +187,52 @@ func (a Activity) ChangedNote() (Note, bool, error) {
 	if a.Type != "Update" {
 		return n, false, fmt.Errorf("expected Update")
 	}
-	if err := json.Unmarshal(a.Object, &n); err != nil {
+	// Decode only authorization and addressing until privacy is known. Content,
+	// timestamps and aliases cannot prevent retraction of an earlier public copy.
+	var minimal struct {
+		ID           string `json:"id"`
+		Type         string `json:"type"`
+		AttributedTo IRIs   `json:"attributedTo"`
+		To           IRIs   `json:"to"`
+		CC           IRIs   `json:"cc"`
+		Bto          IRIs   `json:"bto"`
+		Bcc          IRIs   `json:"bcc"`
+	}
+	if err := json.Unmarshal(a.Object, &minimal); err != nil {
 		return n, false, err
 	}
-	if n.Type != "Note" || Host(n.ID) != Host(a.Actor) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor {
+	n.ID, n.Type, n.AttributedTo, n.To = minimal.ID, minimal.Type, minimal.AttributedTo, minimal.To
+	n.CC, n.Bto, n.Bcc = minimal.CC, minimal.Bto, minimal.Bcc
+	if !publicPostType(n.Type) || Host(n.ID) != Host(a.Actor) || len(n.AttributedTo) != 1 || n.AttributedTo[0] != a.Actor {
 		return n, false, fmt.Errorf("invalid updated Note ownership")
 	}
 	public := a.To.Has(Public) && n.To.Has(Public) && len(a.Bto) == 0 && len(a.Bcc) == 0 && len(n.Bto) == 0 && len(n.Bcc) == 0
+	if public {
+		if err := json.Unmarshal(a.Object, &n); err != nil {
+			return n, false, err
+		}
+		if err := inspectPublicPost(&n, a.Object); err != nil {
+			return n, false, err
+		}
+	}
 	return n, public, nil
 }
 func (a Activity) DeletedObject() (string, error) {
 	var id string
 	if err := json.Unmarshal(a.Object, &id); err != nil {
 		var tombstone struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
+			ID         string `json:"id"`
+			Type       string `json:"type"`
+			FormerType string `json:"formerType"`
 		}
-		if err := json.Unmarshal(a.Object, &tombstone); err != nil || tombstone.Type != "Tombstone" {
+		if err := json.Unmarshal(a.Object, &tombstone); err != nil {
 			return "", fmt.Errorf("invalid deleted object")
+		}
+		if tombstone.Type != "Tombstone" && !(tombstone.ID == a.Actor && actorType(tombstone.Type)) {
+			return "", fmt.Errorf("invalid deleted object type")
+		}
+		if tombstone.ID == a.Actor && tombstone.Type == "Tombstone" && tombstone.FormerType != "" && !actorType(tombstone.FormerType) {
+			return "", fmt.Errorf("invalid deleted actor type")
 		}
 		id = tombstone.ID
 	}
@@ -208,6 +240,14 @@ func (a Activity) DeletedObject() (string, error) {
 		return "", fmt.Errorf("deleted object origin mismatch")
 	}
 	return id, nil
+}
+
+func actorType(kind string) bool {
+	switch kind {
+	case "Person", "Service", "Application", "Group", "Organization":
+		return true
+	}
+	return false
 }
 func (a Activity) FollowTarget() (string, error) {
 	var s string

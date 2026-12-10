@@ -158,7 +158,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -206,6 +206,16 @@ func run() error {
 		return e
 	}
 	defer lock.Close()
+	if args[0] == "audit-ownership" {
+		if len(args) != 1 {
+			return fmt.Errorf("audit-ownership takes no arguments")
+		}
+		audit, err := store.AuditOwnershipFile(ctx, dbPath, c.BaseURL)
+		if err != nil {
+			return err
+		}
+		return printJSON(audit)
+	}
 	if args[0] == "init" {
 		if _, dbErr := os.Stat(dbPath); dbErr == nil {
 			if _, keyErr := os.Stat(keyPath); keyErr != nil {

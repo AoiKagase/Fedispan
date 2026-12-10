@@ -1,5 +1,16 @@
 # FediSpan implementation progress
 
+## Current: review 5 / SQLite v14
+
+Actor Delete, legacy ownership quarantine/read-only audit, pre-admission
+tombstone checks, minimal private Update parsing, bounded Outbox cycles and
+result finalization, source-set cancellation, admission fairness and bounded
+metadata cleanup are implemented. Current evidence and all retained limitations
+are in [REVIEW5-REPORT.md](REVIEW5-REPORT.md) and [RELEASE-GATES.md](RELEASE-GATES.md).
+Earlier review/version descriptions below are historical. Question has a limited
+profile described below; additional signature suites, actor replacement and
+missing-key authentication remain absent.
+
 ## Current pre-release hardening: SQLite v12
 
 See [REVIEW4-REPORT.md](REVIEW4-REPORT.md) for implementation evidence and
@@ -114,3 +125,8 @@ SQLite remains authoritative. Acknowledgement follows commit. mkq v1.6.0 stays p
 
 - Implementation used the existing checkout while Git metadata was absent; Git was initialized afterwards at the user's request.
 - Recovery tests may inject a transport or synchronization barrier only in test code. Test keys are generated in temporary directories and never checked in.
+
+
+## Questionの限定対応（SQLite v14）
+
+公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。

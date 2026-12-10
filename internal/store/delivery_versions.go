@@ -19,7 +19,10 @@ func recordVersion(ctx context.Context, t *sql.Tx, j jobqueue.Job, success bool)
 	// A reference may cause the recipient to fetch its observed version. This
 	// conservative barrier is separate from author-original attempts/HTTP success.
 	_, err = t.ExecContext(ctx, `INSERT INTO reference_versions SELECT d.id,d.generation,m.object_ref,m.activity_author,d.recipient,m.activity_version FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN activity_sources a ON a.id=m.source_activity WHERE d.id=? AND d.generation=? AND d.state IN ('pending','queued') AND a.kind='Announce' AND m.activity_version>0 ON CONFLICT(delivery_id,generation) DO NOTHING`, j.DeliveryID, j.Generation)
-	return err
+	if err != nil {
+		return err
+	}
+	return recordQuestionAttempt(ctx, t, j, success)
 }
 
 // BeginAttempt commits evidence before HTTP, including ambiguous network results.

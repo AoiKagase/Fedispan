@@ -1,5 +1,17 @@
 # ActivityPub 上流調査と実機検証手順
 
+## 第5次：Actor Deleteの対応範囲
+
+2026-12-10にMastodon mainのDeleteActorSerializer、DeleteAccountService、
+ActivityPub::Activity::Deleteを取得して確認した。Actorとobjectが同じURIの
+Delete、`#delete`識別子、リレーInboxへの配送を確認した。
+出典とFediSpanの制限は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)。
+署名検証済み自己DeleteのURI/Actor/Tombstoneをローカル取消に使用し、
+個人情報を含む埋め込みActor原本は転送しない。鍵を取得できなければ拒否する。
+上流ソース調査と実サーバー相互接続の成功は区別する。
+Questionは末尾の限定対応を参照。Bot Announce、追加署名、双方向Follow、別ホストInboxは引き続き
+未対応。六実装とFreeBSD実機の試験手順は下記の既存手順を引き継ぐ。
+
 ## 第4次：現在の互換性と未検証範囲
 
 URI Undo Follow/Block、埋め込みNote形式Undo Announce、Update alias補完を
@@ -132,3 +144,8 @@ pub-relayとActivity-Relayは別relayとして同じA/B構成へ差し替え、�
 | `<SOFTWARE>@<COMMIT>` / `<CASE>` | `<TYPE>`, `<ORIGINAL_AUTH>` | `<INBOUND_STATUS>`, `<OUTBOUND_STATUS>` | `<OBSERVED_EFFECT>`, `<UTC_TIME>` | 未実施 / 成功 / 失敗 / 非対応 |
 
 本文や実環境URLを保存する代わりに架空の論理IDで関連付ける。診断用の実ID・認証情報は管理対象外の検証環境に保持し、公開成果物には含めない。必要な根拠は、サーバー別の参加状態、原activityと変換後activityの型、署名方式、HTTP結果、リモートDB/API/画面で観測した効果、配送件数、再試行・重複の有無。実測が終わるまでREADME/VALIDATIONの実サーバー互換状態は未確認のままとする。
+
+
+## Questionの限定対応（SQLite v14）
+
+公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。

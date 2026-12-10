@@ -1,0 +1,90 @@
+{
+  "command": "go test ./internal/store -run ^$ -bench BenchmarkReview5Cancellation -benchtime=1x -benchmem",
+  "scope": "Synthetic original-publication cancellation; fixture setup excluded; no HTTP, RSS or long-duration guarantee.",
+  "go_version": "go version go1.27.5 linux/amd64",
+  "source_sha256": "3de7bd2078705ba02480cbcec546a92e8d321e5c3aa91b80051b47737d70bc16",
+  "source_unchanged_during_test": true,
+  "samples": [
+    {
+      "rows": 10000,
+      "operation": "ActorDelete",
+      "iterations": 1,
+      "seconds_per_op": 0.191426565,
+      "bytes_per_op": 18272,
+      "allocations_per_op": 289
+    },
+    {
+      "rows": 10000,
+      "operation": "Suspend",
+      "iterations": 1,
+      "seconds_per_op": 0.113733049,
+      "bytes_per_op": 12280,
+      "allocations_per_op": 199
+    },
+    {
+      "rows": 10000,
+      "operation": "Unfollow",
+      "iterations": 1,
+      "seconds_per_op": 0.114342148,
+      "bytes_per_op": 10496,
+      "allocations_per_op": 235
+    },
+    {
+      "rows": 10000,
+      "operation": "Block",
+      "iterations": 1,
+      "seconds_per_op": 0.114187979,
+      "bytes_per_op": 10160,
+      "allocations_per_op": 223
+    },
+    {
+      "rows": 10000,
+      "operation": "InboxGone",
+      "iterations": 1,
+      "seconds_per_op": 0.052830775,
+      "bytes_per_op": 16600,
+      "allocations_per_op": 383
+    },
+    {
+      "rows": 100000,
+      "operation": "ActorDelete",
+      "iterations": 1,
+      "seconds_per_op": 2.128664419,
+      "bytes_per_op": 13120,
+      "allocations_per_op": 274
+    },
+    {
+      "rows": 100000,
+      "operation": "Suspend",
+      "iterations": 1,
+      "seconds_per_op": 1.243042407,
+      "bytes_per_op": 8920,
+      "allocations_per_op": 192
+    },
+    {
+      "rows": 100000,
+      "operation": "Unfollow",
+      "iterations": 1,
+      "seconds_per_op": 1.246212885,
+      "bytes_per_op": 10480,
+      "allocations_per_op": 234
+    },
+    {
+      "rows": 100000,
+      "operation": "Block",
+      "iterations": 1,
+      "seconds_per_op": 1.29382831,
+      "bytes_per_op": 10176,
+      "allocations_per_op": 224
+    },
+    {
+      "rows": 100000,
+      "operation": "InboxGone",
+      "iterations": 1,
+      "seconds_per_op": 0.581559695,
+      "bytes_per_op": 16696,
+      "allocations_per_op": 383
+    }
+  ],
+  "exit_code": 0
+}

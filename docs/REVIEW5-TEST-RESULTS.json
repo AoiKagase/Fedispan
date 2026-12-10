@@ -1,0 +1,39 @@
+{
+  "command": "go test -json ./... -count=1",
+  "packages": {
+    "example.com/fedispan/internal/mkqadapter": "pass",
+    "example.com/fedispan/internal/version": "skip",
+    "example.com/fedispan/cmd/fedispan": "pass",
+    "example.com/fedispan/internal/jobqueue": "pass",
+    "example.com/fedispan/internal/datalock": "pass",
+    "example.com/fedispan/internal/telemetry": "pass",
+    "example.com/fedispan/internal/webui": "pass",
+    "example.com/fedispan/internal/federation": "pass",
+    "example.com/fedispan/internal/relay": "pass",
+    "example.com/fedispan/internal/store": "pass"
+  },
+  "tests": {
+    "passed": 353,
+    "top_level_passed": 222,
+    "skipped": 11,
+    "failed": 0
+  },
+  "skipped": [
+    "example.com/fedispan/internal/mkqadapter:TestRedisEnqueueBatch",
+    "example.com/fedispan/internal/mkqadapter:TestRedisBulkPayloadOptionsAndDuplicates",
+    "example.com/fedispan/internal/mkqadapter:TestProcessCrashRecovery",
+    "example.com/fedispan/internal/mkqadapter:TestRedisStoredIdentityIsQuarantined",
+    "example.com/fedispan/internal/mkqadapter:TestRedisRestartRecovery",
+    "example.com/fedispan/cmd/fedispan:TestBackupRestoreAndTamper",
+    "example.com/fedispan/cmd/fedispan:TestRestoreSupportedOlderBackup",
+    "example.com/fedispan/cmd/fedispan:TestBackupRestoreAfterSQLiteAndRedisLoss",
+    "example.com/fedispan/internal/datalock:TestRejectSharedDataDirectory",
+    "example.com/fedispan/internal/relay:TestInboxGoneRedisResidualJobs",
+    "example.com/fedispan/internal/relay:TestRedisTerminalRetryGeneration"
+  ],
+  "failures": [],
+  "exit_code": 0,
+  "source_sha256": "1c1dec08864b2e649e7b9dd46726af9a90d91b88cb39ce93ebca0c5876f04b28",
+  "source_unchanged_during_test": true,
+  "go_version": "go version go1.27.5 windows/amd64"
+}

@@ -3,7 +3,9 @@ package relay
 import (
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -96,6 +98,14 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		http.Error(w, "transport authentication failed", code)
 		return
 	}
+	// Only the verified transport identity can consume an individual budget.
+	// Claimed activity.actor/keyId alone never reserves another actor's slot.
+	if !a.acquireIncoming(host, remote.ID) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "authenticated source busy", 429)
+		return
+	}
+	defer a.releaseIncoming(host, remote.ID)
 	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: a.keyID(), Key: a.Key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
 	if err != nil {
 		if errors.Is(err, federation.ErrOriginalRDFLimit) {
@@ -148,6 +158,29 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 
 var errInvalidActivity = errors.New("invalid activity")
 var errTransportUnavailable = errors.New("transport actor unavailable")
+
+func (a *App) acquireIncoming(host, actor string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.incomingHosts[host] >= 2 || a.incomingActors[actor] >= 1 {
+		return false
+	}
+	a.incomingHosts[host]++
+	a.incomingActors[actor]++
+	return true
+}
+func (a *App) releaseIncoming(host, actor string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.incomingHosts[host]--
+	a.incomingActors[actor]--
+	if a.incomingHosts[host] == 0 {
+		delete(a.incomingHosts, host)
+	}
+	if a.incomingActors[actor] == 0 {
+		delete(a.incomingActors, actor)
+	}
+}
 
 func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
 	c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: act.Type, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
@@ -221,6 +254,11 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		}
 		c.Author = act.Actor
 		c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeControlObject(act.Object, "Tombstone") && safeControlEnvelope(body)
+		if c.Object == act.Actor {
+			// Embedded Actors may contain private profile data. Accept their local
+			// cancellation, but only URI/minimal Tombstone originals are forwarded.
+			c.Public = act.To.Has(federation.Public) && len(act.Bto) == 0 && len(act.Bcc) == 0 && safeActorDeleteObject(act.Object) && safeControlEnvelope(body)
+		}
 		var tombstone struct {
 			AtomURI string `json:"atomUri"`
 		}
@@ -231,6 +269,19 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		return errInvalidActivity
 	}
 	if act.Type == "Create" || act.Type == "Update" || act.Type == "Announce" {
+		c.ObjectType = n.Type
+		if c.Public {
+			c.Question = n.Poll
+		}
+		if c.Public && c.ObjectType == "Question" {
+			if federation.QuestionEnvelope(body) != nil {
+				return errInvalidActivity
+			}
+			var envelope map[string]json.RawMessage
+			if json.Unmarshal(body, &envelope) != nil || !safeControlProofs(envelope) {
+				return errInvalidActivity
+			}
+		}
 		if c.Public && n.AtomURI != "" && !safeAtomURI(n.AtomURI) {
 			return errInvalidActivity
 		}
@@ -266,6 +317,10 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 			if canonical.AttributedTo[0] != c.Author {
 				return store.ErrForbidden
 			}
+			if canonical.Type != c.ObjectType {
+				return store.ErrForbidden
+			}
+			c.ObservedQuestion = canonical.Poll
 			c.ObservedVersion, err = canonical.Version()
 			if err != nil || c.ObservedVersion.After(time.Now().Add(5*time.Minute)) {
 				return store.ErrForbidden
@@ -293,7 +348,41 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 			return errInvalidActivity
 		}
 	}
+	if c.Public {
+		c.ActivityDigest, err = federation.NoteFingerprint(body)
+	} else {
+		metadata, _ := json.Marshal([]string{c.ID, c.Actor, c.Kind, c.Object, c.Author, c.Target})
+		var digest [32]byte
+		digest = sha256.Sum256(metadata)
+		c.ActivityDigest = hex.EncodeToString(digest[:])
+	}
+	if err != nil {
+		return errInvalidActivity
+	}
 	return a.Store.Ingest(ctx, c)
+}
+
+func safeActorDeleteObject(raw json.RawMessage) bool {
+	var id string
+	if json.Unmarshal(raw, &id) == nil {
+		return federation.Host(id) != ""
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return false
+	}
+	for key := range obj {
+		if key != "id" && key != "type" && key != "formerType" && key != "deleted" {
+			return false
+		}
+	}
+	var typ string
+	if json.Unmarshal(obj["type"], &typ) != nil || typ != "Tombstone" {
+		return false
+	}
+	delete(obj, "formerType")
+	clean, err := json.Marshal(obj)
+	return err == nil && safeControlObject(clean, "Tombstone")
 }
 
 // Delete and Undo can be non-public control notifications. In that case only
@@ -563,7 +652,7 @@ func undoAnnounceObject(raw json.RawMessage) (string, error) {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 	}
-	if json.Unmarshal(raw, &note) != nil || note.Type != "Note" || federation.Host(note.ID) == "" {
+	if json.Unmarshal(raw, &note) != nil || (note.Type != "Note" && note.Type != "Question") || federation.Host(note.ID) == "" {
 		return "", errInvalidActivity
 	}
 	return note.ID, nil

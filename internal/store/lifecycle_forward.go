@@ -13,6 +13,11 @@ import (
 )
 
 type IncomingActivity struct {
+	ObjectType                                                     string
+	ActivityDigest                                                 string
+	Question                                                       *federation.PollEvidence
+	ObservedQuestion                                               *federation.PollEvidence
+	QuestionRevision                                               int64
 	ObservedVersion                                                time.Time
 	Fingerprint                                                    string
 	CanonicalVerified                                              bool // Object/author/alias verified through canonical HTTPS lookup.
@@ -62,6 +67,12 @@ func (s *Store) KnownAnnounce(ctx context.Context, id string) (AnnounceRecord, e
 }
 
 func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
+	if c.ObjectType == "" {
+		c.ObjectType = "Note"
+	}
+	if c.Public && (c.Kind == "Create" || c.Kind == "Announce" || c.Kind == "Update") && c.ObjectType != "Note" && c.ObjectType != "Question" {
+		return ErrForbidden
+	}
 	if c.Public && (c.Kind == "Create" || c.Kind == "Announce" || c.Kind == "Update") {
 		if err := s.CheckStorageCapacity(ctx); err != nil {
 			return err
@@ -79,6 +90,9 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		c.Author = c.Actor
 	}
 	if c.Mode == "original" && c.Public && (len(c.Body) == 0 || c.Signature == "") {
+		return ErrForbidden
+	}
+	if c.Mode == "original" && c.Public && (c.Kind == "Delete" || c.Kind == "Undo") && !c.Expires.IsZero() && !c.Expires.After(time.Now()) {
 		return ErrForbidden
 	}
 	return s.tx(ctx, func(t *sql.Tx) error {
@@ -109,13 +123,49 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				return e
 			}
 		}
+		if err := checkActivityDigest(ctx, t, c); err != nil {
+			return err
+		}
+		if c.Kind == "Delete" && c.Object == c.Actor {
+			return s.deleteActorTx(ctx, t, c, source)
+		}
+		var quarantined int
+		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM object_quarantine WHERE object_ref=?", c.Object).Scan(&quarantined); e != nil {
+			return e
+		}
+		if quarantined != 0 {
+			return ErrForbidden
+		}
+		if control {
+			admit, err := s.admitControlTarget(ctx, t, c)
+			if err != nil || !admit {
+				return err
+			}
+		}
+		// These barriers precede provisional metadata and every early return
+		// which can register public state, including stale canonical Creates.
+		if !control {
+			var deleted, blocked int
+			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM actor_deletions WHERE actor IN (?,?)", c.Actor, c.Author).Scan(&deleted); e != nil {
+				return e
+			}
+			if deleted != 0 {
+				return ErrForbidden
+			}
+			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM lifecycle_tombstones WHERE (target=? AND actor=? AND kind='Delete') OR (target=? AND actor=? AND kind='Undo')`, c.Object, c.Author, c.ID, c.Actor).Scan(&blocked); e != nil {
+				return e
+			}
+			if blocked != 0 {
+				return nil
+			}
+		}
 		if c.Kind == "Update" && c.Public {
 			var count int
 			if e = t.QueryRowContext(ctx, "SELECT count(*) FROM objects WHERE id=?", c.Object).Scan(&count); e != nil {
 				return e
 			}
 			if count == 0 {
-				if c.Version.IsZero() {
+				if c.Version.IsZero() && c.ObjectType != "Question" {
 					return nil
 				}
 				return tentativeUpdate(ctx, t, c)
@@ -137,9 +187,22 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if target != c.Target || mode != c.Mode || (c.Kind != "Undo" && (object != c.Object || author != c.Author)) {
 				return ErrConflict
 			}
+			if c.Kind == "Update" && c.Public && c.Fingerprint != "" {
+				var digest string
+				err := t.QueryRowContext(ctx, "SELECT digest FROM activity_fingerprints WHERE activity_id=?", c.ID).Scan(&digest)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && digest != c.Fingerprint {
+					return ErrConflict
+				}
+			}
 			if c.Kind != "Create" {
 				return nil
 			}
+		}
+		if err := saveActivityDigest(ctx, t, c); err != nil {
+			return err
 		}
 		resumeCreate := false
 		var existingObject, existingTarget, existingMode, existingActor, existingKind string
@@ -177,15 +240,18 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if c.Kind == "Undo" {
 			return s.undoActivityTx(ctx, t, c, source)
 		}
-		var author, state, atomURI string
+		var author, state, atomURI, objectType string
 		var version, updateVersion int64
 		var createSeen int
-		e = t.QueryRowContext(ctx, "SELECT author,state,version,create_seen,update_version,atom_uri FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version, &createSeen, &updateVersion, &atomURI)
+		e = t.QueryRowContext(ctx, "SELECT author,state,version,create_seen,update_version,atom_uri,object_type FROM objects WHERE id=?", c.Object).Scan(&author, &state, &version, &createSeen, &updateVersion, &atomURI, &objectType)
 		known := e == nil
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
 		if known && author != "" && author != c.Author {
+			return ErrForbidden
+		}
+		if known && c.Public && (c.Kind == "Create" || c.Kind == "Update" || c.Kind == "Announce") && objectType != c.ObjectType {
 			return ErrForbidden
 		}
 		observed := int64(0)
@@ -198,15 +264,23 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			}
 			version = observed
 		}
+		questionStale := false
+		if !known || state != "withdrawn" {
+			var err error
+			questionStale, err = prepareQuestion(ctx, t, &c, known, versionValue, observed)
+			if err != nil {
+				return err
+			}
+		}
 		if !known && c.Kind == "Create" {
 			var tentative int64
-			if e = t.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM tentative_objects WHERE object_ref=? AND author=? AND created>=?", c.Object, c.Author, now()-7*86400).Scan(&tentative); e != nil {
+			if e = t.QueryRowContext(ctx, "SELECT coalesce(max(version),0) FROM tentative_objects WHERE object_ref=? AND author=? AND object_type=? AND created>=?", c.Object, c.Author, c.ObjectType, now()-7*86400).Scan(&tentative); e != nil {
 				return e
 			}
 			tentative = max(tentative, observed)
-			if tentative > versionValue {
+			if tentative > versionValue || questionStale {
 				if c.CanonicalVerified {
-					if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,'','','public',?,?,0)", c.Object, c.Author, now(), tentative); e != nil {
+					if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen,object_type) VALUES(?,?,'','','public',?,?,0,?)", c.Object, c.Author, now(), max(tentative, versionValue), c.ObjectType); e != nil {
 						return e
 					}
 					metadata := c
@@ -221,6 +295,10 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if _, e = t.ExecContext(ctx, "DELETE FROM tentative_objects WHERE object_ref=? AND author=?", c.Object, c.Author); e != nil {
 				return e
 			}
+		}
+		if known && c.Kind == "Create" && questionStale {
+			_, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='stale' WHERE id=?", c.ID)
+			return e
 		}
 		if c.Public && c.Kind != "Delete" && c.AtomURI != "" {
 			if !federation.AtomURINamespace(c.AtomURI, c.Object, c.Author) {
@@ -296,7 +374,7 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				_, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,'','','public',?,?,0)", c.Object, c.Actor, now(), versionValue)
 				return e
 			}
-			if !known || c.Version.IsZero() || versionValue < version || versionValue < updateVersion {
+			if !known || c.Version.IsZero() && c.ObjectType != "Question" || versionValue < version || versionValue < updateVersion {
 				return nil
 			}
 			if c.Fingerprint != "" {
@@ -304,7 +382,7 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 				if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN activity_fingerprints f ON f.activity_id=a.id WHERE a.object_ref=? AND a.author=? AND a.kind='Update' AND a.version=? AND f.digest<>?`, c.Object, c.Author, versionValue, c.Fingerprint).Scan(&different); e != nil {
 					return e
 				}
-				if different > 0 {
+				if different > 0 && c.ObjectType != "Question" {
 					return ErrConflict
 				}
 				if _, e = t.ExecContext(ctx, "INSERT INTO activity_fingerprints VALUES(?,?)", c.ID, c.Fingerprint); e != nil {
@@ -313,6 +391,11 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			}
 			if _, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='superseded' WHERE object_ref=? AND kind='Update' AND id<>? AND version<?", c.Object, c.ID, versionValue); e != nil {
 				return e
+			}
+			if c.ObjectType == "Question" {
+				if _, e = t.ExecContext(ctx, `UPDATE activity_sources SET state='superseded' WHERE object_ref=? AND author=? AND kind='Update' AND id<>? AND id IN (SELECT source_activity FROM messages WHERE object_ref=? AND question_revision<?)`, c.Object, c.Author, c.ID, c.Object, c.QuestionRevision); e != nil {
+					return e
+				}
 			}
 			if _, e = t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='superseded update' WHERE state IN ('pending','queued') AND message_id IN (SELECT m.id FROM messages m JOIN activity_sources a ON a.id=m.source_activity WHERE a.state='superseded' AND a.object_ref=?)", now(), c.Object); e != nil {
 				return e
@@ -333,7 +416,7 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 			if c.Kind == "Create" {
 				objectSource, objectFollow, seen = source.Actor, source.FollowID, 1
 			}
-			if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen) VALUES(?,?,?,?,'public',?,?,?)", c.Object, c.Author, objectSource, objectFollow, now(), versionValue, seen); e != nil {
+			if _, e = t.ExecContext(ctx, "INSERT INTO objects(id,author,source_actor,source_follow,state,updated,version,create_seen,object_type) VALUES(?,?,?,?,'public',?,?,?,?)", c.Object, c.Author, objectSource, objectFollow, now(), versionValue, seen, c.ObjectType); e != nil {
 				return e
 			}
 		} else if c.Kind == "Create" {
@@ -369,7 +452,21 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 // merely sharing a host with historical objects never grants deletion rights.
 func historicalControl(ctx context.Context, t *sql.Tx, c IncomingActivity, source Member) error {
 	var n int
-	if c.Kind == "Undo" {
+	if c.Kind == "Delete" && c.Object == c.Actor {
+		if err := t.QueryRowContext(ctx, `SELECT count(*) FROM actor_deletions WHERE actor=?`, c.Actor).Scan(&n); err != nil {
+			return err
+		}
+		if n == 1 {
+			return nil
+		}
+		if err := t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a WHERE (a.actor=? OR a.author=?) AND a.kind IN ('Create','Announce','Update') AND EXISTS(SELECT 1 FROM activity_recipients r WHERE r.activity_id=a.id) AND (?=? OR (a.source_actor=? AND ?<>''))`, c.Actor, c.Actor, federation.Host(c.Actor), source.Host, source.Actor, c.Signature).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrForbidden
+		}
+		return nil
+	} else if c.Kind == "Undo" {
 		if err := t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a WHERE a.id=? AND a.kind='Announce' AND a.actor=? AND EXISTS(SELECT 1 FROM activity_recipients r WHERE r.activity_id=a.id) AND (?=? OR (a.source_actor=? AND ?<>''))`, c.Target, c.Actor, federation.Host(c.Actor), source.Host, source.Actor, c.Signature).Scan(&n); err != nil {
 			return err
 		}
@@ -401,6 +498,8 @@ func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
+		"actor_deleted_total":         "SELECT count(*) FROM actor_deletions",
+		"quarantined_objects":         "SELECT count(*) FROM object_quarantine",
 		"tentative_objects":           "SELECT count(*) FROM tentative_objects",
 		"verified_aliases":            "SELECT count(*) FROM verified_aliases",
 		"legacy_alias_claims":         "SELECT count(*) FROM legacy_alias_claims",
@@ -505,6 +604,9 @@ func lifecycleMembers(ctx context.Context, t *sql.Tx, object, host string, previ
 }
 func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, source Member, previous bool) error {
 	ms, e := lifecycleMembers(ctx, t, c.Object, c.Host, previous)
+	if c.Kind == "Delete" && c.Object == c.Actor {
+		ms, e = actorDeletionMembers(ctx, t, c.Actor)
+	}
 	if c.Kind == "Undo" {
 		ms, e = activityMembers(ctx, t, c.Target)
 	}
@@ -539,6 +641,11 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 		}
 		expiry = expires.Unix()
 		if expiry <= now() {
+			// A control proof that expired during this transaction must not
+			// leave receipts/sources outside the permanent transfer barrier.
+			if c.Kind == "Delete" || c.Kind == "Undo" {
+				return ErrForbidden
+			}
 			_, e = t.ExecContext(ctx, "UPDATE activity_sources SET state='expired' WHERE id=?", c.ID)
 			return e
 		}
@@ -547,11 +654,20 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 	if !c.Version.IsZero() {
 		version = c.Version.UnixNano()
 	}
-	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_ref,created,mode,source_activity,original_expires,activity_version,activity_author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", id, kind, body, source.Actor, source.FollowID, c.Object, now(), c.Mode, c.ID, expiry, version, c.Author); e != nil {
+	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,source_actor,source_follow,object_ref,created,mode,source_activity,original_expires,activity_version,activity_author,question_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, kind, body, source.Actor, source.FollowID, c.Object, now(), c.Mode, c.ID, expiry, version, c.Author, c.QuestionRevision); e != nil {
 		return e
 	}
 	for _, m := range ms {
-		if c.Kind == "Update" {
+		if c.Kind == "Update" && c.ObjectType == "Question" {
+			skip, err := skipQuestionUpdate(ctx, t, c, m)
+			if err != nil {
+				return err
+			}
+			if skip {
+				continue
+			}
+		}
+		if c.Kind == "Update" && c.ObjectType != "Question" {
 			var existing int
 			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN messages p ON p.source_activity=a.id WHERE a.object_ref=? AND a.actor=? AND a.kind='Update' AND a.version=? AND a.id<>? AND a.state IN ('active','superseded') AND
  (EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=p.id AND d.recipient=? AND d.recipient_follow=? AND

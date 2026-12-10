@@ -143,6 +143,14 @@ func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receipt
 	if err := s.CleanupOriginals(ctx, at); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM enqueue_retries WHERE delivery_id IN (
+ SELECT r.delivery_id FROM enqueue_retries r LEFT JOIN deliveries d ON d.id=r.delivery_id
+ WHERE d.id IS NULL OR d.generation<>r.generation OR d.state IN ('sent','dead','cancelled') LIMIT ?)`, limit); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM tentative_objects WHERE (object_ref,author) IN (SELECT object_ref,author FROM tentative_objects WHERE created<? ORDER BY created LIMIT ?)", at.Add(-7*24*time.Hour).Unix(), limit); err != nil {
+		return err
+	}
 	for _, query := range []struct {
 		sql    string
 		before int64

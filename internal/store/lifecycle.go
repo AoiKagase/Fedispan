@@ -124,31 +124,8 @@ func (s *Store) terminateEnrollmentTx(ctx context.Context, t *sql.Tx, actor, sta
 			return err
 		}
 	}
-	rows, err = t.QueryContext(ctx, "SELECT id FROM activity_sources WHERE source_actor=? AND (?='' OR source_follow=?) AND kind IN ('Create','Announce','Update') AND state='active' ORDER BY id", actor, follow, follow)
-	if err != nil {
+	if err = s.cancelSourceSetTx(ctx, t, "source_actor=? AND (?='' OR source_follow=?) AND kind IN ('Create','Announce','Update') AND state='active'", actor, follow, follow); err != nil {
 		return err
-	}
-	ids = nil
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if _, err = t.ExecContext(ctx, "UPDATE activity_sources SET state='cancelled' WHERE id=?", id); err != nil {
-			return err
-		}
-		if err = s.cancelSourceTx(ctx, t, id); err != nil {
-			return err
-		}
 	}
 	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND (?='' OR recipient_follow=?) AND state IN ('pending','queued')", now(), actor, follow, follow); err != nil {
 		return err
@@ -161,6 +138,20 @@ func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
 		return ErrForbidden
 	}
 	return s.tx(ctx, func(t *sql.Tx) error {
+		var quarantined int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM object_quarantine WHERE object_ref=?", c.Object).Scan(&quarantined); err != nil {
+			return err
+		}
+		if quarantined != 0 {
+			return ErrForbidden
+		}
+		var deleted int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM actor_deletions WHERE actor=?", c.Actor).Scan(&deleted); err != nil {
+			return err
+		}
+		if deleted != 0 {
+			return ErrForbidden
+		}
 		var author, source, follow, state string
 		err := t.QueryRowContext(ctx, "SELECT author,source_actor,source_follow,state FROM objects WHERE id=?", c.Object).Scan(&author, &source, &follow, &state)
 		if errors.Is(err, sql.ErrNoRows) {

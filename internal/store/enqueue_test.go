@@ -11,7 +11,7 @@ import (
 func TestReview4PendingQueryUsesPriorityIndexes(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
-	rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+pendingBatchSQL, now(), now(), 64, now(), now(), 64, 64)
+	rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+pendingBatchSQL, now(), now(), 64, now(), now(), 64, 48, 64)
 	if err != nil {
 		t.Fatal(err)
 	}

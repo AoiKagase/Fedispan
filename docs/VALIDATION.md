@@ -1,5 +1,16 @@
 # FediSpan 検証記録
 
+## 第5次レビュー（SQLite v14、2026-12-10）
+
+再現・修正・独立レビュー・実行結果は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)。
+今回の通常試験は[REVIEW5-TEST-RESULTS.json](REVIEW5-TEST-RESULTS.json)、
+Linux race/使い捨てRedis試験は[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)。
+集計にはGoソース・依存定義・validation workflowのSHA256を含め、過去の
+成功件数を流用しない。skipは成功件数へ含めない。
+長時間負荷・六実装の実相互接続・FreeBSD実機は未検証。クロスビルドと区別する。
+v14更新前に停止バックアップを取得し、旧版へ戻す場合は旧バックアップを
+別領域へ復元する。隔離された旧Objectの自動修復・再配送は行わない。
+
 ## 2026-12-10：第4次公開前品質改善（v12）
 
 今回の実装、独立レビュー、実Redis/race、移行、FULL、性能計測、環境制約は

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"example.com/fedispan/internal/jobqueue"
 	"testing"
 	"time"
 )
@@ -491,7 +490,7 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 	}
 }
 
-func TestReview3V7BackupRestoresLegacyOrdering(t *testing.T) {
+func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
 	c := incoming("legacy-create", "Create")
@@ -525,35 +524,16 @@ func TestReview3V7BackupRestoresLegacyOrdering(t *testing.T) {
 	u.Kind = "Update"
 	u.ID = "https://source.example/new-update"
 	u.Version = c.Version.Add(time.Second)
-	if err = restored.Ingest(ctx, u); err != nil {
-		t.Fatal(err)
+	if err = restored.Ingest(ctx, u); !errors.Is(err, ErrForbidden) {
+		t.Fatal("legacy ownership authorized update", err)
 	}
 	jobs, err := restored.Batch(ctx, "pending", now(), 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prior, current jobqueue.Job
 	for _, j := range jobs {
-		var source string
-		if err := restored.db.QueryRow("SELECT m.source_activity FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE d.id=?", j.DeliveryID).Scan(&source); err != nil {
-			t.Fatal(err)
+		if ok, err := restored.BeginAttempt(ctx, j); err != nil || ok {
+			t.Fatal("legacy ownership allowed HTTP", ok, err)
 		}
-		if source == u.ID {
-			current = j
-		} else {
-			prior = j
-		}
-	}
-	if current.DeliveryID == "" || prior.DeliveryID == "" {
-		t.Fatal("missing restored work", jobs)
-	}
-	if wait, err := restored.WaitingForPredecessor(ctx, current); err != nil || !wait {
-		t.Fatal("legacy order lost after restore", wait, err)
-	}
-	if err = restored.Finish(ctx, prior, "dead", "terminal"); err != nil {
-		t.Fatal(err)
-	}
-	if wait, err := restored.WaitingForPredecessor(ctx, current); err != nil || wait {
-		t.Fatal("terminal predecessor stalled Update", wait, err)
 	}
 }

@@ -1,0 +1,34 @@
+# 長期保持と安全性台帳（v13）
+
+通常運用の清掃は毎分・件数制限付き。安全性情報を期限だけで消さない。
+原本の消去は論理消去であり、WAL・バックアップ・SSDの物理消去を保証しない。
+
+| 台帳 | 現行保持方針・理由 |
+| --- | --- |
+| follow_history | 恒久予約。過去Follow IDの再利用と旧世代復活を防ぐ。消失した旧履歴は捏造しない |
+| tentative_objects | 7日。受信時最大1000件、定期清掃は指定件数まで。恒久版障壁とは独立 |
+| verified_objects / verified_aliases | 所有権・alias対応を恒久保持。本文の寿命と分離 |
+| legacy_alias_claims / object_quarantine | 旧証拠と隔離を保持。自動割当て・隔離解除なし |
+| objects | 著者・版・withdrawnを保持。削除Actor台帳と合わせて復活防止に使用 |
+| activity_sources | 活動主体と参加世代・取消関係を保持。新規重複制御の増幅を抑止 |
+| messages | 公開原本はoriginal_retention_hoursまで。終端・参照なし・withdrawn等の条件で通常清掃。Delete/Undo原本を公開投稿の取消SQLで消さない |
+| deliveries | 終端保持期間後、Object公開取消に必要な履歴を残す条件で件数制限付き清掃 |
+| lifecycle_tombstones | Actor別のDelete/Undo障壁を保持。未知対象の新規割当てに上限を適用 |
+| lifecycle_recipients / activity_recipients | 正当な過去宛先と取消権限の証拠。単純期限清掃なし |
+| delivery_versions / reference_versions | 試行・不明結果・参照取得の版障壁を恒久保持。HTTP成功の捏造禁止 |
+| activity_fingerprints | 同版Updateの内容証拠を保持 |
+| membership_events | 履歴・固定名累積counterの正本。認証付き表示は直近100件 |
+| enqueue_retries | pending/queued現世代の不明結果を保持。成功ackと同時に消去し、旧世代・終端・孤立を件数制限付き清掃 |
+| actor_deletions / actor_deletion_recipients | 削除済みActorの復活防止と過去宛先を保持。関与履歴のないActor Deleteは割り当てない |
+| receipts / delivery_events / queue_samples | 設定済み保持期間・件数制限で清掃。Follow IDの予約は独立して残す |
+
+保持期間設定もdatabase_max_mbも、物理容量の絶対上限ではない。
+既知対象の安全な取消は通常投稿の受付制限で止めず、SQLite FULLでは
+トランザクション失敗として扱う。新規未知制御は容量不足時に割り当てない。
+WAL checkpointはPASSIVEであり、読者が残ればファイル縮小を保証しない。
+VACUUMとバックアップには追加の空き領域が必要で、稼働中の自動VACUUMは追加していない。
+
+恒久台帳の安全な集約・所有権修復・履歴不明世代の隔離は公開ゲートとして残る。
+過去のDBやバックアップを無断で削除・初期化しない。
+
+Questionのquestion_states・question_attemptsとactivity_digestsは本文ではなく版・試行・同一ID内容の安全性台帳として保持します。tentative_objectsのQuestion証拠はハッシュ・集計値のみで、既存の7日期限に従います。

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,7 +31,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 12
+const SchemaVersion = 14
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -41,6 +42,7 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
+	batchSequence atomic.Uint64
 	storageLimits StorageLimits
 	diskFree      func(string) (uint64, error)
 	db            *sql.DB
@@ -302,6 +304,18 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 12 {
+		if e = migrateReview5(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 13 {
+		if e = migrateQuestions(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -370,6 +384,13 @@ const memberColumns = "actor,host,inbox,follow_id,target,state"
 
 func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		var deleted int
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM actor_deletions WHERE actor=?", m.Actor).Scan(&deleted); err != nil {
+			return err
+		}
+		if deleted != 0 {
+			return ErrForbidden
+		}
 		var blocked int
 		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM communication_blocks WHERE actor=? OR actor IN (SELECT actor FROM members WHERE host=?)", m.Actor, m.Host).Scan(&blocked); err != nil {
 			return err
@@ -517,6 +538,13 @@ func (s *Store) CommunicationAllowed(ctx context.Context, host string) (bool, er
 }
 func (s *Store) Publish(ctx context.Context, activity, actor, host, object string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		var blocked int
+		if err := t.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM actor_deletions WHERE actor=?) + (SELECT count(*) FROM object_quarantine WHERE object_ref=?) + (SELECT count(*) FROM lifecycle_tombstones WHERE target=? AND actor=? AND kind='Delete')`, actor, object, object, actor).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked != 0 {
+			return ErrForbidden
+		}
 		var optedOut int
 		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM optouts WHERE actor=?", actor).Scan(&optedOut); err != nil {
 			return err
@@ -616,7 +644,11 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 	args := []any{state, before, limit}
 	if state == "pending" {
 		query = pendingBatchSQL
-		args = []any{before, before, limit, before, before, limit, limit}
+		quota := max(limit-max(1, limit/4), 0)
+		if limit == 1 && s.batchSequence.Add(1)%4 != 0 {
+			quota = 1
+		}
+		args = []any{before, before, limit, before, before, limit, quota, limit}
 	}
 	rows, e := s.db.QueryContext(ctx, query, args...)
 	if e != nil {
@@ -636,8 +668,20 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 
 // CAS prevents a fast worker from being overwritten by a late producer ack.
 func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason string) error {
-	_, e := s.db.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state=?", to, reason, now(), j.DeliveryID, j.Generation, from)
-	return e
+	return s.tx(ctx, func(t *sql.Tx) error {
+		r, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state=?", to, reason, now(), j.DeliveryID, j.Generation, from)
+		if e != nil {
+			return e
+		}
+		n, e := r.RowsAffected()
+		if e != nil {
+			return e
+		}
+		if n > 0 && from == "pending" && to == "queued" {
+			_, e = t.ExecContext(ctx, "DELETE FROM enqueue_retries WHERE delivery_id=? AND generation=?", j.DeliveryID, j.Generation)
+		}
+		return e
+	})
 }
 func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
@@ -730,6 +774,8 @@ func partiesAllowed(ctx context.Context, q interface {
 // Shared by worker eligibility and manual retry, evaluated from durable rows.
 // Owner-issued Delete/Undo survive participation changes, never a hard block.
 const messagePolicySQL = `(m.mode<>'original' OR (m.original_expires>unixepoch() AND length(m.body)>0))
+ AND (m.kind='Undo' AND m.source_activity='' AND m.source_actor='' OR NOT EXISTS(SELECT 1 FROM object_quarantine q WHERE q.object_ref=m.object_ref))
+ AND (m.kind NOT IN ('Announce','Create','Update') OR NOT EXISTS(SELECT 1 FROM actor_deletions x WHERE x.actor=m.activity_author OR x.actor IN (SELECT a.actor FROM activity_sources a WHERE a.id=m.source_activity) OR x.actor IN (SELECT o.author FROM objects o WHERE o.id=m.object_ref)))
  AND NOT EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND (a.state<>'active' OR (m.kind NOT IN ('Delete','Undo') AND EXISTS(SELECT 1 FROM optouts b WHERE b.actor IN (a.actor,a.author)))))
  AND (m.kind NOT IN ('Announce','Create','Update') OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='public' AND NOT EXISTS(SELECT 1 FROM optouts b WHERE b.actor=o.author)))
  AND (m.source_actor='' OR EXISTS(SELECT 1 FROM members s WHERE s.actor=m.source_actor AND (m.kind IN ('Delete','Undo') OR (s.follow_id=m.source_follow AND s.state='approved'))))
@@ -738,6 +784,7 @@ AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=m.source_actor
 const deliveryPolicySQL = messagePolicySQL + `
 AND (m.kind IN ('Delete','Undo') OR (NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)
 AND NOT EXISTS(SELECT 1 FROM reference_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)))
+AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM question_attempts q WHERE q.object_ref=m.object_ref AND q.author=m.activity_author AND q.recipient=deliveries.recipient AND q.revision>m.question_revision))
 AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 

@@ -92,9 +92,12 @@ func FetchPublicNote(ctx context.Context, client *http.Client, id, keyID string,
 	if err := json.Unmarshal(body, &n); err != nil {
 		return n, err
 	}
-	if n.ID != id || n.Type != "Note" || !n.ExplicitPublic() || len(n.AttributedTo) != 1 || Host(n.AttributedTo[0]) == "" || Host(n.AttributedTo[0]) != Host(id) {
+	if n.ID != id || !publicPostType(n.Type) || !n.ExplicitPublic() || len(n.AttributedTo) != 1 || Host(n.AttributedTo[0]) == "" || Host(n.AttributedTo[0]) != Host(id) {
 		return Note{}, fmt.Errorf("referenced Note is not eligible")
 	}
 	n.Raw = body
+	if err := inspectPublicPost(&n, body); err != nil {
+		return Note{}, err
+	}
 	return n, nil
 }

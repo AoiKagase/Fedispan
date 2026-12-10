@@ -1,5 +1,13 @@
 # 外部レビュー修正報告
 
+## 第5次の現行状況
+
+Actor Delete・旧所有権隔離・Tombstone順序・非公開化解析・Outbox確定期限・
+配送公平性・制御メタデータ制限を追加修正した。
+今回の証拠は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)、残課題の正本は
+[RELEASE-GATES.md](RELEASE-GATES.md)。以下の過去の制約・未実施項目を
+無条件に解決済みとは扱わない。長期履歴の保持判断は[RETENTION.md](RETENTION.md)。
+
 ## 第4次レビュー（SQLite v12）
 
 最新の修正・試験・独立レビューと未対応事項は

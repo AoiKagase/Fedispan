@@ -254,7 +254,7 @@ func TestLifecycleCleanupExpiryAndRepeatedWithdrawal(t *testing.T) {
 		t.Fatal("repeated delete failed", e)
 	}
 	counts, e := s.AggregateLifecycle(ctx)
-	if e != nil || counts["received_delete"] != 2 || counts["tombstones"] != 1 {
+	if e != nil || counts["received_delete"] != 1 || counts["tombstones"] != 1 {
 		t.Fatal(counts, e)
 	}
 }

@@ -21,6 +21,13 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 		return e
 	}
 	var first error
+	// Each inspection result has a bounded durable finalization. If Redis used
+	// the operation deadline, persist that result once, then stop inspecting.
+	persist := func(f func(context.Context) error) error {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		return f(c)
+	}
 	if inspector, ok := p.(jobqueue.Inspector); ok {
 		ready := make([]jobqueue.Job, 0, len(jobs))
 		for _, j := range jobs {
@@ -37,8 +44,12 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 				if first == nil {
 					first = err
 				}
-				if err = s.DeferEnqueue(ctx, j, err); err != nil {
+				cause := err
+				if err = persist(func(c context.Context) error { return s.DeferEnqueue(c, j, cause) }); err != nil {
 					return err
+				}
+				if ctx.Err() != nil {
+					return first
 				}
 				continue
 			}
@@ -53,8 +64,11 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 			if errors.Is(err, jobqueue.ErrStoredIdentity) {
 				reason = "stored queue identity mismatch; inspect and repair before retry"
 			}
-			if err = s.Transition(ctx, j, "pending", next, reason); err != nil {
+			if err = persist(func(c context.Context) error { return s.Transition(c, j, "pending", next, reason) }); err != nil {
 				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
 		}
 		jobs = ready
@@ -62,9 +76,10 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 	if len(jobs) == 0 {
 		return first
 	}
+	var finalCtx context.Context
 	deferAll := func(cause error) error {
 		for _, j := range jobs {
-			if err := s.DeferEnqueue(ctx, j, cause); err != nil {
+			if err := s.DeferEnqueue(finalCtx, j, cause); err != nil {
 				return err
 			}
 		}
@@ -73,6 +88,11 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 	// Preserve SQLite's identities even if a producer reuses or mutates its
 	// input buffer. Validate the entire response before acknowledging any row.
 	results := p.EnqueueBatch(ctx, append([]jobqueue.Job(nil), jobs...))
+	// A single finalization budget covers the entire batch, not two seconds
+	// per item. Shutdown cannot grow with batch size after Redis cancellation.
+	var cancel context.CancelFunc
+	finalCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
 	if len(results) != len(jobs) {
 		return deferAll(fmt.Errorf("producer result length mismatch"))
 	}
@@ -83,7 +103,7 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 	}
 	for _, r := range results {
 		if r.Err != nil {
-			if e = s.DeferEnqueue(ctx, r.Job, r.Err); e != nil {
+			if e = s.DeferEnqueue(finalCtx, r.Job, r.Err); e != nil {
 				return e
 			}
 			if first == nil {
@@ -91,7 +111,7 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 			}
 			continue
 		}
-		if e = s.Transition(ctx, r.Job, "pending", "queued", ""); e != nil && first == nil {
+		if e = s.Transition(finalCtx, r.Job, "pending", "queued", ""); e != nil && first == nil {
 			first = e
 		}
 	}
@@ -108,16 +128,32 @@ func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, 
 	if e != nil {
 		return e
 	}
+	var first error
 	for _, j := range jobs {
 		st, e := p.Inspect(ctx, j)
+		resultCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		if errors.Is(e, jobqueue.ErrStoredIdentity) {
-			if e = s.Transition(ctx, j, "queued", "dead", "stored queue identity mismatch; inspect and repair before retry"); e != nil {
+			e = s.Transition(resultCtx, j, "queued", "dead", "stored queue identity mismatch; inspect and repair before retry")
+			cancel()
+			if e != nil {
 				return e
 			}
 			continue
 		}
 		if e != nil {
-			return e
+			if first == nil {
+				first = e
+			}
+			// Rotate an individual failure without inventing Redis status.
+			err := s.Transition(resultCtx, j, "queued", "queued", "")
+			cancel()
+			if err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return first
+			}
+			continue
 		}
 		next, reason := "queued", ""
 		switch st {
@@ -128,8 +164,44 @@ func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, 
 		case jobqueue.Completed:
 			next, reason = "dead", "inconsistent completed job without SQLite terminal state"
 		}
-		if e = s.Transition(ctx, j, "queued", next, reason); e != nil {
+		e = s.Transition(resultCtx, j, "queued", next, reason)
+		cancel()
+		if e != nil {
 			return e
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return first
+}
+
+// Bounded cycles drain backlogs while yielding to reconciliation, maintenance
+// and shutdown. A failed remote call ends the cycle immediately.
+func outboxCycle(ctx context.Context, s *store.Store, p jobqueue.Producer, i jobqueue.Inspector, batch int, reconcile bool) error {
+	start := time.Now()
+	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		state, before := "pending", time.Now().Unix()
+		if reconcile {
+			state, before = "queued", time.Now().Add(-time.Minute).Unix()
+		}
+		jobs, err := s.Batch(ctx, state, before, batch)
+		if err != nil || len(jobs) == 0 {
+			return err
+		}
+		if reconcile {
+			err = reconcileBefore(ctx, s, i, batch, before)
+		} else {
+			err = Pump(ctx, s, p, batch)
+		}
+		if err != nil {
+			return err
+		}
+		if len(jobs) < batch {
+			return nil
 		}
 	}
 	return nil
@@ -145,14 +217,14 @@ func RunOutbox(ctx context.Context, s *store.Store, p jobqueue.Producer, i jobqu
 			return
 		case <-tick.C:
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
-			e := Pump(c, s, p, batch)
+			e := outboxCycle(c, s, p, i, batch, false)
 			cancel()
 			if e != nil && ctx.Err() == nil {
 				slog.Warn("outbox enqueue failed")
 			}
 		case <-recon.C:
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
-			e := Reconcile(c, s, i, batch)
+			e := outboxCycle(c, s, p, i, batch, true)
 			cancel()
 			if e != nil && ctx.Err() == nil {
 				slog.Warn("outbox reconciliation failed")

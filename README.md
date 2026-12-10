@@ -1,6 +1,24 @@
 # FediSpan
 
-## 現行：公開前改善（SQLite v12）
+## 現行：第5次レビュー修正（SQLite v14）
+
+Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検査順序、
+非公開化Updateの最小認可解析を追加・修正しました。Outboxは期限切れ後の
+結果確定と制限付き連続バッチ、通常配送枠、個別Reconcile障害後の継続、
+不要な投入再試行情報の清掃を実装しています。
+認証後のホスト/Actor枠、暫定Objectと未知制御メタデータの上限も設けました。
+実装・再現・検証の範囲は[第5次報告](docs/REVIEW5-REPORT.md)、
+未対応・環境不足・所有者判断待ちは[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
+**正式公開の判定は引き続き保留です。**
+
+更新前に停止バックアップを取得してください。v14は未検証の旧所有権を
+公開配送・Retry・公開GET・Update/Delete認可から隔離します。
+旧著者を自動的に正当と認定せず、隔離解除・所有権再割当ては行いません。
+`fedispan -config config.json audit-ownership`は旧DBも移行せず件数だけ監査します。
+鍵の取得先が404/410の場合、Actor Deleteを認証済みとは扱いません。
+削除済みActor URIの自動再有効化は未対応です。
+
+## 履歴：公開前改善（SQLite v12）
 
 新規受信のObject所有権・alias確認、Follow永続台帳、Announce観測版障壁、
 Outbox投入バックオフ、保存ジョブidentity照合、容量抑止を追加しました。
@@ -166,3 +184,8 @@ Unixではデータディレクトリを所有者だけがアクセスできる�
 - modernc.org/sqlite: https://pkg.go.dev/modernc.org/sqlite@v1.64.0
 
 プロトタイプ自身のライセンスは所有者が決定してください（依存ライブラリのライセンスは各上流に従う）。既存リレーの実装ソースは転載していません。
+
+
+## Questionの限定対応（SQLite v14）
+
+公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。

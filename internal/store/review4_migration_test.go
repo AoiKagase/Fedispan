@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -83,8 +84,8 @@ func TestReview4V11PreservesWithdrawnAnnounceObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.ID = "https://source.example/new-boost"
-	if err = restored.Ingest(ctx, c); err != nil {
-		t.Fatal(err)
+	if err = restored.Ingest(ctx, c); !errors.Is(err, ErrForbidden) {
+		t.Fatal("legacy withdrawn ownership was not quarantined", err)
 	}
 	if err = restored.db.QueryRow("SELECT state FROM objects WHERE id=?", c.Object).Scan(&state); err != nil || state != "withdrawn" {
 		t.Fatal("withdrawn object resurrected", state, err)
@@ -136,7 +137,7 @@ func TestReview4TentativeClaimsAreBoundedAndExpire(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
 	for i := 0; i < maxTentativeObjects; i++ {
-		if _, err := s.db.Exec("INSERT INTO tentative_objects VALUES(?,?,1,?)", fmt.Sprintf("https://source.example/n/%d", i), "https://source.example/claimant", now()); err != nil {
+		if _, err := s.db.Exec("INSERT INTO tentative_objects(object_ref,author,version,created) VALUES(?,?,1,?)", fmt.Sprintf("https://source.example/n/%d", i), "https://source.example/claimant", now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,6 +147,13 @@ func TestReview4TentativeClaimsAreBoundedAndExpire(t *testing.T) {
 	}
 	if _, err := s.db.Exec("UPDATE tentative_objects SET created=0"); err != nil {
 		t.Fatal(err)
+	}
+	// Expiry is now bounded per ingestion/maintenance pass; drain the fixture
+	// through the public maintenance operation before testing fresh admission.
+	for i := 0; i < 10; i++ {
+		if err := s.Cleanup(ctx, time.Now(), 30, 90, 1000); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.Ingest(ctx, u); err != nil {
 		t.Fatal(err)

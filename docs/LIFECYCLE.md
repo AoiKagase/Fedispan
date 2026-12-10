@@ -1,5 +1,21 @@
 # ActivityPub lifecycle delivery
 
+## Current contract: SQLite v14
+
+Authenticated self-Delete records a permanent actor barrier, withdraws verified
+owned Objects and the actor's own boosts, and preserves unrelated authors and
+original Delete/Undo bytes. URI, embedded Actor and Actor Tombstone forms cancel
+locally; only privacy-safe, independently verified public originals are forwarded
+to historical recipients. A user account deletion never withdraws its instance
+membership. The enrolled actor's own deletion records `actor_deleted` separately.
+Unknown accounts without admitted history do not allocate actor barriers.
+Deleted URI reuse and missing-key deletion authentication are unsupported.
+
+Legacy unverified Objects remain intact but quarantined. Their public GET,
+delivery, BeginAttempt, Retry and ownership-sensitive ingestion are suppressed.
+No ownership reassignment or recipient-history reuse occurs. See
+[REVIEW5-REPORT.md](REVIEW5-REPORT.md) and [RETENTION.md](RETENTION.md).
+
 ## v12 consistency contract
 
 This section supersedes conflicting v10/v11 ordering and metadata statements.
@@ -137,3 +153,8 @@ Concurrency and restart are resolved by the SQLite transaction, terminal CAS and
 Schema v11 adds membership_events. Migration preserves identity and participation and invents no historical termination reason. New remote_unfollow, admin_suspend, remote_block and inbox_gone events are distinct. The authenticated members page shows current state and the most recent 100 history entries across re-enrollment. Events are not automatically pruned. Authenticated `fedispan_lifecycle_inbox_gone_total` is a durable cumulative counter without Actor/Inbox/Object labels. Public participant queries continue to require approved membership and listing consent; the existing public snapshot cache can retain a previous view briefly.
 
 Before migration, stop the service and use the existing protected DB/key/manifest backup/restore procedure. Test restore into a new directory. SQLite snapshots taken after termination retain the event and terminal rows. A backup from before termination cannot retain events accepted after that backup: restoring an older snapshot is point-in-time recovery, not a guarantee that every later departure remains known. Do not downgrade user_version to roll back; restore a compatible pre-upgrade backup with the corresponding binary. See VALIDATION.md for this source's observed checks and untested crash/Redis/OS/remote boundaries.
+
+
+## Questionの限定対応（SQLite v14）
+
+公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。
