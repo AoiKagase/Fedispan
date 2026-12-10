@@ -19,7 +19,8 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | FreeBSD rc.d実機・長時間負荷 | 未検証 | 実機の停止/Drain/排他/バックアップ/復元と継続負荷を実施する |
 | 削除後のActor鍵取得不能・鍵rotation/失効 | 互換性制限・追加方式は未対応 | 現在は取得不能を拒否する。期限/失効/リプレイ範囲を定義した独立試験が必要 |
 | 認証前の低速鍵取得・制御予約枠 | 未対応 | 認証後のホスト2/Actor1制限ではこの段階の全体8枠占有を解消しない |
-| HTTP E2E・大量参照Undo・100万件・長期容量 | 未検証 | 短い合成取消ベンチマークを運用検証や全体性能として扱わない |
+| HTTP E2E・大量参照Undo・長期容量 | 未検証。100万件合成取消/RSSは計測済み | CANCELLATION-PERFORMANCE.md参照。実HTTPと長時間傾向を別途確認する |
+| 大量Actor Deleteの受信予算 | 未達。100万件の取消単体で25.159秒 | 永続遮断・世代CAS・410原子性を維持した分割/再開設計が必要 |
 
 旧誤所有権の検出では、正規HTTPS取得の著者と旧DB著者の不一致を
 修復候補とする。自動書換え・自動再配送・旧制御通知の転用は禁止する。
@@ -45,7 +46,7 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | Service/ApplicationのAnnounce、双方向Follow | 未対応。署名/ループ防御を単純に解除しない |
 | Article/Page、追加HTTP/原本署名、別ホストInbox | 未対応。委任・所有関係と試験が必要 |
 | 管理者によるActor置換 | 設計候補。新Follow・本人確認・明示承認・監査履歴と旧世代隔離が必要 |
-| 大量source解除の再開可能な分割処理 | 未実装。集合SQLで1万/10万件の合成原本取消を計測。大量参照Undoと100万件は未検証 |
+| 大量source解除の再開可能な分割処理 | 未実装。集合SQLで1万/10万/100万件を計測。100万件で受信予算超過が判明。大量参照Undoは未検証 |
 | Actor Delete・Tombstone・非公開化・Outbox確定 | 実装・回帰検証済み。実環境での取消反映と専用Actor Deleteクラッシュ競合は別ゲート |
 | 暫定/制御metadata・清掃・通常配送枠 | 実装・回帰検証済み。安全性台帳の集約は未対応。RETENTION.md参照 |
 | SBOM・依存ライセンス検出一覧 | 対象OS別生成と機密情報検査を実装。未検出はNOASSERTION。RELEASE-PREPARATION.md参照 |

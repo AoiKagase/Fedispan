@@ -1,0 +1,62 @@
+{
+  "command": "go test ./internal/store -run ^$ -bench ^BenchmarkReview5Cancellation/1000000/ -benchtime=1x -benchmem -timeout 450s",
+  "go_version": "go version go1.27.5 linux/amd64",
+  "source_revision": "ca3dd68b34b2148a02fa83b10d9cebbe05093e2f",
+  "source_dirty": true,
+  "source_sha256": "f74a9b9323e120185920ab7db21e07645191a7a3750603a03abe753acec5d0a0",
+  "source_unchanged_during_measurement": true,
+  "samples": [
+    {
+      "rows": 1000000,
+      "operation": "ActorDelete",
+      "iterations": 1,
+      "seconds_per_op": 25.158943816,
+      "bytes_per_op": 41872,
+      "allocations_per_op": 291
+    },
+    {
+      "rows": 1000000,
+      "operation": "Suspend",
+      "iterations": 1,
+      "seconds_per_op": 14.415208079,
+      "bytes_per_op": 12280,
+      "allocations_per_op": 199
+    },
+    {
+      "rows": 1000000,
+      "operation": "Unfollow",
+      "iterations": 1,
+      "seconds_per_op": 14.809365821,
+      "bytes_per_op": 10496,
+      "allocations_per_op": 235
+    },
+    {
+      "rows": 1000000,
+      "operation": "Block",
+      "iterations": 1,
+      "seconds_per_op": 14.297408543,
+      "bytes_per_op": 10160,
+      "allocations_per_op": 223
+    },
+    {
+      "rows": 1000000,
+      "operation": "InboxGone",
+      "iterations": 1,
+      "seconds_per_op": 6.798130995,
+      "bytes_per_op": 16584,
+      "allocations_per_op": 382
+    }
+  ],
+  "total_elapsed_seconds_including_setup_and_build": 276.765,
+  "child_max_rss_kib_including_build_and_setup": 730824,
+  "scope": "Synthetic original-publication ledger; fixture setup excluded from per-op timing.",
+  "limitations": [
+    "One sample per operation, not latency percentiles.",
+    "Child peak RSS includes compilation and fixture construction.",
+    "No HTTP E2E, bulk reference Undo generation or long-duration guarantee."
+  ],
+  "exit_code": 0,
+  "temporary_database_cleanup_succeeded": true,
+  "source_dirty_explanation": "Linux Git reports CRLF-only differences in three tracked non-Go files; normalized contents match the recorded revision.",
+  "tracked_content_matches_revision_after_crlf_normalization": true
+}

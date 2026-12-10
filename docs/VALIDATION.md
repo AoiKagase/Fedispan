@@ -1,5 +1,9 @@
 # FediSpan 検証記録
 
+100万件の合成取消・子プロセスRSS・中断後始末の実測と制限は
+[CANCELLATION-PERFORMANCE.md](CANCELLATION-PERFORMANCE.md)。
+Actor Deleteの25秒受信予算超過を未達として保持し、完走だけを性能合格とは扱わない。
+
 ## 第5次レビュー（SQLite v14、2026-12-10）
 
 再現・修正・独立レビュー・実行結果は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)。
