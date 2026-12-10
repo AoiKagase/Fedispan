@@ -40,7 +40,7 @@ jobs:
       - name: Static analysis
         run: go vet ./...
       - name: Release metadata regression tests
-        run: python3 -m unittest discover -s tools -p test_release_artifacts.py
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Real Redis integration
         run: |
           mkdir -p test-results

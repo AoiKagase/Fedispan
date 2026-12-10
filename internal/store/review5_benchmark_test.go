@@ -8,7 +8,7 @@ import (
 )
 
 func BenchmarkReview5Cancellation(b *testing.B) {
-	for _, size := range []int{10000, 100000} {
+	for _, size := range []int{10000, 100000, 1000000} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			for _, kind := range []string{"ActorDelete", "Suspend", "Unfollow", "Block", "InboxGone"} {
 				b.Run(kind, func(b *testing.B) {
