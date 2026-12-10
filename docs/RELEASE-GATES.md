@@ -18,7 +18,7 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | 独立した署名テストベクトル・複数添付 | Python RFC8785/Ed25519の合成Question fixtureはGoで検証済み。上流生成・RDF/複数添付は未完了 | LOCAL-GATE-VALIDATION.md参照。上流生成物と安全な正規化予算内の互換範囲を検証する |
 | FreeBSD rc.d実機・長時間負荷 | 未検証 | 実機の停止/Drain/排他/バックアップ/復元と継続負荷を実施する |
 | 削除後のActor鍵取得不能・鍵rotation/失効 | 互換性制限・追加方式は未対応 | 現在は取得不能を拒否する。期限/失効/リプレイ範囲を定義した独立試験が必要 |
-| 認証前の低速鍵取得・制御予約枠 | 未対応 | 認証後のホスト2/Actor1制限ではこの段階の全体8枠占有を解消しない |
+| 認証前の低速鍵取得・制御予約枠 | 取得先ホスト2並列/8秒を実装。制御専用枠は未対応 | KEY-FETCH-BUDGET.md参照。低速本文・複数許可ホストによる全体8枠占有は残る |
 | HTTP E2E・大量参照Undo・長期容量 | 未検証。100万件合成取消/RSSは計測済み | CANCELLATION-PERFORMANCE.md参照。実HTTPと長時間傾向を別途確認する |
 | 大量Actor Deleteの受信予算 | 未達。100万件の取消単体で25.159秒 | 永続遮断・世代CAS・410原子性を維持した分割/再開設計が必要 |
 

@@ -15,6 +15,7 @@ Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検
 [公開準備の検証](docs/RELEASE-PREPARATION.md)を参照してください。
 独立実装で署名したQuestion fixtureと保存層の追加回帰は
 [ローカル追加検証](docs/LOCAL-GATE-VALIDATION.md)を参照してください。
+認証前の取得先別制限と未解決の全体枠占有は[鍵取得予算](docs/KEY-FETCH-BUDGET.md)に記録しています。
 
 更新前に停止バックアップを取得してください。v14は未検証の旧所有権を
 公開配送・Retry・公開GET・Update/Delete認可から隔離します。

@@ -1,5 +1,8 @@
 # FediSpan 検証記録
 
+認証前の鍵取得先ごとの並列数・期限・再試行応答と、その残存制限は
+[KEY-FETCH-BUDGET.md](KEY-FETCH-BUDGET.md)。取得先の資源予算をActor権限へ流用しない。
+
 100万件の合成取消・子プロセスRSS・中断後始末の実測と制限は
 [CANCELLATION-PERFORMANCE.md](CANCELLATION-PERFORMANCE.md)。
 Actor Deleteの25秒受信予算超過を未達として保持し、完走だけを性能合格とは扱わない。

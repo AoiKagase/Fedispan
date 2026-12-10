@@ -48,7 +48,15 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	} else if !allowed {
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
-	remote, key, err := federation.FetchActorWithFormat(ctx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
+	// This is a budget for the allowed retrieval destination, not authenticated
+	// Actor authority. Only HTTP signature verification grants the latter.
+	if !a.acquireKeyFetch(host) {
+		return federation.RemoteActor{}, nil, "", errTransportBusy
+	}
+	defer a.releaseKeyFetch(host)
+	fetchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	remote, key, err := federation.FetchActorWithFormat(fetchCtx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
 	if err != nil {
 		return remote, nil, "", errTransportUnavailable
 	}
@@ -94,6 +102,11 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		}
 		if errors.Is(err, errTransportUnavailable) {
 			code = 503
+			w.Header().Set("Retry-After", "5")
+		}
+		if errors.Is(err, errTransportBusy) {
+			code = 429
+			w.Header().Set("Retry-After", "5")
 		}
 		http.Error(w, "transport authentication failed", code)
 		return
@@ -158,6 +171,30 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 
 var errInvalidActivity = errors.New("invalid activity")
 var errTransportUnavailable = errors.New("transport actor unavailable")
+var errTransportBusy = errors.New("transport key retrieval busy")
+
+func (a *App) acquireKeyFetch(host string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.keyFetchHosts[host] >= 2 {
+		return false
+	}
+	if a.keyFetchHosts == nil {
+		a.keyFetchHosts = make(map[string]int)
+	}
+	a.keyFetchHosts[host]++
+	return true
+}
+
+func (a *App) releaseKeyFetch(host string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.keyFetchHosts[host] <= 1 {
+		delete(a.keyFetchHosts, host)
+	} else {
+		a.keyFetchHosts[host]--
+	}
+}
 
 func (a *App) acquireIncoming(host, actor string) bool {
 	a.mu.Lock()

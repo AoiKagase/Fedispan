@@ -31,6 +31,7 @@ type App struct {
 	incoming          chan struct{}
 	incomingHosts     map[string]int
 	incomingActors    map[string]int
+	keyFetchHosts     map[string]int
 	mu                sync.Mutex
 	busy              map[string]int
 	circuits          map[string]*circuit
@@ -40,7 +41,7 @@ type App struct {
 }
 
 func New(s *store.Store, base string, key *rsa.PrivateKey, allowed map[string]bool, auto bool) *App {
-	return &App{Store: s, Base: base, Key: key, Allowed: allowed, AutoApprove: auto, HTTP: federation.NewHTTPClient(), incoming: make(chan struct{}, 8), incomingHosts: map[string]int{}, incomingActors: map[string]int{}, busy: map[string]int{}, circuits: map[string]*circuit{}, lineages: map[string]bool{}}
+	return &App{Store: s, Base: base, Key: key, Allowed: allowed, AutoApprove: auto, HTTP: federation.NewHTTPClient(), incoming: make(chan struct{}, 8), incomingHosts: map[string]int{}, incomingActors: map[string]int{}, keyFetchHosts: map[string]int{}, busy: map[string]int{}, circuits: map[string]*circuit{}, lineages: map[string]bool{}}
 }
 func (a *App) actor() string { return a.Base + "/actor" }
 func (a *App) keyID() string { return a.actor() + "#main-key" }
