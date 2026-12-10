@@ -1,0 +1,34 @@
+{
+  "purpose": "Synthetic independent implementation vectors; not live server interoperability.",
+  "generators": {
+    "rfc8785": "0.1.4",
+    "cryptography": "50.0.2"
+  },
+  "private_key_stored": false,
+  "vectors": [
+    {
+      "file": "create.json",
+      "proof_config_sha256": "3566f53066418f954e3499eac86d6eaac18c4b65480e8e2c7fafcd592bb5ed29",
+      "document_sha256": "9c29c8615c21a5c7779ac4646e6a8b65f09ee066f6a27806e63005810c1daaae",
+      "sha256": "24f2aad9a682041a80af715b299bad6d4bb63b3dbea588978717805c7a3cb4e9"
+    },
+    {
+      "file": "update.json",
+      "proof_config_sha256": "42d81a48653bc9fa931552ab4fdfb063cdee6ef09a4751feb6d86aa5cf5a50c6",
+      "document_sha256": "827215b7941b28cd61e2984c058d76ded19fb7e324584537124647fe580fa146",
+      "sha256": "78202d15f4bd3d494214986104d5a0373b65076cbaea78ca440f4f2ffac9dab6"
+    },
+    {
+      "file": "reject-envelope-voters.json",
+      "proof_config_sha256": "3566f53066418f954e3499eac86d6eaac18c4b65480e8e2c7fafcd592bb5ed29",
+      "document_sha256": "7a5e9f4012c61a62ad8987cc4a9a8bfa049941e9c76b41c546e67e7ba310cef0",
+      "sha256": "fac0c3636f7f2620e07b2f0cd6c2f020622597304a6c7ccbd76079f1753dbc99"
+    },
+    {
+      "file": "reject-nested-ballot.json",
+      "proof_config_sha256": "3566f53066418f954e3499eac86d6eaac18c4b65480e8e2c7fafcd592bb5ed29",
+      "document_sha256": "95ce31fb79d7d1afff958f713583b04a197e36f3e30f39b4b9f8415e535e6d14",
+      "sha256": "38e82655e9a3a4c1a6d6e804154d844e14bce179cfb544dbf787b2de12b30dad"
+    }
+  ]
+}

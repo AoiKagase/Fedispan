@@ -13,6 +13,8 @@ Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検
 
 未署名候補の二重ビルド・対象OS別SBOM・依存ライセンス検出一覧・SHA-256は
 [公開準備の検証](docs/RELEASE-PREPARATION.md)を参照してください。
+独立実装で署名したQuestion fixtureと保存層の追加回帰は
+[ローカル追加検証](docs/LOCAL-GATE-VALIDATION.md)を参照してください。
 
 更新前に停止バックアップを取得してください。v14は未検証の旧所有権を
 公開配送・Retry・公開GET・Update/Delete認可から隔離します。

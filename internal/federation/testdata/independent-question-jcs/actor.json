@@ -1,0 +1,11 @@
+{
+  "id": "https://author.example/actor",
+  "assertionMethod": [
+    {
+      "id": "https://author.example/actor#ed25519",
+      "type": "Multikey",
+      "controller": "https://author.example/actor",
+      "publicKeyMultibase": "z6MknndbpmDzyvNAEYGipVC28GtUK84jpc1rkjfHpq2XxxHu"
+    }
+  ]
+}

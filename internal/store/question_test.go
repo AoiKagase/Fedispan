@@ -213,3 +213,176 @@ func TestQuestionTentativeSameVersionCountsSurviveRestart(t *testing.T) {
 		t.Fatal("lost pre-Create count barrier", jobs, err)
 	}
 }
+
+func TestQuestionSameRevisionCanReachNewRecipientFollow(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	if err := s.Ingest(ctx, pollIncoming(t, "create", "Create", []int{0, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	completePending := func() {
+		t.Helper()
+		jobs, err := s.Batch(ctx, "pending", now(), 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs) != 1 {
+			t.Fatal("expected one real pending delivery before completing it", len(jobs))
+		}
+		for _, job := range jobs {
+			if ok, err := s.BeginAttempt(ctx, job); err != nil || !ok {
+				t.Fatal("pending fixture could not begin attempt", ok, err)
+			}
+			if err := s.Finish(ctx, job, "sent", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	completePending()
+	if err := s.Ingest(ctx, pollIncoming(t, "update", "Update", []int{1, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	completePending()
+	if err := s.Ingest(ctx, pollIncoming(t, "old-follow-duplicate", "Update", []int{1, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := s.Batch(ctx, "pending", now(), 20); err != nil || len(jobs) != 0 {
+		t.Fatal("same Follow received a duplicate poll revision", len(jobs), err)
+	}
+	actor := "https://destination.example/actor"
+	if err := s.Undo(ctx, "https://destination.example/undo-follow", actor,
+		"https://destination.example/follow", "https://relay.example/actor"); err != nil {
+		t.Fatal(err)
+	}
+	follow := "https://destination.example/follow-new"
+	if err := s.Subscribe(ctx, Member{Actor: actor, Host: "destination.example",
+		Inbox: "https://destination.example/inbox", FollowID: follow, Target: "https://relay.example/actor"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, actor); err != nil {
+		t.Fatal(err)
+	}
+	completePending()
+	if err := s.Ingest(ctx, pollIncoming(t, "new-follow-revision", "Update", []int{1, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Batch(ctx, "pending", now(), 20)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal("old Follow attempt suppressed the new Follow", len(jobs), err)
+	}
+	delivery, err := s.Delivery(ctx, jobs[0])
+	if err != nil || delivery.RecipientFollow != follow {
+		t.Fatal("delivery did not bind the new Follow", err)
+	}
+	if ok, err := s.BeginAttempt(ctx, jobs[0]); err != nil || !ok {
+		t.Fatal("same revision cannot begin HTTP in the new Follow", ok, err)
+	}
+}
+
+func TestQuestionCannotBecomeNote(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	question := pollIncoming(t, "question", "Create", []int{0, 0}, false)
+	if err := s.Ingest(ctx, question); err != nil {
+		t.Fatal(err)
+	}
+	note := incoming("change-to-note", "Update")
+	note.Object, note.ObjectType = question.Object, "Note"
+	note.Version = question.Version.Add(time.Second)
+	if err := s.Ingest(ctx, note); !errors.Is(err, ErrForbidden) {
+		t.Fatal("known Question was converted into Note", err)
+	}
+}
+
+func TestQuestionV13MigrationPreservesExistingNoteDelivery(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	note := incoming("v13-note", "Create")
+	if err := s.Ingest(ctx, note); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Batch(ctx, "pending", now(), 20)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(len(jobs), err)
+	}
+	for _, query := range []string{
+		"DROP TABLE question_attempts", "DROP TABLE question_states", "DROP TABLE activity_digests",
+		"ALTER TABLE objects DROP COLUMN object_type", "ALTER TABLE messages DROP COLUMN question_revision",
+		"ALTER TABLE tentative_objects DROP COLUMN object_type", "ALTER TABLE tentative_objects DROP COLUMN question_evidence",
+		"PRAGMA user_version=13",
+	} {
+		if _, err := s.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, base := s.path, s.base
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, path, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var objectType string
+	if err := restored.db.QueryRow("SELECT object_type FROM objects WHERE id=?", note.Object).Scan(&objectType); err != nil || objectType != "Note" {
+		t.Fatal("legacy Note type was not preserved", objectType, err)
+	}
+	delivery, err := restored.Delivery(ctx, jobs[0])
+	if err != nil {
+		t.Fatal("existing delivery lost during v13 migration", err)
+	}
+	if ok, err := restored.Eligible(ctx, delivery); err != nil || !ok {
+		t.Fatal("migration suppressed verified legacy Note delivery", ok, err)
+	}
+	if ok, err := restored.BeginAttempt(ctx, jobs[0]); err != nil || !ok {
+		t.Fatal("migrated Note could not begin HTTP", ok, err)
+	}
+}
+
+func TestQuestionNewRevisionSurvivesExhaustedFailedOpportunities(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	if err := s.Ingest(ctx, pollIncoming(t, "create", "Create", []int{0, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Batch(ctx, "pending", now(), 20)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(len(jobs), err)
+	}
+	if err := s.Finish(ctx, jobs[0], "sent", ""); err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n <= 4; n++ {
+		if err := s.Ingest(ctx, pollIncoming(t, fmt.Sprint("same-revision-", n), "Update", []int{1, 0}, false)); err != nil {
+			t.Fatal(err)
+		}
+		jobs, err := s.Batch(ctx, "pending", now(), 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 4 {
+			if len(jobs) != 0 {
+				t.Fatal("same revision exceeded its bounded opportunities", len(jobs))
+			}
+			break
+		}
+		if len(jobs) != 1 {
+			t.Fatal("unattempted failure exhausted opportunities too early", n, len(jobs))
+		}
+		// No BeginAttempt: this failure happened before an HTTP attempt.
+		if err := s.Finish(ctx, jobs[0], "dead", "fixture pre-HTTP failure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Ingest(ctx, pollIncoming(t, "new-revision", "Update", []int{2, 0}, false)); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err = s.Batch(ctx, "pending", now(), 20)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal("previous revision consumed the new revision budget", len(jobs), err)
+	}
+	if ok, err := s.BeginAttempt(ctx, jobs[0]); err != nil || !ok {
+		t.Fatal("new revision could not begin HTTP", ok, err)
+	}
+}

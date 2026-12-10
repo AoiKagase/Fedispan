@@ -1,0 +1,49 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/data-integrity/v2"
+  ],
+  "id": "https://author.example/activity/question-create",
+  "type": "Create",
+  "actor": "https://author.example/actor",
+  "to": [
+    "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "object": {
+    "id": "https://author.example/question/fixture",
+    "type": "Question",
+    "attributedTo": "https://author.example/actor",
+    "to": [
+      "https://www.w3.org/ns/activitystreams#Public"
+    ],
+    "published": "2026-01-01T12:00:00Z",
+    "content": "<p>Choose café ☕</p>",
+    "endTime": "2026-01-01T12:00:30Z",
+    "oneOf": [
+      {
+        "type": "Note",
+        "name": "Choice 1",
+        "replies": {
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      {
+        "type": "Note",
+        "name": "Choice 2",
+        "replies": {
+          "type": "Collection",
+          "totalItems": 0
+        }
+      }
+    ]
+  },
+  "proof": {
+    "type": "DataIntegrityProof",
+    "cryptosuite": "eddsa-jcs-2022",
+    "verificationMethod": "https://author.example/actor#ed25519",
+    "proofPurpose": "assertionMethod",
+    "created": "2026-01-01T12:00:00Z",
+    "proofValue": "z5DgNeP2SjjQiRE59duTNacnHxFszb7puHf99pgr4fdiVs8XkCjyWAZqLXxJvLzMmFRdFGL41PSTVHm5V8AANQuo9"
+  }
+}

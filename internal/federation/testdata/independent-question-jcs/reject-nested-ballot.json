@@ -1,0 +1,63 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/data-integrity/v2"
+  ],
+  "id": "https://author.example/activity/reject-nested-ballot",
+  "type": "Create",
+  "actor": "https://author.example/actor",
+  "to": [
+    "https://www.w3.org/ns/activitystreams#Public"
+  ],
+  "object": {
+    "id": "https://author.example/question/fixture",
+    "type": "Question",
+    "attributedTo": "https://author.example/actor",
+    "to": [
+      "https://www.w3.org/ns/activitystreams#Public"
+    ],
+    "published": "2026-01-01T12:00:00Z",
+    "content": "<p>Choose café ☕</p>",
+    "endTime": "2026-01-01T12:00:30Z",
+    "oneOf": [
+      {
+        "type": "Note",
+        "name": "Choice 1",
+        "replies": {
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      {
+        "type": "Note",
+        "name": "Choice 2",
+        "replies": {
+          "type": "Collection",
+          "totalItems": 0
+        }
+      }
+    ],
+    "replies": {
+      "type": "Collection",
+      "items": [
+        {
+          "type": "Note",
+          "name": "Choice 1",
+          "attributedTo": "https://voter.example/actor",
+          "to": [
+            "https://author.example/actor"
+          ],
+          "inReplyTo": "https://author.example/question/fixture"
+        }
+      ]
+    }
+  },
+  "proof": {
+    "type": "DataIntegrityProof",
+    "cryptosuite": "eddsa-jcs-2022",
+    "verificationMethod": "https://author.example/actor#ed25519",
+    "proofPurpose": "assertionMethod",
+    "created": "2026-01-01T12:00:00Z",
+    "proofValue": "z57qyCmfq6xEjLfMkreCpLQMkLQuSbfvbyG9njV8ic4TJ9Xhvi8qTRuRyAMPNA6wUqW6KPpcfbFX9FbnkqsZCJYSi"
+  }
+}
