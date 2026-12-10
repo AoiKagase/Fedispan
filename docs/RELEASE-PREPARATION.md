@@ -1,0 +1,58 @@
+# 公開準備の検証
+
+正式タグ・Release・本番展開の前に、公開ゲートの未達を個別に消化する。
+ここでは製品のライセンス・モジュール名・報告窓口を選定しない。
+
+## 今回の範囲と順序
+
+1. 統合済みコミットの最新CIを確認する。pushの承認待ちは成功扱いにしない。
+2. 公式CycloneDX Goツールv1.12.0で、対象OSごとの実際のアプリ依存を抽出する。
+3. バイナリ・SBOM・依存ライセンス検出一覧・SHA-256を同時に生成する。
+4. 同一環境で二重ビルドし、バイナリの一致を検査する。
+5. 実行した証拠と残存ゲートを更新する。
+
+SBOMを手書きする方式は採らず、公式ツールの検出結果を保持する。
+アプリ側のgo.mod/go.sumは変更せず、生成ツールは一時ディレクトリへ導入する。
+ライセンス検出はevidenceであり、適合性の法的判断・配布許諾ではない。
+未検出はNOASSERTIONとして残す。標準ライブラリと同梱JSON-LDも区別する。
+配布義務に応じた上流の著作権表示・全文・ソース提供の準備は別ゲートとする。
+
+生成物へ個人パス・資格情報を保存しない。ローカルreplaceを許さず、失敗は非0終了とする。
+出力先は空の専用ディレクトリとし、既存のファイルを上書き・削除しない。
+成果物はdev版の検証用で、公開・署名済みReleaseとは扱わない。
+
+公式の引数とライセンスevidenceの扱い：
+[cyclonedx-gomod v1.12.0](https://github.com/CycloneDX/cyclonedx-gomod/tree/v1.12.0)。
+
+## ローカルでの実行
+
+Go 1.27.4以上、Python 3.10以上、Gitと、固定ツール・Goモジュールを取得できる接続を用意する。
+
+```sh
+python3 -m unittest discover -s tools -p test_release_artifacts.py
+python3 tools/release_artifacts.py --output dist/release-check
+```
+
+既存の出力先は再利用しない。`--target linux`または`--target freebsd`で片方だけ検査できる。
+出力は実行ファイル、対象別`.cdx.json`、`.licenses.json`、`manifest.json`、`SHA256SUMS`。
+manifestには実際のrevision・作業ツリー変更有無・入力指紋・二重ビルドの一致を記録する。
+同梱JSON-LDと既存のライセンス表示はプロジェクト相対パスとハッシュで別に記録する。
+raw SBOMの依存グラフと検出evidenceを保持し、未検出を推測で補完しない。
+
+CIも同じスクリプトで対象OSごとに生成し、未署名artifactとして7日間だけ保持する。
+CI成功やartifact生成だけで、相互接続・FreeBSD実機・法的な配布条件を満たしたとは扱わない。
+
+## 今回の実測（2026-12-10）
+
+- 生成物検査の回帰6件と全体`go test ./...`が成功。
+- Linux/amd64は22、FreeBSD/amd64は24依存コンポーネントを取得。
+- 両対象の二重ビルド比較に成功。SHA256SUMSの7件を独立に照合。
+- 両SBOMは公式仕様リポジトリの1.6 JSON Schema検証に成功。
+- ライセンス検出は標準ライブラリだけNOASSERTION。製品LICENSE・配布義務の最終判断は未達。
+
+機密情報検査は既知形式の検出であり、任意の秘密情報の不存在を証明するものではない。
+独立した読み取りレビューと回帰6件の再実行で、マージ阻害事項は見つからなかった。
+記録した生成物の詳細は[RELEASE-PREPARATION-RESULTS.json](RELEASE-PREPARATION-RESULTS.json)。
+この段階では変更を含む作業ツリーで生成し、manifestにsource_dirty=trueを記録した。
+最終のクリーンなコミットでも再実行し、そのmanifestをコミットに対応する証拠とする。
+CIのリモート成功は未確認。通常pushの明示許可を取得し、最新コミットの実行結果を別途確認する。

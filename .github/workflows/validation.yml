@@ -39,6 +39,8 @@ jobs:
           go mod verify
       - name: Static analysis
         run: go vet ./...
+      - name: Release metadata regression tests
+        run: python3 -m unittest discover -s tools -p test_release_artifacts.py
       - name: Real Redis integration
         run: |
           mkdir -p test-results
@@ -93,5 +95,12 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: true
-      - name: Build native Go executable
-        run: go build -trimpath -o dist/fedispan-${{ matrix.target }}-amd64 ./cmd/fedispan
+      - name: Build and inventory unsigned candidates
+        run: python3 tools/release_artifacts.py --output dist/candidate --target ${{ matrix.target }}
+      - name: Upload unsigned candidates and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-${{ matrix.target }}-amd64
+          path: dist/candidate/*
+          if-no-files-found: error
+          retention-days: 7

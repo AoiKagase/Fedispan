@@ -2,6 +2,7 @@
 /config.json
 /bin/
 /dist/
+/tools/__pycache__/
 /fedispan
 /fedispan.exe
 *.sqlite3*

@@ -48,7 +48,9 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | 大量source解除の再開可能な分割処理 | 未実装。集合SQLで1万/10万件の合成原本取消を計測。大量参照Undoと100万件は未検証 |
 | Actor Delete・Tombstone・非公開化・Outbox確定 | 実装・回帰検証済み。実環境での取消反映と専用Actor Deleteクラッシュ競合は別ゲート |
 | 暫定/制御metadata・清掃・通常配送枠 | 実装・回帰検証済み。安全性台帳の集約は未対応。RETENTION.md参照 |
-| SBOM、ライセンス一覧、配布成果物、公開CI | リリース工程が未完了 |
+| SBOM・依存ライセンス検出一覧 | 対象OS別生成と機密情報検査を実装。未検出はNOASSERTION。RELEASE-PREPARATION.md参照 |
+| 未署名候補・チェックサム | Linux/FreeBSDの同一環境二重ビルドとSHA-256生成を実装。署名・公開・独立環境での再現性は未完了 |
+| 配布条件・公開CI | 上流表示/全文/ソース提供義務の最終確認、製品LICENSEと公開工程は未完了。CI定義の追加だけでは成功扱いにしない |
 
 ## 所有者が決定する事項
 

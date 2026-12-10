@@ -414,3 +414,7 @@ go: go.mod requires go >= 1.27.4 (running go 1.23.2; GOTOOLCHAIN=local)
 ```
 
 上記は実際に実行した範囲の記録であり、配布可能な完成バイナリや実環境での互換性を保証しない。Codexは `AGENTS.md` の最初のタスクから着手すること。
+
+## 公開準備の追加検証（2026-12-10）
+
+Pythonの生成物検査回帰と、Linux/FreeBSD amd64の未署名候補・二重ビルド・OS別SBOM・ライセンスevidence一覧・SHA-256を検証する。手順・範囲・未達は [RELEASE-PREPARATION.md](RELEASE-PREPARATION.md)。従来の通常/race集計は第5次修正時点の履歴として保持する。CIの最新成功はリモート実行で別途確認する。

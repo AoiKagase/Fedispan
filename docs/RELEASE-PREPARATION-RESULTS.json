@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-10",
+  "source_revision": "a20500e5b9c9060cb7fe8e3befc1846f3642205b",
+  "source_dirty": true,
+  "source_sha256": "affbd17ddb02ac39ff18891f72760c17c7dca7be251b982b1ac10c5c72512efb",
+  "sbom_tool": "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0",
+  "targets": [
+    {
+      "target": "freebsd/amd64",
+      "cgo_enabled": false,
+      "binary": "fedispan-freebsd-amd64",
+      "sha256": "597cb77b3e5bf588f957761686184a75a14694ca1ed2eb492035c8cfc4c894fa",
+      "repeated_build_matches": true,
+      "components": 24,
+      "unknown_license_modules": [
+        "std"
+      ]
+    },
+    {
+      "target": "linux/amd64",
+      "cgo_enabled": false,
+      "binary": "fedispan-linux-amd64",
+      "sha256": "e5cfac3967593a3e5e95782a685ec447aa2a435036707a1e167c1caef23dd48d",
+      "repeated_build_matches": true,
+      "components": 22,
+      "unknown_license_modules": [
+        "std"
+      ]
+    }
+  ],
+  "python_regression_tests_passed": 6,
+  "go_test_all": "pass",
+  "official_cyclonedx_1_6_schema": "pass",
+  "checksums_independently_verified": 7,
+  "product_dependency_changes": false,
+  "remote_ci": "not verified; normal push authorized",
+  "release_approved": false
+}
