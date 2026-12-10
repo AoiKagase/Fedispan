@@ -35,7 +35,7 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | 通常テスト / Linux race / 実Redis | 第5次の2つの集計JSONを参照。skipと実測を区別 |
 | govulncheck | 固定v1.10.0を現行Goで再構築して実行。REVIEW5-REPORTを参照 |
 | Linux/FreeBSD CGO無効ビルド | クロスビルドと実機を区別。第5次の最終実行結果を参照 |
-| GitHub Actions | 未コミットの作業内容は対象外。コミット後の全job成功が必要 |
+| GitHub Actions | `7ece4246a393`のValidation実行48515775530で全4ジョブ成功。実Redis込み通常/raceは各368件成功・skip0・失敗0。後続コミットは別途確認する |
 
 ## 残る機能・運用判断
 

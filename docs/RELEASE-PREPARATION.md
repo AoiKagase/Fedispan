@@ -55,4 +55,9 @@ CI成功やartifact生成だけで、相互接続・FreeBSD実機・法的な配
 記録した生成物の詳細は[RELEASE-PREPARATION-RESULTS.json](RELEASE-PREPARATION-RESULTS.json)。
 この段階では変更を含む作業ツリーで生成し、manifestにsource_dirty=trueを記録した。
 最終のクリーンなコミットでも再実行し、そのmanifestをコミットに対応する証拠とする。
-CIのリモート成功は未確認。通常pushの明示許可を取得し、最新コミットの実行結果を別途確認する。
+`7ece4246a393`のValidation（実行48515775530）は全4ジョブ成功。
+実Redis込みの通常試験368件、race試験368件が成功し、いずれもskip0・失敗0。
+両OSのビルド/SBOM生成と未署名artifact保存、脆弱性検査も成功した。
+統合後のクリーンな同コミットでローカル生成を再実行し、source_dirty=false・revision一致・
+SHA256SUMSの7件一致を確認した。バイナリ内のGo依存とSBOMもLinux21件・FreeBSD23件で完全一致。
+後続コミットのCIと本番環境での検証は、上記結果と混同しない。

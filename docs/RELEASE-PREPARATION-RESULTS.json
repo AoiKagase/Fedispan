@@ -33,6 +33,30 @@
   "official_cyclonedx_1_6_schema": "pass",
   "checksums_independently_verified": 7,
   "product_dependency_changes": false,
-  "remote_ci": "not verified; normal push authorized",
-  "release_approved": false
+  "remote_ci": {
+    "commit": "7ece4246a393a98c89062b237b21d8064bd9c405",
+    "workflow": "Validation",
+    "run_id": 48515775530,
+    "all_jobs": "success",
+    "unit_tests": {
+      "passed": 368,
+      "failed": 0,
+      "skipped": 0
+    },
+    "race_tests": {
+      "passed": 368,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "release_approved": false,
+  "clean_commit_regeneration": {
+    "commit": "7ece4246a393a98c89062b237b21d8064bd9c405",
+    "source_dirty": false,
+    "checksums_verified": 7,
+    "binary_dependencies_match_sbom": {
+      "linux": 21,
+      "freebsd": 23
+    }
+  }
 }
