@@ -427,3 +427,7 @@ go: go.mod requires go >= 1.27.4 (running go 1.23.2; GOTOOLCHAIN=local)
 Pythonの生成物検査回帰と、Linux/FreeBSD amd64の未署名候補・二重ビルド・OS別SBOM・ライセンスevidence一覧・SHA-256を検証する。手順・範囲・未達は [RELEASE-PREPARATION.md](RELEASE-PREPARATION.md)。従来の通常/race集計は第5次修正時点の履歴として保持する。CIの最新成功はリモート実行で別途確認する。
 
 独立Python RFC8785/Ed25519のQuestion署名fixtureと、再参加Follow・失敗機会上限・型変更・v13実列欠落移行の追加回帰は [LOCAL-GATE-VALIDATION.md](LOCAL-GATE-VALIDATION.md)。上流生成・実通信・RDF互換性とは区別する。
+
+## Actor Delete段階処理の検証（v15）
+
+承認済みの契約により、Actor Deleteだけはreceipt・恒久遮断・対象世代と宛先を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行は後続のbounded Txで展開する。通常Activityの202条件とHTTP410の原子性は維持する。詳細は[段階処理の契約と制限](ACTOR-DELETE-STAGING.md)を参照。実測・レビューが完了するまでは公開前ゲートを達成済みとしない。

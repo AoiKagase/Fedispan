@@ -180,6 +180,23 @@ func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, 
 // and shutdown. A failed remote call ends the cycle immediately.
 func outboxCycle(ctx context.Context, s *store.Store, p jobqueue.Producer, i jobqueue.Inspector, batch int, reconcile bool) error {
 	start := time.Now()
+	// Local cancellation must advance even when the first Redis call fails.
+	maintenance, done := context.WithTimeout(ctx, 2*time.Second)
+	var maintenanceErr error
+	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
+		if maintenanceErr = s.AdvanceActorDeletions(maintenance, 128); maintenanceErr != nil {
+			break
+		}
+	}
+	done()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if maintenanceErr != nil {
+		slog.Warn("actor cancellation maintenance deferred")
+	}
+
+	start = time.Now()
 	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
 		if err := ctx.Err(); err != nil {
 			return err

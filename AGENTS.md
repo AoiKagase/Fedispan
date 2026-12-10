@@ -55,3 +55,7 @@ Follow永続台帳、暫定Object/検証済み所有権とalias、Announce観測
 `audit-ownership`は移行しない読み取り専用集計。隔離解除CLIは未実装。
 REVIEW5-REPORT/RELEASE-GATESを参照し、相互接続・実機・長時間負荷の
 未検証をテスト成功で置き換えない。従来のv12現在表記は履歴として扱う。
+
+## 承認済みActor Delete契約（v15）
+
+現行SQLiteはv15。Actor Deleteに限り、receipt・恒久Actor遮断・対象世代/通知候補を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行の後続展開を認める。通常Activityの202条件とHTTP410の原子的な確定は変更しない。詳細はdocs/ACTOR-DELETE-STAGING.md。v14以前の現在表記は履歴。検証・レビューと未達ゲートの確認を省略しない。

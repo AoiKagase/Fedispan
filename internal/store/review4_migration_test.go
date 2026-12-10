@@ -22,6 +22,10 @@ func dropReview4Schema(t *testing.T, s *Store) {
 
 func TestReview4V11DoesNotTrustLegacyAlias(t *testing.T) {
 	s := lifecycleStore(t)
+	// The fixture below constructs a pre-v15 schema, including its trigger set.
+	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	c := incoming("legacy-create", "Create")
 	c.AtomURI = "tag:source.example,2026-12-10:one"

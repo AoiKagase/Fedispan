@@ -379,7 +379,7 @@ func TestReview3V9MigrationPreservesVersionBarrier(t *testing.T) {
 			if _, err = s.db.Exec("UPDATE deliveries SET state=? WHERE message_id=(SELECT id FROM messages WHERE source_activity=?)", state, u.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX IF EXISTS objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events; PRAGMA user_version=9;`); err != nil {
+			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX IF EXISTS objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; DROP TRIGGER IF EXISTS actor_cancellation_count; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events; PRAGMA user_version=9;`); err != nil {
 				t.Fatal(err)
 			}
 			path, base := s.path, s.base
@@ -492,6 +492,10 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 
 func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
 	s := lifecycleStore(t)
+	// The fixture below constructs a pre-v15 schema, including its trigger set.
+	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	c := incoming("legacy-create", "Create")
 	if err := s.Publish(ctx, c.ID, c.Actor, c.Host, c.Object); err != nil {
@@ -499,7 +503,7 @@ func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
 	}
 	_, err := s.db.Exec(`DROP TABLE delivery_versions; DROP TABLE membership_events; DROP INDEX IF EXISTS objects_author_atom;
  ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; ALTER TABLE objects DROP COLUMN atom_uri;
- ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author;
+ DROP TRIGGER IF EXISTS actor_cancellation_count; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author;
  DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence;
  DROP TABLE communication_blocks; ALTER TABLE objects DROP COLUMN create_seen;
  DROP TRIGGER lifecycle_delivery_count; DROP TABLE lifecycle_delivery_counts; DROP TABLE activity_recipients; DROP TABLE lifecycle_recipients; DROP TABLE lifecycle_tombstones; DROP TABLE activity_sources;

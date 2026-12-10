@@ -65,6 +65,19 @@ func BenchmarkReview5Cancellation(b *testing.B) {
 								b.Fatal("410 did not change enrollment")
 							}
 						}
+						// This historical benchmark measures full local cancellation,
+						// including the staged tail rather than acceptance alone.
+						if kind == "ActorDelete" && err == nil {
+							for {
+								var pending bool
+								if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM actor_cancellations WHERE completed=0)").Scan(&pending); err != nil || !pending {
+									break
+								}
+								if err = s.AdvanceActorDeletions(ctx, 128); err != nil {
+									break
+								}
+							}
+						}
 						b.StopTimer()
 						if err != nil {
 							b.Fatal(err)

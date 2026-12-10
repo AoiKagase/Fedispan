@@ -37,6 +37,10 @@ func TestReviewV8SuppressedCreateCanBeReplayedAfterMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fixture below constructs a pre-v15 schema, including its trigger set.
+	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count"); err != nil {
+		t.Fatal(err)
+	}
 	for _, h := range []string{"source.example", "destination.example"} {
 		if err = s.Subscribe(ctx, Member{Actor: "https://" + h + "/actor", Host: h, Inbox: "https://" + h + "/inbox", FollowID: "https://" + h + "/follow", Target: "https://relay.example/actor"}, true); err != nil {
 			t.Fatal(err)

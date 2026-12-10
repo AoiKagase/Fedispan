@@ -31,7 +31,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 14
+const SchemaVersion = 15
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -312,6 +312,12 @@ PRAGMA user_version=7;`)
 	}
 	if version <= 13 {
 		if e = migrateQuestions(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 14 {
+		if e = migrateActorCancellations(ctx, db); e != nil {
 			db.Close()
 			return nil, e
 		}
@@ -669,6 +675,13 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 // CAS prevents a fast worker from being overwritten by a late producer ack.
 func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		barred, err := actorCancellationBarred(ctx, t, j)
+		if err != nil {
+			return err
+		}
+		if barred {
+			to, reason = "cancelled", "actor deleted"
+		}
 		r, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state=?", to, reason, now(), j.DeliveryID, j.Generation, from)
 		if e != nil {
 			return e
@@ -685,6 +698,13 @@ func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason
 }
 func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		barred, err := actorCancellationBarred(ctx, t, j)
+		if err != nil {
+			return err
+		}
+		if barred {
+			state, reason = "cancelled", "actor deleted"
+		}
 		if state == "sent" {
 			if err := recordVersion(ctx, t, j, true); err != nil {
 				return err
@@ -782,6 +802,7 @@ const messagePolicySQL = `(m.mode<>'original' OR (m.original_expires>unixepoch()
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=m.source_actor)`
 
 const deliveryPolicySQL = messagePolicySQL + `
+AND NOT EXISTS(SELECT 1 FROM actor_deletions x WHERE x.actor=deliveries.recipient)
 AND (m.kind IN ('Delete','Undo') OR (NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)
 AND NOT EXISTS(SELECT 1 FROM reference_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)))
 AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM question_attempts q WHERE q.object_ref=m.object_ref AND q.author=m.activity_author AND q.recipient=deliveries.recipient AND q.revision>m.question_revision))

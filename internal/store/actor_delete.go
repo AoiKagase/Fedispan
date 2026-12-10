@@ -28,6 +28,13 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
 	if known == 0 {
 		return nil
 	}
+	staged, err := actorDeleteNeedsStaging(ctx, t)
+	if err != nil {
+		return err
+	}
+	if staged {
+		return s.stageActorDeleteTx(ctx, t, c, source)
+	}
 	fresh, err := receipt(ctx, t, c.ID, c.Actor, "Delete")
 	if err != nil {
 		return err
@@ -141,6 +148,13 @@ func (s *Store) upgradeActorDeleteTx(ctx context.Context, t *sql.Tx, c IncomingA
 	}
 	if err != nil {
 		return err
+	}
+	var staged bool
+	if err = t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM actor_cancellations WHERE id=?)", Hash("actor-cancel", c.Actor)).Scan(&staged); err != nil {
+		return err
+	}
+	if staged {
+		return s.stageActorNotificationTx(ctx, t, c, source)
 	}
 	return s.forwardTx(ctx, t, c, source, true)
 }

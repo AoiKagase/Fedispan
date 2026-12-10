@@ -22,10 +22,10 @@ func skipQuestionUpdate(ctx context.Context, t *sql.Tx, c IncomingActivity, m Me
  (SELECT count(*) FROM question_attempts q WHERE q.object_ref=? AND q.author=? AND q.recipient=? AND q.recipient_follow=? AND q.author_activity=1 AND q.revision>=?) +
  (SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity
  WHERE p.object_ref=? AND p.activity_author=? AND a.kind='Update' AND p.question_revision>=? AND d.recipient=? AND d.recipient_follow=?
- AND (d.state='sent' OR d.state IN ('pending','queued') AND (p.mode<>'original' OR p.original_expires>unixepoch() AND length(p.body)>0)))`, c.Object, c.Author, m.Actor, m.FollowID, c.QuestionRevision, c.Object, c.Author, c.QuestionRevision, m.Actor, m.FollowID).Scan(&count)
+ AND (d.state='sent' OR d.state IN ('pending','queued') AND `+actorCancellationPendingSource+` AND (p.mode<>'original' OR p.original_expires>unixepoch() AND length(p.body)>0)))`, c.Object, c.Author, m.Actor, m.FollowID, c.QuestionRevision, c.Object, c.Author, c.QuestionRevision, m.Actor, m.FollowID).Scan(&count)
 	if err != nil || count > 0 {
 		return count > 0, err
 	}
-	err = t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity WHERE p.object_ref=? AND p.activity_author=? AND a.kind='Update' AND p.question_revision=? AND d.recipient=? AND d.recipient_follow=?`, c.Object, c.Author, c.QuestionRevision, m.Actor, m.FollowID).Scan(&count)
+	err = t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity WHERE p.object_ref=? AND p.activity_author=? AND a.kind='Update' AND p.question_revision=? AND d.recipient=? AND d.recipient_follow=? AND (`+actorCancellationPendingSource+` OR EXISTS(SELECT 1 FROM question_attempts q WHERE q.delivery_id=d.id AND q.generation=d.generation))`, c.Object, c.Author, c.QuestionRevision, m.Actor, m.FollowID).Scan(&count)
 	return count >= 3, err
 }

@@ -44,6 +44,7 @@ type page struct {
 	Oldest                                                               int64
 	Members                                                              []store.Member
 	MembershipEvents                                                     []store.MembershipEvent
+	ActorCancellations                                                   []store.ActorCancellationProgress
 	Restrictions                                                         map[string]store.MemberRestriction
 	Deliveries                                                           []store.DeliverySummary
 	Listing                                                              map[string]bool
@@ -329,6 +330,9 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		p.Members, err = v.s.Members(ctx)
 		if err == nil {
 			p.MembershipEvents, err = v.s.MembershipEvents(ctx)
+		}
+		if err == nil {
+			p.ActorCancellations, err = v.s.ActorCancellations(ctx)
 		}
 		if err == nil {
 			p.Restrictions, err = v.s.MemberRestrictions(ctx)

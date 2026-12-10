@@ -2,9 +2,11 @@ package relay
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"example.com/fedispan/internal/jobqueue"
 	"example.com/fedispan/internal/store"
+	"fmt"
 	_ "modernc.org/sqlite"
 	"path/filepath"
 	"testing"
@@ -69,5 +71,93 @@ func TestPartialBatchRecovery(t *testing.T) {
 	}
 	if retryCount != 1 {
 		t.Fatal("ambiguous retry must preserve job ID", q.calls)
+	}
+}
+
+func TestActorCancellationMaintenanceSurvivesRedisOutage(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "maintenance.sqlite"), "https://relay.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, host := range []string{"source.example", "destination.example"} {
+		if err = s.Subscribe(ctx, store.Member{Actor: "https://" + host + "/actor", Host: host, Inbox: "https://" + host + "/inbox", FollowID: "https://" + host + "/follow", Target: "https://relay.example/actor"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 70; i++ {
+		c := store.IncomingActivity{CanonicalVerified: true, ID: fmt.Sprintf("https://source.example/create/%d", i), Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: "Create", Object: fmt.Sprintf("https://source.example/note/%d", i), Mode: "reference", Public: true, Version: time.Now()}
+		if err = s.Ingest(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := store.IncomingActivity{ID: "https://source.example/delete-actor", Actor: "https://source.example/alice", Author: "https://source.example/alice", Object: "https://source.example/alice", Host: "source.example", Kind: "Delete", Mode: "reference"}
+	if err = s.Ingest(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	q := unavailableActorQueue{}
+	for n := 0; n < 40; n++ {
+		_ = outboxCycle(ctx, s, q, q, 16, false)
+		stats, err := s.AggregateLifecycle(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats["actor_cancellation_pending"] == 0 {
+			states, err := s.Stats(ctx)
+			if err != nil || states["cancelled"] < 70 {
+				t.Fatal("intent skipped physical cleanup", states, err)
+			}
+			return
+		}
+	}
+	t.Fatal("Redis outage prevented local cancellation maintenance")
+}
+
+type unavailableActorQueue struct{}
+
+func (unavailableActorQueue) EnqueueBatch(ctx context.Context, jobs []jobqueue.Job) []jobqueue.Result {
+	return jobqueue.Sequential(ctx, jobs, func(context.Context, jobqueue.Job) error { return errors.New("fixture Redis outage") })
+}
+func (unavailableActorQueue) Inspect(context.Context, jobqueue.Job) (jobqueue.Status, error) {
+	return jobqueue.Missing, errors.New("fixture Redis outage")
+}
+
+func TestActorCancellationFailureDoesNotStopOutbox(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "maintenance-error.sqlite")
+	s, err := store.Open(ctx, path, "https://relay.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, host := range []string{"source.example", "destination.example"} {
+		if err = s.Subscribe(ctx, store.Member{Actor: "https://" + host + "/actor", Host: host, Inbox: "https://" + host + "/inbox", FollowID: "https://" + host + "/follow", Target: "https://relay.example/actor"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 65; i++ {
+		if err = s.Ingest(ctx, store.IncomingActivity{CanonicalVerified: true, ID: fmt.Sprintf("https://source.example/create/%d", i), Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: "Create", Object: fmt.Sprintf("https://source.example/n/%d", i), Mode: "reference", Public: true, Version: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := store.IncomingActivity{ID: "https://source.example/delete", Actor: "https://source.example/alice", Author: "https://source.example/alice", Object: "https://source.example/alice", Host: "source.example", Kind: "Delete", Mode: "reference"}
+	if err = s.Ingest(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixture.Close()
+	if _, err = fixture.Exec("CREATE TRIGGER reject_undo_fixture BEFORE INSERT ON messages WHEN NEW.kind='Undo' BEGIN SELECT RAISE(ABORT,'fixture expansion failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	q := &fakeQueue{calls: map[string]int{}}
+	if err = outboxCycle(ctx, s, q, q, 16, false); err != nil {
+		t.Fatal("maintenance error stopped normal outbox", err)
+	}
+	if len(q.calls) == 0 {
+		t.Fatal("normal enqueue was starved")
 	}
 }
