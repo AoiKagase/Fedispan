@@ -1,5 +1,74 @@
 # FediSpan 検証記録
 
+## 2026-12-11：外部通信プロキシ
+
+実装・設定・運用上の制限は[OUTBOUND-PROXY](OUTBOUND-PROXY.md)。
+最終ローカル集計とGoソース/依存/CI定義のSHA-256は
+[OUTBOUND-PROXY-RESULTS.json](OUTBOUND-PROXY-RESULTS.json)。
+過去レビューの結果と今回の結果を混同しない。SQLite v15・mkq v1.7.0を維持し、
+go.mod/go.sumに変更はない。実際の外部プロキシによるIP秘匿成功は主張しない。
+
+### 通常テスト
+
+WindowsとLinuxの`go test ./... -count=1`を実行。最終の使い捨てRedis込みLinux試験の
+pass/fail/skip件数は集計JSONを参照。専用HTTP/HTTPS CONNECT・SOCKS5とTLS配送先、
+IPv4/IPv6宛先指定、認証、TLS両層、HTTP/2、Keep-Alive、環境変数迂回禁止、
+SSRF/DNS固定、巨大/不正応答、全取得経路、署名/原本バイト不変を検証する。
+
+### raceテスト
+
+Linuxで`go test -race ./... -count=1 -json`を使い捨てRedisと共に実行。
+Windowsネイティブraceは既存CコンパイラのDLL再配置エラーで実行不能。
+Linuxの成功をWindowsネイティブ成功とは扱わない。
+
+### vet・format・依存整合性
+
+`gofmt -l .`の差分なし、`go vet ./...`、`go mod tidy -diff`、
+`go mod verify`を実行。SBOM/容量計測ツールのPython回帰も実行する。
+
+### 脆弱性検査
+
+既存Windowsのgovulncheckは旧Goで構築されていたため現行ソースを読めず、
+Windows再構築はモジュール取得先のDNS障害で失敗した。LinuxのGo 1.27.5で
+固定v1.10.0を再構築し、`govulncheck ./...`相当の到達可能性検査を実行する。
+今回の最終判定は集計JSONの結果に限定する。
+
+### 実Redis・410・Actor Delete・AddBulk
+
+一時ディレクトリでRedis 8.12.2の本体を構築し、loopbackの動的ポートへ永続化なしで
+起動。起動したPIDを照合してから接続し、試験終了時にそのプロセスだけを停止する。
+追加モジュールの構築は失敗したが、本体の実行と試験を別途確認した。
+`go test ./internal/mkqadapter -v -count=1`と全通常/raceで、既存の重複ID・stall・Drain・
+クラッシュ・Redis再起動/消失・AddBulk・Actor Delete/Cancel等を再実行する。
+テスト専用Redisを本番依存へ追加したものではない。
+
+実SQLite・worker・内側TLSを結合した追加試験では、CONNECT 410はpending/approvedを
+維持し、実Inbox POST 410はdead/leftへ移ることをLegacy/RFC9421署名検証付きで確認。
+通常の全410/Actor Delete/取消/世代回帰も全パッケージ試験に含む。
+
+### レビュー修正と取消試験
+
+独立レビュー後、SOCKS5の宛先到達不能/拒否を全体breakerから分離した。
+`client.Do`の取消がnet/httpのdial取消分離を越えて交渉へ伝わること、HTTPS二重TLSで
+内側ClientHello後にproxyが停止してもraw TCPを即時中断することをRED→GREENで確認。
+実並行通信で古い成功によるbreaker誤閉鎖、half-open複数化、復帰も検証した。
+独立再レビューで重大な追加問題なし。ソース読取レビューと実行結果は別の証拠とする。
+
+### CGO無効ビルド・配布候補・SBOM・CI
+
+Linux/FreeBSD amd64のCGO無効trimpathクロスビルドは成功。
+配布候補・SBOM生成とGitHub Actionsは、観測した結果を後段に追記する。
+実機実行・署名・正式Release・独立環境での再現性は別ゲート。
+
+### 性能と未検証
+
+ローカルWindowsで同じTLS配送先への接続再利用POSTを1秒ずつ計測した。
+直接0.125ms/85 allocs、HTTP CONNECT 0.175ms/108 allocs、
+HTTPS CONNECT 0.214ms/109 allocs（1リクエスト平均）。
+DNS・接続/TLS交渉を毎回行う外部通信、実際のネットワーク遅延やthroughputの測定ではない。
+外部proxyの配送元IP確認、実Squid、FreeBSD実機、長時間負荷・長期間障害復旧は未検証。
+既存の相互接続・所有権修復・公開可否等の未達ゲートも維持する。
+
 認証前の鍵取得先ごとの並列数・期限・再試行応答と、その残存制限は
 [KEY-FETCH-BUDGET.md](KEY-FETCH-BUDGET.md)。取得先の資源予算をActor権限へ流用しない。
 

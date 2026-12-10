@@ -1,5 +1,12 @@
 # 正式公開ゲート
 
+## 追加ゲート：外部通信プロキシ
+
+HTTP/HTTPS CONNECT・SOCKS5のローカルトンネル試験と、実プロキシでのIP秘匿は別の証拠。
+外部ネットワークでの配送元IP確認、Squidとの実接続、FreeBSD実機、長時間障害復旧と
+負荷試験は未検証。既存の未達事項を削除しない。設定と試験範囲は
+[OUTBOUND-PROXY](OUTBOUND-PROXY.md)、実行結果は[VALIDATION](VALIDATION.md)。
+
 判定日：2026-12-10。**未達。正式公開可能とは判定しない。**
 現行SQLiteはv15。実装と検証結果は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)、
 ソース指紋と通常試験は[REVIEW5-TEST-RESULTS.json](REVIEW5-TEST-RESULTS.json)、

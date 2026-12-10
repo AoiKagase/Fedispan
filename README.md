@@ -1,5 +1,15 @@
 # FediSpan
 
+## 外部通信プロキシ
+
+`outbound_proxy`でHTTP/HTTPS CONNECT・SOCKS5に対応。省略時は従来の直接接続、
+有効時の既定範囲は`all`。configの`username`/`password`、または
+`FEDISPAN_PROXY_USERNAME`/`FEDISPAN_PROXY_PASSWORD`の完全な組を指定する。
+環境変数を優先し、片方だけ・空値の環境変数・URL内認証は起動時に拒否する。
+プロキシ障害で直接接続へ切り替えない。`delivery`では取得通信からIPが露出し得る。
+設定・制限・運用手順は[OUTBOUND-PROXY](docs/OUTBOUND-PROXY.md)。
+外部プロキシでの実IP確認と実機検証は未検証であり、既存の公開ゲートは維持する。
+
 ## 現行：第5次レビュー修正＋Actor Delete段階処理（SQLite v15）
 
 Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検査順序、

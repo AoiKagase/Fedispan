@@ -34,6 +34,8 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
+	Proxy        federation.ProxySnapshot
+	ProxyWaiting int
 	PublicData
 	Base, Handle, CSRF, View, Error, Action, Argument, Generation        string
 	Admin, Login, Confirm, Enabled                                       bool
@@ -57,6 +59,7 @@ type page struct {
 	PendingSegments, QueuedSegments, LatencySegments                     []string
 }
 type server struct {
+	outbound *federation.OutboundClients
 	s        *store.Store
 	base     string
 	allowed  map[string]bool
@@ -68,8 +71,11 @@ type server struct {
 	cachedAt time.Time
 }
 
-func New(s *store.Store, base string, allowed map[string]bool, ready func(context.Context) error, hash string, fallback http.Handler) (http.Handler, error) {
+func New(s *store.Store, base string, allowed map[string]bool, ready func(context.Context) error, hash string, fallback http.Handler, options ...Option) (http.Handler, error) {
 	v := &server{s: s, base: base, allowed: allowed, ready: ready}
+	for _, option := range options {
+		option(v)
+	}
 	var err error
 	if hash != "" {
 		v.auth, err = NewAuth(base, hash)
@@ -361,6 +367,14 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		p.View = "overview"
 		fallthrough
 	case "overview":
+		if v.outbound != nil {
+			p.Proxy = v.outbound.Snapshot()
+			p.ProxyWaiting, err = v.proxyWaiting(ctx, p.Proxy)
+			if err != nil {
+				http.Error(w, "administration temporarily unavailable", 503)
+				return
+			}
+		}
 		p.Stats, err = v.s.Stats(ctx)
 		if err == nil {
 			p.Oldest, err = v.s.OldestOutstanding(ctx)
@@ -476,6 +490,14 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "metrics unavailable", 503)
 		return
 	}
+	waiting := 0
+	if v.outbound != nil {
+		waiting, err = v.proxyWaiting(ctx, v.outbound.Snapshot())
+		if err != nil {
+			http.Error(w, "metrics unavailable", 503)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	fmt.Fprintln(w, "# TYPE fedispan_deliveries gauge")
 	for _, state := range []string{"pending", "queued", "sent", "dead", "cancelled"} {
@@ -488,4 +510,8 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "fedispan_lifecycle_%s %d\n", name, count)
 	}
 	telemetry.Write(w)
+	if v.outbound != nil {
+		v.outbound.WriteMetrics(w)
+		fmt.Fprintf(w, "fedispan_proxy_waiting_deliveries %d\n", waiting)
+	}
 }

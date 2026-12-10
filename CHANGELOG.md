@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — outbound proxy
+
+- Add explicit HTTP/HTTPS CONNECT and SOCKS5 routing with all/delivery scopes.
+- Support config credentials and complete environment credential-pair precedence;
+  reject URL authentication and sanitize administrative diagnostics.
+- Pin tunnels to validated public IPs; retain destination TLS/signatures, disallow
+  direct fallback and separate proxy outages/CONNECT 410 from recipient lifecycle.
+- Add shared proxy breaker and authenticated monitoring. Real external IP privacy,
+  production proxy interoperability and FreeBSD runtime remain unverified.
+
 ## Unreleased
 
 SQLite v14 adds actor-scoped account deletion and permanent publication barriers,

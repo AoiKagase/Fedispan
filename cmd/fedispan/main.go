@@ -24,28 +24,30 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 )
 
 type Config struct {
-	DiskMinFreeMB          int      `json:"disk_min_free_mb"`
-	DiskWarnFreeMB         int      `json:"disk_warn_free_mb"`
-	DatabaseMaxMB          int      `json:"database_max_mb"`
-	BaseURL                string   `json:"base_url"`
-	Listen                 string   `json:"listen"`
-	DataDir                string   `json:"data_dir"`
-	RedisAddr              string   `json:"redis_addr"`
-	RedisPrefix            string   `json:"redis_prefix"`
-	Workers                int      `json:"workers"`
-	BatchSize              int      `json:"batch_size"`
-	AllowedHosts           []string `json:"allowed_hosts"`
-	AutoApprove            bool     `json:"auto_approve"`
-	TerminalRetentionDays  int      `json:"terminal_retention_days"`
-	ReceiptRetentionDays   int      `json:"receipt_retention_days"`
-	SignatureFormat        string   `json:"signature_format"`
-	OriginalRetentionHours int      `json:"original_retention_hours"`
+	OutboundProxy          federation.ProxyConfig `json:"outbound_proxy"`
+	DiskMinFreeMB          int                    `json:"disk_min_free_mb"`
+	DiskWarnFreeMB         int                    `json:"disk_warn_free_mb"`
+	DatabaseMaxMB          int                    `json:"database_max_mb"`
+	BaseURL                string                 `json:"base_url"`
+	Listen                 string                 `json:"listen"`
+	DataDir                string                 `json:"data_dir"`
+	RedisAddr              string                 `json:"redis_addr"`
+	RedisPrefix            string                 `json:"redis_prefix"`
+	Workers                int                    `json:"workers"`
+	BatchSize              int                    `json:"batch_size"`
+	AllowedHosts           []string               `json:"allowed_hosts"`
+	AutoApprove            bool                   `json:"auto_approve"`
+	TerminalRetentionDays  int                    `json:"terminal_retention_days"`
+	ReceiptRetentionDays   int                    `json:"receipt_retention_days"`
+	SignatureFormat        string                 `json:"signature_format"`
+	OriginalRetentionHours int                    `json:"original_retention_hours"`
 }
 
 func load(path string) (Config, error) {
@@ -63,6 +65,19 @@ func load(path string) (Config, error) {
 	var extra any
 	if dec.Decode(&extra) != io.EOF {
 		return c, fmt.Errorf("trailing config data")
+	}
+	if runtime.GOOS != "windows" && (c.OutboundProxy.Username != "" || c.OutboundProxy.Password != "") {
+		info, err := f.Stat()
+		if err != nil {
+			return c, fmt.Errorf("proxy credential configuration cannot be inspected")
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return c, fmt.Errorf("proxy credential configuration requires owner-only file permissions")
+		}
+	}
+	c.OutboundProxy, e = federation.ResolveProxyCredentials(c.OutboundProxy, os.LookupEnv)
+	if e != nil {
+		return c, e
 	}
 	c.BaseURL = strings.TrimSuffix(c.BaseURL, "/")
 	u, e := federation.URL(c.BaseURL)
@@ -327,9 +342,17 @@ func serve(c Config, s *store.Store, keyPath string) error {
 		allowed[h] = true
 	}
 	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
+	outbound, e := federation.NewOutboundClients(c.OutboundProxy)
+	if e != nil {
+		return e
+	}
+	defer outbound.CloseIdleConnections()
+	a.HTTP = outbound.Fetch
+	a.DeliveryHTTP = outbound.Delivery
+	a.Outbound = outbound
 	a.SignatureFormat = c.SignatureFormat
 	a.OriginalRetention = time.Duration(c.OriginalRetentionHours) * time.Hour
-	handler, e := webui.New(s, c.BaseURL, allowed, adapter.Ready, os.Getenv("FEDISPAN_ADMIN_PASSWORD_HASH"), a.Routes())
+	handler, e := webui.New(s, c.BaseURL, allowed, adapter.Ready, os.Getenv("FEDISPAN_ADMIN_PASSWORD_HASH"), a.Routes(), webui.WithOutboundProxy(outbound))
 	if e != nil {
 		return e
 	}

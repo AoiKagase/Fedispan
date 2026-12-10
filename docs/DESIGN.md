@@ -1,5 +1,16 @@
 # FediSpan 設計ノート
 
+## 明示的な外部通信プロキシ
+
+`federation.NewOutboundClients`で配送/取得クライアントを生成し、起動時に注入する。
+`all`では両方、`delivery`では配送のみをプロキシ化する。HTTP TransportのProxyはnilを
+維持し、DialContextで公開IP全件検証後に数値IP CONNECT/SOCKS5を行う。内側TLSは
+元のホスト名を使用し、外側HTTPSプロキシTLSとは独立に検証する。
+プロキシCircuit Breakerはプロセスで共有し、障害時30秒の待機と単一half-openを行う。
+プロキシ失敗はmkq Delayで待機し、宛先再試行回数/宛先Circuitへ加算しない。
+既存の配送期限・SQLite v15/世代/BeginAttempt/410/Actor Delete契約は維持する。
+詳細は[OUTBOUND-PROXY](OUTBOUND-PROXY.md)と承認済み設計書を参照。
+
 ## v14：現行契約
 
 Actor Deleteは認証済みactorとobjectの完全一致で処理し、検証済み所有Objectと

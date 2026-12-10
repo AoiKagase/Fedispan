@@ -62,6 +62,10 @@ func publicIP(a netip.Addr) bool {
 	return true
 }
 func NewHTTPClient() *http.Client {
+	return newHTTPClient(nil)
+}
+
+func newHTTPClient(dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
 	d := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	t := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConns: 128, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 8, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableCompression: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -91,5 +95,8 @@ func NewHTTPClient() *http.Client {
 			}
 			return nil, last
 		}}
+	if dial != nil {
+		t.DialContext = dial
+	}
 	return &http.Client{Transport: t, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

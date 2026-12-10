@@ -1,5 +1,16 @@
 # FediSpan implementation progress
 
+## Outbound proxy
+
+`internal/federation/proxy*.go` implements explicit HTTP/HTTPS CONNECT and SOCKS5,
+numeric-IP destination pinning, independent proxy TLS, bounded negotiation and a
+shared fail-closed breaker. `cmd/fedispan` resolves environment/config credential
+pairs and installs distinct fetch/delivery clients. `relay` delays proxy failures
+without classifying CONNECT status codes as destination responses. Authenticated
+web administration exposes sanitized state/counters and a SQLite policy-derived
+waiting gauge. No schema or queue payload changes. Operational constraints and
+unverified external compatibility are recorded in [OUTBOUND-PROXY](OUTBOUND-PROXY.md).
+
 ## Current: review 5 / SQLite v14
 
 Actor Delete, legacy ownership quarantine/read-only audit, pre-admission

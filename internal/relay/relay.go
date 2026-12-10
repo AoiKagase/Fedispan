@@ -28,6 +28,8 @@ type App struct {
 	Allowed           map[string]bool
 	AutoApprove       bool
 	HTTP              *http.Client
+	DeliveryHTTP      *http.Client
+	Outbound          *federation.OutboundClients
 	incoming          chan struct{}
 	incomingHosts     map[string]int
 	incomingActors    map[string]int
@@ -243,6 +245,11 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if e = federation.SignWithFormat(r, d.Body, a.keyID(), a.Key, time.Now(), a.SignatureFormat); e != nil {
 		return retry(e)
 	}
+	if a.Outbound != nil {
+		if delay := a.Outbound.ProxyDelay(); delay > 0 {
+			return jobqueue.Outcome{Delay: delay}
+		}
+	}
 	if delay := a.circuitDelay(host, time.Now()); delay > 0 {
 		return jobqueue.Outcome{Delay: delay}
 	}
@@ -253,10 +260,23 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if !allowed {
 		return terminal("cancelled", "delivery no longer eligible")
 	}
-	resp, e := a.HTTP.Do(r)
+	client := a.DeliveryHTTP
+	if client == nil {
+		client = a.HTTP
+	}
+	resp, e := client.Do(r)
 	if e != nil {
+		var proxyError *federation.ProxyError
+		if errors.As(e, &proxyError) {
+			a.mu.Lock()
+			if c := a.circuits[host]; c != nil {
+				c.probe = false
+			}
+			a.mu.Unlock()
+			return jobqueue.Outcome{Delay: 30 * time.Second}
+		}
 		a.circuitResult(host, ctx.Err() == nil, time.Now())
-		return retry(fmt.Errorf("delivery network error"))
+		return retry(fmt.Errorf("delivery %s error", federation.DestinationFailureCategory(e)))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))

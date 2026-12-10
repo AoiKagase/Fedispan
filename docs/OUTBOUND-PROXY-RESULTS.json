@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-11",
+  "source_sha256": "18f1a34b0b9a4e2e850cadb63a6e9855f19569fef3f5eeec360458778da911e9",
+  "source_scope": "Go files, go.mod, go.sum and validation workflow; filename plus NUL plus content plus NUL, sorted",
+  "go_version": "go version go1.27.5 linux/amd64",
+  "redis_version": "8.12.2",
+  "checks": {
+    "gofmt": "PASS",
+    "go_vet": "PASS",
+    "go_mod_tidy_diff": "PASS",
+    "go_mod_verify": "PASS",
+    "release_tool_python_tests": "PASS",
+    "mkqadapter_verbose_disposable_redis": "PASS",
+    "unit_with_disposable_redis": {
+      "pass": 505,
+      "fail": 0,
+      "skip": 0
+    },
+    "race_with_disposable_redis": {
+      "pass": 505,
+      "fail": 0,
+      "skip": 0
+    },
+    "govulncheck_v1.10.0": "PASS"
+  },
+  "local_pooled_request_benchmark_ms": {
+    "direct": 0.125378,
+    "http_connect": 0.175372,
+    "https_connect": 0.214353
+  },
+  "limitations": [
+    "Windows native race blocked by existing compiler DLL failure; Linux race is separate evidence.",
+    "External egress IP verification, production Squid, FreeBSD runtime and prolonged load remain unverified.",
+    "GitHub Actions and candidate/SBOM results are recorded separately after observed completion."
+  ]
+}

@@ -1,5 +1,20 @@
 # Security reporting
 
+## Outbound proxy privacy
+
+Explicit proxies never fall back to direct federation connections. Destination DNS
+is resolved locally, all answers must pass the existing public-IP policy, and the
+proxy receives a numeric destination. Ambient proxy variables have no effect.
+HTTPS proxy TLS and destination TLS are verified independently. Proxy CONNECT
+errors cannot trigger Inbox 410 departure. Authentication can come from runtime
+config or a complete environment pair; environment takes precedence. URL userinfo
+is rejected. Keep secret-bearing runtime config outside source control, owner-only
+on Unix, and outside backups/artifacts. Proxy endpoints and credentials are never
+administrative output or metric labels. Use HTTPS or a protected VPN for secrets.
+The proxy operator still sees the origin address. Local DNS, ingress and public
+records can disclose it separately. Use a firewall allowlist for defense in depth;
+see [OUTBOUND-PROXY](docs/OUTBOUND-PROXY.md). External egress privacy is unverified.
+
 FediSpan is pre-release software. No production-readiness claim is made.
 Known release blockers and validation limits are in docs/RELEASE-GATES.md.
 
