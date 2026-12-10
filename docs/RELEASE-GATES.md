@@ -1,7 +1,7 @@
 # 正式公開ゲート
 
 判定日：2026-12-10。**未達。正式公開可能とは判定しない。**
-現行SQLiteはv14。実装と検証結果は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)、
+現行SQLiteはv15。実装と検証結果は[REVIEW5-REPORT.md](REVIEW5-REPORT.md)、
 ソース指紋と通常試験は[REVIEW5-TEST-RESULTS.json](REVIEW5-TEST-RESULTS.json)、
 Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)。
 第4次までの結果は履歴として保全する。
@@ -20,7 +20,7 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 | 削除後のActor鍵取得不能・鍵rotation/失効 | 互換性制限・追加方式は未対応 | 現在は取得不能を拒否する。期限/失効/リプレイ範囲を定義した独立試験が必要 |
 | 認証前の低速鍵取得・制御予約枠 | 取得先ホスト2並列/8秒を実装。制御専用枠は未対応 | KEY-FETCH-BUDGET.md参照。低速本文・複数許可ホストによる全体8枠占有は残る |
 | HTTP E2E・大量参照Undo・長期容量 | 未検証。100万件合成取消/RSSは計測済み | CANCELLATION-PERFORMANCE.md参照。実HTTPと長時間傾向を別途確認する |
-| 大量Actor Deleteの受信予算 | 未達。100万件の取消単体で25.159秒 | 永続遮断・世代CAS・410原子性を維持した分割/再開設計が必要 |
+| 大量Actor Deleteの受信予算 | 部分検証。v15の100万原本/参照のSQLite受付は1.359/16.570ms、後続整理694.074/913.446秒 | 承認済み段階処理と回復試験は実装済み。全HTTP・通常Outbox周期・p95/p99・長時間負荷は未測定。詳細は[段階処理](ACTOR-DELETE-STAGING.md) |
 
 旧誤所有権の検出では、正規HTTPS取得の著者と旧DB著者の不一致を
 修復候補とする。自動書換え・自動再配送・旧制御通知の転用は禁止する。
@@ -60,3 +60,7 @@ Linux race/実Redisは[REVIEW5-LINUX-RESULTS.json](REVIEW5-LINUX-RESULTS.json)�
 正式Releaseと本番展開には所有者の明示指示が必要。
 DB更新前は停止バックアップを取得する。v14 DBを旧バイナリへ直接戻さず、
 旧版へ戻す場合は停止中に旧バックアップを別領域へ復元して検証する。
+
+## v15のローカル追加検証
+
+[レビュー報告](ACTOR-DELETE-STAGING-REVIEW.md)と[100万件実測](ACTOR-DELETE-STAGING-RESULTS.json)を参照。Linuxの使い捨てRedisを含むunit/race各417成功・skip0、コードコミットのCI4件成功。Linux/FreeBSD候補のCGO無効ビルド、再ビルドbyte一致、SBOM公式schema・実行時依存・7チェックサムを確認した。実サーバー連合、FreeBSD実機、配布の所有者/ライセンス、長期負荷、独立再現性をこの証拠で代替しない。

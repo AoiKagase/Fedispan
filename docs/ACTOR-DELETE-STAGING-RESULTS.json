@@ -1,0 +1,36 @@
+{
+  "revision": "f3bfcfe7b00b58a1146abbbab0c44c435ec94ff7",
+  "sourceCleanBeforeMeasurement": true,
+  "goSourcesSHA256": "788467c4502ff1bd73a801dbc690954d3f28ac7b53a62df1c7c43a5ec2f381b5",
+  "goSourcesUnchanged": true,
+  "goVersion": "1.27.5",
+  "target": "linux/amd64",
+  "iterationsPerCase": 1,
+  "rowsPerCase": 1000000,
+  "referenceSnapshotCandidates": 1024,
+  "scope": "synthetic Store.Ingest acceptance and complete SQLite maintenance; excludes HTTP/authentication and remote effects",
+  "originalFixtureBodyBytes": 2,
+  "referenceFixture": "locally generated Announce references; forwarding enrollment retired; unrelated ownership preserved",
+  "publicDeleteFixture": "minimal synthetic original with fixture signature; no cryptographic interoperability claim",
+  "benchmarkResults": {
+    "original": {
+      "ns/op": 1371629.0,
+      "acceptance_ms": 1.359,
+      "batches": 46881.0,
+      "cleanup_ms": 694074.0,
+      "B/op": 18552.0,
+      "allocs/op": 413.0
+    },
+    "reference": {
+      "ns/op": 16575521.0,
+      "acceptance_ms": 16.57,
+      "batches": 54709.0,
+      "cleanup_ms": 913446.0,
+      "B/op": 1896424.0,
+      "allocs/op": 33109.0
+    }
+  },
+  "wallSecondsIncludingFixtureAndBuild": 1744.007,
+  "childPeakRSSKiBIncludingFixtureAndBuild": 815672,
+  "ownedTemporaryDataCleaned": true
+}

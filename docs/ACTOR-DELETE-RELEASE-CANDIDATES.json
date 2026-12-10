@@ -1,0 +1,26 @@
+{
+  "revision": "f3bfcfe7b00b58a1146abbbab0c44c435ec94ff7",
+  "artifactDirectory": "dist/release-actor-delete-v15",
+  "checksumFilesVerified": 7,
+  "sameEnvironmentRepeatedBuilds": "byte-identical for both targets",
+  "officialSchemaSource": "https://github.com/CycloneDX/specification/blob/master/schema/bom-1.6.schema.json",
+  "targets": [
+    {
+      "target": "linux/amd64",
+      "components": 22,
+      "embeddedGoDependencies": 21,
+      "binaryDependenciesCovered": true,
+      "cycloneDX16OfficialSchemaValid": true
+    },
+    {
+      "target": "freebsd/amd64",
+      "components": 24,
+      "embeddedGoDependencies": 23,
+      "binaryDependenciesCovered": true,
+      "cycloneDX16OfficialSchemaValid": true
+    }
+  ],
+  "unsigned": true,
+  "publicationApproved": false,
+  "limitation": "same-environment repeat; no independent reproducibility, legal distribution approval or FreeBSD runtime claim"
+}

@@ -1,6 +1,6 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v14
+## Current contract: SQLite v15
 
 Authenticated self-Delete records a permanent actor barrier, withdraws verified
 owned Objects and the actor's own boosts, and preserves unrelated authors and

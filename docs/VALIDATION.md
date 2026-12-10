@@ -431,3 +431,5 @@ Pythonの生成物検査回帰と、Linux/FreeBSD amd64の未署名候補・二�
 ## Actor Delete段階処理の検証（v15）
 
 承認済みの契約により、Actor Deleteだけはreceipt・恒久遮断・対象世代と宛先を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行は後続のbounded Txで展開する。通常Activityの202条件とHTTP410の原子性は維持する。詳細は[段階処理の契約と制限](ACTOR-DELETE-STAGING.md)を参照。実測・レビューが完了するまでは公開前ゲートを達成済みとしない。
+
+追加証拠：[v15レビュー報告](ACTOR-DELETE-STAGING-REVIEW.md)、[100万件の受付/整理](ACTOR-DELETE-STAGING-RESULTS.json)、[Linux/FreeBSD候補](ACTOR-DELETE-RELEASE-CANDIDATES.json)。Linux全unit/race各417成功・skip0。性能値は保守APIの連続実行であり、全HTTP、通常Outbox周期、遠隔反映の実測ではない。

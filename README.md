@@ -1,6 +1,6 @@
 # FediSpan
 
-## 現行：第5次レビュー修正（SQLite v14）
+## 現行：第5次レビュー修正＋Actor Delete段階処理（SQLite v15）
 
 Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検査順序、
 非公開化Updateの最小認可解析を追加・修正しました。Outboxは期限切れ後の
@@ -199,3 +199,5 @@ Unixではデータディレクトリを所有者だけがアクセスできる�
 ## Actor Deleteの段階処理（v15）
 
 承認済みの契約により、Actor Deleteだけはreceipt・恒久遮断・対象世代と宛先を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行は後続のbounded Txで展開する。通常Activityの202条件とHTTP410の原子性は維持する。詳細は[段階処理の契約と制限](docs/ACTOR-DELETE-STAGING.md)を参照。実測・レビューが完了するまでは公開前ゲートを達成済みとしない。
+
+ローカル検証：Linux実Redisのunit/race各417成功・skip0、CI4件成功。100万件合成のSQLite受付は原本1.359ms/参照16.570ms、後続整理は保守API連続実行で694.074秒/913.446秒。各1回で全HTTP・通常OutboxのSLOではない。[公開前検証報告](docs/ACTOR-DELETE-STAGING-REVIEW.md)を参照。
