@@ -44,6 +44,10 @@ func TestReview9DeferredUndoCapacityAndSnapshot(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM membership_cancellations WHERE completed<>0").Scan(&complete); err != nil || complete != 0 {
 		t.Fatal("unfinished notifications reported complete", complete, err)
 	}
+	events, err := s.MembershipEvents(ctx)
+	if err != nil || len(events) == 0 || events[0].Completed {
+		t.Fatal("administration completed while deferred Undo remains", err)
+	}
 	path := filepath.Join(t.TempDir(), "undo-snapshot.db")
 	if err := s.Snapshot(ctx, path); err != nil {
 		t.Fatal(err)

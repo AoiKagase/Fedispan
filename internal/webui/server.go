@@ -98,6 +98,11 @@ func New(s *store.Store, base string, allowed map[string]bool, ready func(contex
 			return "?"
 		}
 		return strings.ToUpper(string(r[0]))
+	}, "directiveTime": func(n int64) string {
+		if n == 0 {
+			return "なし"
+		}
+		return time.Unix(n, 0).UTC().Format("2006-01-02 15:04:05 UTC")
 	}, "timestamp": func(n int64) string { return time.Unix(n, 0).UTC().Format("15:04") }, "inc": func(n int) int { return n + 1 }}).ParseFS(assets, "assets/*.html")
 	if err != nil {
 		return nil, err

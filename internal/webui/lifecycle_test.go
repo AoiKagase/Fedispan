@@ -52,6 +52,19 @@ func TestLifecycleOverviewAndMetricsRequireAuthentication(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), tc.expected) {
 			t.Fatalf("%s lacks aggregate: %d", tc.path, w.Code)
 		}
+		if tc.path == "/admin" {
+			for _, expected := range []string{"最古の未完了指示", "最大連続失敗", "投入枠", "未展開Undo", "なし"} {
+				if !strings.Contains(w.Body.String(), expected) {
+					t.Fatalf("admin missing %s", expected)
+				}
+			}
+		} else {
+			for _, key := range []string{"membership_cancellation_oldest_created", "membership_cancellation_failures_max", "actor_cancellation_oldest_created", "actor_cancellation_failures_max", "enqueue_window_stale"} {
+				if !strings.Contains(w.Body.String(), "fedispan_lifecycle_"+key+" 0") {
+					t.Fatalf("metrics missing %s", key)
+				}
+			}
+		}
 		if strings.Contains(w.Body.String(), "proofValue") || strings.Contains(w.Body.String(), "publicKeyPem") {
 			t.Fatal("signature material exposed")
 		}
