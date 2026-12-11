@@ -162,4 +162,17 @@ GitHubは[run 48721565546](https://github.com/AoiKagase/Fedispan/actions/runs/48
 
 未達: 複数解除/Actor Delete/通常配送とRedis・proxy停止・SQLite FULL・長期GC pinを組み合わせた全条件の規模別HTTP性能matrixは未実施。個別fault回帰と合成Runner測定をその代用にしない。六実装相互接続、独立署名fixture、外部proxyの実IP秘匿、FreeBSD実機、Valkey、長時間障害/継続流入、既存の鍵/所有権/安全性台帳/GC課題は公開ゲートとして残す。
 
-配布候補は次のclean commitを入力に、Linux/FreeBSD amd64・CGO無効の反復ビルド、SBOM・検出ライセンス一覧・LICENSE・checksumを生成して検証する。署名・タグ・公開承認とは区別する。
+### 未署名配布候補
+
+clean入力`bb1da9afec873ecd7aef5aae0d6fca4d95b6a934`からLinux/FreeBSD amd64・CGO無効で生成し、両OSの反復ビルド一致、CycloneDX SBOM、検出ライセンス一覧、製品LICENSE、全checksumを検証した。候補はソース管理外の専用領域に保持する。manifestの`source_dirty=false`・`release_approved=false`を確認し、この記録の追記は文書だけである。
+
+初回は生成自体が成功したが`source_dirty=true`によりclean条件で失敗した。WSLの既定Git設定はCRLFの4ファイルを差分と認識したためで、行末を除いた差分は0だった。Windowsと同じ`core.autocrlf=input`を生成プロセスにだけ設定し、同じソースから再生成した。既存ファイルの改行やGitの永続設定を変更していない。初回411.134秒、再生成299.920秒。再生成前後の入力fingerprintと両バイナリhashは一致した。
+
+| 対象 | SHA-256 | SBOM依存component数 |
+| --- | --- | ---: |
+| Linux amd64 | `843053d29710f6c3aa50ef4cf7101a776064c6d0280cd32cb41d477815076685` | 22 |
+| FreeBSD amd64 | `6e22a937896b43d7d735b2cc71fc1049e35813f05677ef19e4a5d0243719a92d` | 24 |
+
+入力fingerprint: `46ff1b19a443245adf2647639d4e405ffa179837d5f83ef13bd6fdf7e51cf3bd`。最終manifest SHA-256: `670e6736772e2bdffa4c2acb1db952420a08d93dca15746ab22a0a76972cc1b0`。同一環境の反復一致であり、独立再現ビルド・第三者ライセンス条件の審査完了・署名・タグ・公開承認とは区別する。
+
+変更した文書のローカル参照、差分空白、追加内容のローカルパス/秘密値パターンを検査した。READMEは導入情報だけの71行を維持し、整備後の追記は0。第9次の新規文書は本書1本のみ。試験用RedisはPIDを照合して当該プロセスだけ停止した。正式公開・公開リレー運用は引き続き別々に保留し、push・Release・タグ・本番展開・上流投稿は行っていない。

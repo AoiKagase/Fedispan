@@ -4,7 +4,7 @@
 
 現行仕様はSQLite v19・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
 
-第9次の作業中結果・RED/GREEN・残存事項は[REVIEW9-REPORT](REVIEW9-REPORT.md)へ集約します。投入窓と配送期限保守は一体で検証し、第8次の571成功・失敗0・skip6は過去証拠として保全します。
+第9次の結果・RED/GREEN・残存事項は[REVIEW9-REPORT](REVIEW9-REPORT.md)へ集約します。投入窓と配送期限保守を一体で検証し、Linux実Redisの通常/race各627成功・失敗0・skip9、未署名のLinux/FreeBSD候補・SBOM/checksum検証を記録しました。第8次の571成功・失敗0・skip6は過去証拠として保全します。
 
 第8次の[報告](REVIEW8-REPORT.md)、[試験JSON](REVIEW8-TEST-RESULTS.json)、[性能JSON](REVIEW8-PERFORMANCE.json)、[状態JSON](REVIEW8-GATES.json)、[独立レビュー](REVIEW8-INDEPENDENT-REVIEW.md)を追加しました。第7次の通常/race各549成功・skip1は過去証拠として変更しません。新規のmkq単独fault probeとFediSpan統合/SQLite試験を区別します。APIの所属制約、Marker失敗時の公開仕様内30秒待機を上流バグと断定しません。
 
