@@ -37,6 +37,7 @@ func TestReviewV8SuppressedCreateCanBeReplayedAfterMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dropReview9FixtureSchema(t, s)
 	// The fixture below constructs a pre-v15 schema, including its trigger set.
 	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count; DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; DROP INDEX messages_member_enrollment"); err != nil {
 		t.Fatal(err)

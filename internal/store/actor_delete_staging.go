@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"example.com/fedispan/internal/jobqueue"
 	"fmt"
@@ -292,13 +291,28 @@ ORDER BY CASE WHEN (SELECT coalesce(max(touched),0) FROM actor_cancellations)%2=
 			return e
 		}
 		selected = c.id
-		if c.phase == "messages" {
+		if c.phase == "undo_wait" {
+			var pending bool
+			c.memberCursor, pending, e = s.advanceDeferredUndoTx(ctx, t, "actor", c.id, c.memberCursor)
+			if e == nil && !pending {
+				c.phase = "done"
+			}
+		} else if c.phase == "messages" {
 			e = s.expandActorReferenceBatch(ctx, t, &c, limit)
 		} else {
 			e = s.advanceActorRows(ctx, t, &c, limit)
 		}
 		if e != nil {
 			return e
+		}
+		if c.phase == "done" {
+			pending, err := deferredUndoPending(ctx, t, "actor", c.id)
+			if err != nil {
+				return err
+			}
+			if pending {
+				c.phase, c.memberCursor = "undo_wait", ""
+			}
 		}
 		_, e = t.ExecContext(ctx, "UPDATE actor_cancellations SET phase=?,cursor=?,member_cursor=?,retry_after=0,failures=0,touched=(SELECT coalesce(max(touched),0)+1 FROM actor_cancellations),completed=CASE WHEN ?='done' THEN unixepoch() ELSE 0 END WHERE id=?", c.phase, c.cursor, c.memberCursor, c.phase, c.id)
 		return e
@@ -371,19 +385,10 @@ func (s *Store) expandActorReferenceUnit(ctx context.Context, t *sql.Tx, c *acto
 	if err != nil {
 		return err
 	}
-	undo := s.base + "/activities/" + Hash("undo", id)
 	for _, m := range ms {
-		{
-			b, e := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": undo, "type": "Undo", "actor": s.base + "/actor", "object": json.RawMessage(body), "to": []string{"https://www.w3.org/ns/activitystreams#Public"}})
-			if e != nil {
-				return e
-			}
-			if _, err = t.ExecContext(ctx, "INSERT OR IGNORE INTO messages(id,kind,body,object_ref,created) VALUES(?,'Undo',?,?,?)", undo, b, object, now()); err != nil {
-				return err
-			}
-			if err = insertFrozenActorDelivery(ctx, t, undo, m); err != nil {
-				return err
-			}
+		advanced, err := s.queueReferenceUndoTx(ctx, t, "actor", c.id, id, m)
+		if err != nil || !advanced {
+			return err
 		}
 		c.memberCursor = m.Actor
 	}

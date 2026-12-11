@@ -26,12 +26,15 @@ func retentionCycle(ctx context.Context, s *store.Store, terminalDays, receiptDa
 }
 
 func localMaintenanceCycle(ctx context.Context, s *store.Store) error {
+	capacityCtx, capacityCancel := context.WithTimeout(ctx, 2*time.Second)
+	capacityErr := s.RecountCapacity(capacityCtx)
+	capacityCancel()
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	start := time.Now()
-	var first error
+	var first error = capacityErr
 	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
 		if err := s.AdvanceActorDeletions(c, 128); err != nil {
-			first = err
+			first = errors.Join(first, err)
 			break
 		}
 	}

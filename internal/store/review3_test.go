@@ -379,6 +379,7 @@ func TestReview3V9MigrationPreservesVersionBarrier(t *testing.T) {
 			if _, err = s.db.Exec("UPDATE deliveries SET state=? WHERE message_id=(SELECT id FROM messages WHERE source_activity=?)", state, u.ID); err != nil {
 				t.Fatal(err)
 			}
+			dropReview9FixtureSchema(t, s)
 			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX IF EXISTS objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; DROP TRIGGER IF EXISTS actor_cancellation_count; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events; PRAGMA user_version=9;`); err != nil {
 				t.Fatal(err)
 			}
@@ -492,6 +493,7 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 
 func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	if _, err := s.db.Exec("DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; DROP INDEX messages_member_enrollment"); err != nil {
 		t.Fatal(err)
 	}

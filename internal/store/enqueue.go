@@ -36,6 +36,8 @@ func (s *Store) DeferEnqueue(ctx context.Context, j jobqueue.Job, cause error) e
 
 func (s *Store) EnqueueUncertain(ctx context.Context, j jobqueue.Job) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM enqueue_retries WHERE delivery_id=? AND generation=?", j.DeliveryID, j.Generation).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM enqueue_retries WHERE delivery_id=? AND generation=? AND error_class<>'window_full') +
+ (SELECT count(*) FROM enqueue_reservations WHERE delivery_id=? AND generation=? AND state='held')`, j.DeliveryID, j.Generation, j.DeliveryID, j.Generation).Scan(&n)
 	return n > 0, err
 }

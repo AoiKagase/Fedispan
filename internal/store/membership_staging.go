@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -125,7 +126,7 @@ func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			next, done, err := s.membershipReferenceUndoTx(ctx, t, id, recipientCursor)
+			next, done, err := s.membershipReferenceUndoTx(ctx, t, strconv.FormatInt(event, 10), id, recipientCursor)
 			if err != nil {
 				return err
 			}
@@ -161,8 +162,26 @@ func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 			if count < 128 {
 				phase, end = "done", 0
 			}
+		case "undo_wait":
+			var pending bool
+			recipientCursor, pending, err = s.advanceDeferredUndoTx(ctx, t, "membership", strconv.FormatInt(event, 10), recipientCursor)
+			if err != nil {
+				return err
+			}
+			if !pending {
+				phase, end = "done", 0
+			}
 		default:
 			return ErrConflict
+		}
+		if phase == "done" {
+			pending, err := deferredUndoPending(ctx, t, "membership", strconv.FormatInt(event, 10))
+			if err != nil {
+				return err
+			}
+			if pending {
+				phase, recipientCursor = "undo_wait", ""
+			}
 		}
 		_, err = t.ExecContext(ctx, `UPDATE membership_cancellations SET phase=?,cursor=?,recipient_cursor=?,retry_after=0,failures=0,touched=(SELECT coalesce(max(touched),0)+1 FROM membership_cancellations),completed=CASE WHEN ?='done' THEN unixepoch() ELSE 0 END WHERE event_id=?`, phase, end, recipientCursor, phase, event)
 		return err
@@ -175,15 +194,24 @@ func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 	return err
 }
 
-func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, id, after string) (string, bool, error) {
-	var body []byte
-	var object string
-	err := t.QueryRowContext(ctx, "SELECT body,object_ref FROM messages WHERE id=? AND mode='reference' AND kind='Announce'", id).Scan(&body, &object)
+func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, task, id, after string) (string, bool, error) {
+	var reference bool
+	err := t.QueryRowContext(ctx, "SELECT mode='reference' AND kind='Announce' FROM messages WHERE id=?", id).Scan(&reference)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", true, nil
 	}
 	if err != nil {
 		return "", false, err
+	}
+	if !reference {
+		return "", true, nil
+	}
+	var body []byte
+	if err := t.QueryRowContext(ctx, "SELECT body FROM messages WHERE id=?", id).Scan(&body); err != nil {
+		return "", false, err
+	}
+	if !json.Valid(body) {
+		return "", false, ErrConflict
 	}
 	// Freeze eligibility to the historical recipient tuple. A rejoined actor
 	// with a new Follow/Inbox must not inherit this old notification.
@@ -205,21 +233,12 @@ func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, id, af
 	if err != nil {
 		return "", false, err
 	}
-	undo := s.base + "/activities/" + Hash("undo", id)
-	encoded, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": undo, "type": "Undo", "actor": s.base + "/actor", "object": json.RawMessage(body), "to": []string{"https://www.w3.org/ns/activitystreams#Public"}})
-	if err != nil {
-		return "", false, err
-	}
-	if _, err = t.ExecContext(ctx, "INSERT OR IGNORE INTO messages(id,kind,body,object_ref,created) VALUES(?,'Undo',?,?,?)", undo, encoded, object, now()); err != nil {
-		return "", false, err
-	}
 	for _, m := range recipients {
-		if _, err = t.ExecContext(ctx, "INSERT OR IGNORE INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated) VALUES(?,?,?,?,?,?,?)", Hash(undo, m.Actor, m.FollowID), undo, m.Actor, m.FollowID, m.Inbox, now(), now()); err != nil {
-			return "", false, err
+		advanced, err := s.queueReferenceUndoTx(ctx, t, "membership", task, id, m)
+		if err != nil || !advanced {
+			return after, false, err
 		}
-	}
-	if len(recipients) > 0 {
-		after = recipients[len(recipients)-1].Actor
+		after = m.Actor
 	}
 	return after, len(recipients) < 128, nil
 }

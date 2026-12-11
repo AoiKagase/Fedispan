@@ -42,7 +42,10 @@ func (s *Store) BeginAttempt(ctx context.Context, j jobqueue.Job) (bool, error) 
 		if err != nil || !allowed {
 			return err
 		}
-		return recordVersion(ctx, t, j, false)
+		if err := recordVersion(ctx, t, j, false); err != nil {
+			return err
+		}
+		return releaseEnqueueTx(ctx, t, j, "attempt")
 	})
 	return allowed, err
 }

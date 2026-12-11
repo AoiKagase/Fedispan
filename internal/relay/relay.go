@@ -14,6 +14,7 @@ import (
 	"example.com/fedispan/internal/version"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -168,9 +169,24 @@ func (a *App) release(host string) {
 		delete(a.busy, host)
 	}
 }
-func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
+func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome) {
 	start := time.Now()
 	defer func() { telemetry.DeliveryDuration.Observe(time.Since(start)) }()
+	defer func() {
+		kind, delay := "", out.Delay
+		if out.Delay > 0 {
+			kind = "delay"
+		} else if out.Err != nil && !out.Permanent {
+			kind, delay = "retry", out.RetryAfter
+		}
+		if kind != "" {
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			if err := a.Store.ObserveEnqueueWait(c, j, kind, delay); err != nil {
+				slog.Warn("delivery wait observation unavailable")
+			}
+		}
+	}()
 	retry := func(e error) jobqueue.Outcome { return jobqueue.Outcome{Err: e} }
 	d, e := a.Store.Delivery(ctx, j)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -185,6 +201,9 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if d.ObjectRef != "" {
 		lineage := store.Hash(d.ObjectRef, d.Recipient)
 		if !a.acquireLineage(lineage) {
+			if err := a.Store.ReleaseEnqueue(ctx, j, "lineage"); err != nil {
+				return retry(err)
+			}
 			return jobqueue.Outcome{Delay: time.Second}
 		}
 		defer a.releaseLineage(lineage)
@@ -237,6 +256,9 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 		return retry(e)
 	}
 	if waiting {
+		if err := a.Store.ReleaseEnqueue(ctx, j, "ordering"); err != nil {
+			return retry(err)
+		}
 		return jobqueue.Outcome{Delay: time.Second}
 	}
 	r, e := http.NewRequestWithContext(ctx, "POST", d.Inbox, bytes.NewReader(d.Body))

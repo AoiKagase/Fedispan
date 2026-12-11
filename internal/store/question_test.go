@@ -296,6 +296,7 @@ func TestQuestionCannotBecomeNote(t *testing.T) {
 
 func TestQuestionV13MigrationPreservesExistingNoteDelivery(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	ctx := context.Background()
 	note := incoming("v13-note", "Create")
 	if err := s.Ingest(ctx, note); err != nil {

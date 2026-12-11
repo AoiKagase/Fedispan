@@ -67,6 +67,7 @@ func TestOriginalCleanupScheduleTracksRetryAndExpiry(t *testing.T) {
 func TestV16NotificationMigrationAndSnapshotRestore(t *testing.T) {
 	s, d := stagedOriginalDelete(t)
 	drainActorDeletions(t, s)
+	dropReview9FixtureSchema(t, s)
 	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_result_insert; DROP TRIGGER actor_notification_result_state; DROP TABLE actor_notification_results; DROP INDEX messages_original_expiry; PRAGMA user_version=16;`); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +103,7 @@ func TestV16NotificationMigrationAndSnapshotRestore(t *testing.T) {
 
 func TestV16CheckedRecipientPreservesUnknownResult(t *testing.T) {
 	s, d := stagedOriginalDelete(t)
+	dropReview9FixtureSchema(t, s)
 	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_result_insert; DROP TRIGGER actor_notification_result_state; DROP TABLE actor_notification_results;
  UPDATE actor_cancellation_members SET notification_checked=1 WHERE actor='https://destination.example/actor'; PRAGMA user_version=16;`); err != nil {
 		t.Fatal(err)

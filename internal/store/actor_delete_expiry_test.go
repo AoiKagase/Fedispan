@@ -143,6 +143,7 @@ func TestActorDeleteNotificationDeliveryStatesSurviveGC(t *testing.T) {
 func TestActorDeleteNotificationV15Migration(t *testing.T) {
 	s, d := stagedOriginalDelete(t)
 	drainActorDeletions(t, s)
+	dropReview9FixtureSchema(t, s)
 	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_insert; DROP TRIGGER actor_notification_state;
 ALTER TABLE actor_cancellation_members DROP COLUMN notification_checked;
 ALTER TABLE actor_cancellations DROP COLUMN expired_recipients;

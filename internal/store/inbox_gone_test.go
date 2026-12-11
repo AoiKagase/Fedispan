@@ -94,6 +94,7 @@ func TestInboxGoneLifecycleScopeAndRestore(t *testing.T) {
 
 func TestInboxGoneMigrationV10(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	ctx := context.Background()
 	path := s.path
 	if _, err := s.db.Exec("DROP TABLE membership_events; PRAGMA user_version=10"); err != nil {

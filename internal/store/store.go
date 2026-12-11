@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -31,7 +32,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 18
+const SchemaVersion = 19
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -42,12 +43,21 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
-	batchSequence atomic.Uint64
-	storageLimits StorageLimits
-	diskFree      func(string) (uint64, error)
-	db            *sql.DB
-	base          string
-	path          string
+	capacityMu           sync.Mutex
+	ordinaryCapacity     int
+	undoCapacity         int
+	deferredCapacity     int
+	undoByActor          map[string]int
+	undoLimit            int
+	undoDestinationLimit int
+	windows              atomic.Bool
+	outboxWake           chan struct{}
+	batchSequence        atomic.Uint64
+	storageLimits        StorageLimits
+	diskFree             func(string) (uint64, error)
+	db                   *sql.DB
+	base                 string
+	path                 string
 }
 type Member struct{ Actor, Host, Inbox, FollowID, Target, State string }
 type Delivery struct {
@@ -340,6 +350,12 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 18 {
+		if e = migrateReview9(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -353,7 +369,12 @@ PRAGMA user_version=7;`)
 		db.Close()
 		return nil, fmt.Errorf("base_url differs from initialized identity")
 	}
-	return &Store{db: db, base: base, path: absolute, storageLimits: defaultStorageLimits(), diskFree: diskFreeBytes}, nil
+	s := &Store{db: db, base: base, path: absolute, storageLimits: defaultStorageLimits(), diskFree: diskFreeBytes, outboxWake: make(chan struct{}, 1)}
+	if e = s.RecountCapacity(ctx); e != nil {
+		db.Close()
+		return nil, e
+	}
+	return s, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
@@ -365,7 +386,10 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 	if e = f(t); e != nil {
 		return e
 	}
-	return t.Commit()
+	if e = t.Commit(); e == nil && ctx.Value(quietOutboxKey{}) != true {
+		s.wakeOutbox()
+	}
+	return e
 }
 func receipt(ctx context.Context, t *sql.Tx, id, actor, kind string) (bool, error) {
 	r, e := t.ExecContext(ctx, "INSERT INTO receipts VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", id, actor, kind, now())
@@ -390,7 +414,7 @@ func receipt(ctx context.Context, t *sql.Tx, id, actor, kind string) (bool, erro
 }
 func capacity(ctx context.Context, t *sql.Tx, n int) error {
 	var count int
-	if e := t.QueryRowContext(ctx, "SELECT count(*) FROM deliveries WHERE state IN ('pending','queued')").Scan(&count); e != nil {
+	if e := t.QueryRowContext(ctx, "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.state IN ('pending','queued') AND m.kind<>'Undo'").Scan(&count); e != nil {
 		return e
 	}
 	if count+n > MaxOutstanding {
@@ -478,7 +502,7 @@ func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string) error {
 	if m.State != "pending" {
 		return ErrConflict
 	}
-	if e = capacity(ctx, t, 1); e != nil {
+	if e = s.capacity(ctx, t, 1); e != nil {
 		return e
 	}
 	id := s.base + "/activities/" + Hash("accept", m.FollowID)
@@ -625,7 +649,7 @@ func (s *Store) Publish(ctx context.Context, activity, actor, host, object strin
 		if e != nil {
 			return e
 		}
-		if e = capacity(ctx, t, len(members)); e != nil {
+		if e = s.capacity(ctx, t, len(members)); e != nil {
 			return e
 		}
 		id := s.base + "/activities/" + Hash("announce", object)
@@ -693,26 +717,30 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 // CAS prevents a fast worker from being overwritten by a late producer ack.
 func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
-		barred, err := actorCancellationBarred(ctx, t, j)
-		if err != nil {
-			return err
-		}
-		if barred {
-			to, reason = "cancelled", "actor deleted"
-		}
-		r, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state=?", to, reason, now(), j.DeliveryID, j.Generation, from)
-		if e != nil {
-			return e
-		}
-		n, e := r.RowsAffected()
-		if e != nil {
-			return e
-		}
-		if n > 0 && from == "pending" && to == "queued" {
-			_, e = t.ExecContext(ctx, "DELETE FROM enqueue_retries WHERE delivery_id=? AND generation=?", j.DeliveryID, j.Generation)
-		}
-		return e
+		return transitionTx(ctx, t, j, from, to, reason)
 	})
+}
+
+func transitionTx(ctx context.Context, t *sql.Tx, j jobqueue.Job, from, to, reason string) error {
+	barred, err := actorCancellationBarred(ctx, t, j)
+	if err != nil {
+		return err
+	}
+	if barred {
+		to, reason = "cancelled", "actor deleted"
+	}
+	r, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state=?", to, reason, now(), j.DeliveryID, j.Generation, from)
+	if e != nil {
+		return e
+	}
+	n, e := r.RowsAffected()
+	if e != nil {
+		return e
+	}
+	if n > 0 && from == "pending" && to == "queued" {
+		_, e = t.ExecContext(ctx, "DELETE FROM enqueue_retries WHERE delivery_id=? AND generation=?", j.DeliveryID, j.Generation)
+	}
+	return e
 }
 func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
@@ -772,7 +800,7 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 			if stale > 0 {
 				return RetryRefusal("newer version already attempted, accepted over HTTP, or has an unknown legacy outcome")
 			}
-			if e := capacity(ctx, t, 1); e != nil {
+			if e := s.capacity(ctx, t, 1); e != nil {
 				return e
 			}
 		}

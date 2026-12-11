@@ -51,7 +51,7 @@ func TestExpiryDeliveryCleanupLooksUpMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Log(detail)
-		if strings.Contains(detail, "SEARCH d USING INDEX deliveries_message") {
+		if strings.Contains(detail, "SEARCH d USING INDEX ") && strings.Contains(detail, "(message_id=?)") {
 			bounded = true
 		}
 	}

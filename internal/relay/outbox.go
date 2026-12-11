@@ -16,6 +16,7 @@ func Pump(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int) e
 	return pumpAt(ctx, s, p, limit, time.Now())
 }
 func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int, at time.Time) error {
+	ctx = store.OutboxContext(ctx)
 	jobs, e := s.Batch(ctx, "pending", at.Unix(), limit)
 	if e != nil || len(jobs) == 0 {
 		return e
@@ -76,6 +77,22 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 	if len(jobs) == 0 {
 		return first
 	}
+	ready := make([]jobqueue.Job, 0, len(jobs))
+	tokens := make(map[jobqueue.Job]int64, len(jobs))
+	for _, j := range jobs {
+		token, allowed, err := s.ReserveEnqueue(ctx, j)
+		if err != nil {
+			return err
+		}
+		if allowed {
+			ready = append(ready, j)
+			tokens[j] = token
+		}
+	}
+	jobs = ready
+	if len(jobs) == 0 {
+		return first
+	}
 	var finalCtx context.Context
 	deferAll := func(cause error) error {
 		for _, j := range jobs {
@@ -111,7 +128,7 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 			}
 			continue
 		}
-		if e = s.Transition(finalCtx, r.Job, "pending", "queued", ""); e != nil && first == nil {
+		if e = s.AcknowledgeEnqueue(finalCtx, r.Job, tokens[r.Job]); e != nil && first == nil {
 			first = e
 		}
 	}
@@ -124,6 +141,7 @@ func Reconcile(ctx context.Context, s *store.Store, p jobqueue.Inspector, limit 
 	return reconcileBefore(ctx, s, p, limit, time.Now().Add(-time.Minute).Unix())
 }
 func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, limit int, before int64) error {
+	ctx = store.OutboxContext(ctx)
 	jobs, e := s.Batch(ctx, "queued", before, limit)
 	if e != nil {
 		return e
@@ -211,17 +229,33 @@ func RunOutbox(ctx context.Context, s *store.Store, p jobqueue.Producer, i jobqu
 	defer tick.Stop()
 	recon := time.NewTicker(5 * time.Second)
 	defer recon.Stop()
+	enqueue := func() {
+		c, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := outboxCycle(c, s, p, i, batch, false); err != nil && ctx.Err() == nil {
+			slog.Warn("outbox enqueue failed")
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			c, cancel := context.WithTimeout(ctx, 30*time.Second)
-			e := outboxCycle(c, s, p, i, batch, false)
-			cancel()
-			if e != nil && ctx.Err() == nil {
-				slog.Warn("outbox enqueue failed")
+			enqueue()
+		case <-s.OutboxWake():
+			// Coalesce releases and admissions; bookkeeping cannot wake itself.
+			timer := time.NewTimer(20 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
 			}
+			select {
+			case <-s.OutboxWake():
+			default:
+			}
+			enqueue()
 		case <-recon.C:
 			c, cancel := context.WithTimeout(ctx, 20*time.Second)
 			e := outboxCycle(c, s, p, i, batch, true)

@@ -21,7 +21,7 @@ func (s *Store) Reject(ctx context.Context, actor string) error {
 		if m.State != "pending" {
 			return ErrConflict
 		}
-		if err := capacity(ctx, t, 1); err != nil {
+		if err := s.capacity(ctx, t, 1); err != nil {
 			return err
 		}
 		id := s.base + "/activities/" + Hash("reject", m.FollowID)
@@ -212,7 +212,7 @@ func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
 		if err != nil {
 			return err
 		}
-		if err := capacity(ctx, t, len(members)); err != nil {
+		if err := s.capacity(ctx, t, len(members)); err != nil {
 			return err
 		}
 		id := s.base + "/activities/" + Hash("update", c.Activity)

@@ -167,6 +167,7 @@ func TestActorDeleteStagedResume(t *testing.T) {
 
 func TestActorDeleteStagedMigration(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	for _, q := range []string{"DROP TRIGGER actor_cancellation_count", "DROP TABLE actor_cancellation_members", "DROP TABLE actor_cancellations", "PRAGMA user_version=14"} {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(err)

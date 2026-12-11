@@ -10,6 +10,7 @@ import (
 
 func dropReview4Schema(t *testing.T, s *Store) {
 	t.Helper()
+	dropReview9FixtureSchema(t, s)
 	for _, name := range []string{"follow_history", "tentative_objects", "verified_objects", "verified_aliases", "legacy_alias_claims", "enqueue_retries", "reference_versions", "activity_fingerprints"} {
 		if _, err := s.db.Exec("DROP TABLE " + name); err != nil {
 			t.Fatal(err)

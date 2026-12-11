@@ -169,6 +169,7 @@ func TestMembershipCancellationProgressRollbackAndNewFollow(t *testing.T) {
 
 func TestMembershipStagingV17Migration(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	if _, err := s.db.Exec("DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; PRAGMA user_version=17"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestMembershipStagingV17Migration(t *testing.T) {
 	}
 	defer reopened.Close()
 	var version, n int
-	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 18 {
+	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatal("migration version", version, err)
 	}
 	if err := reopened.db.QueryRow("SELECT count(*) FROM membership_cancellations").Scan(&n); err != nil || n != 0 {

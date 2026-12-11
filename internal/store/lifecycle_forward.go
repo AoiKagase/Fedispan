@@ -542,6 +542,13 @@ func cleanupMessageOriginalTx(ctx context.Context, t *sql.Tx, id string, at int6
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
+		"enqueue_window_held_normal":        "SELECT count(*) FROM enqueue_reservations WHERE state='held' AND control=0",
+		"enqueue_window_held_control":       "SELECT count(*) FROM enqueue_reservations WHERE state='held' AND control=1",
+		"enqueue_window_oldest":             "SELECT coalesce(min(reserved),0) FROM enqueue_reservations WHERE state='held'",
+		"enqueue_window_stale":              "SELECT count(*) FROM enqueue_reservations WHERE state='held' AND reserved<unixepoch()-300",
+		"enqueue_observed_retry":            "SELECT count(*) FROM enqueue_reservations r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE r.wait_kind='retry' AND d.state IN ('pending','queued')",
+		"enqueue_observed_delay":            "SELECT count(*) FROM enqueue_reservations r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE r.wait_kind='delay' AND d.state IN ('pending','queued')",
+		"deferred_undo_pending":             "SELECT count(*) FROM deferred_undos",
 		"membership_cancellation_pending":   "SELECT count(*) FROM membership_cancellations WHERE completed=0",
 		"membership_cancellation_completed": "SELECT count(*) FROM membership_cancellations WHERE completed<>0",
 		"cleanup_due_messages":              "SELECT count(*) FROM original_cleanup_due WHERE expires<=unixepoch()",
@@ -682,7 +689,7 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 		return e
 	}
 	if c.Kind != "Delete" && c.Kind != "Undo" {
-		if e = capacity(ctx, t, len(ms)); e != nil {
+		if e = s.capacity(ctx, t, len(ms)); e != nil {
 			return e
 		}
 	}

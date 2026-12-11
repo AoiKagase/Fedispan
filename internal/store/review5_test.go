@@ -89,6 +89,7 @@ func TestReview5ActorDeleteIsolationAndReplay(t *testing.T) {
 
 func TestReview5LegacyOwnershipQuarantinedOnMigration(t *testing.T) {
 	s := lifecycleStore(t)
+	dropReview9FixtureSchema(t, s)
 	ctx := context.Background()
 	c := incoming("legacy", "Create")
 	if err := s.Ingest(ctx, c); err != nil {
