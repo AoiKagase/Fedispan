@@ -59,16 +59,20 @@ type page struct {
 	PendingSegments, QueuedSegments, LatencySegments                     []string
 }
 type server struct {
-	outbound *federation.OutboundClients
-	s        *store.Store
-	base     string
-	allowed  map[string]bool
-	ready    func(context.Context) error
-	auth     *Auth
-	template *template.Template
-	mu       sync.Mutex
-	cache    PublicData
-	cachedAt time.Time
+	ledgerMu  sync.Mutex
+	ledgerAt  time.Time
+	ledger    ledgerSample
+	ledgerErr error
+	outbound  *federation.OutboundClients
+	s         *store.Store
+	base      string
+	allowed   map[string]bool
+	ready     func(context.Context) error
+	auth      *Auth
+	template  *template.Template
+	mu        sync.Mutex
+	cache     PublicData
+	cachedAt  time.Time
 }
 
 func New(s *store.Store, base string, allowed map[string]bool, ready func(context.Context) error, hash string, fallback http.Handler, options ...Option) (http.Handler, error) {
@@ -369,19 +373,10 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	case "overview":
 		if v.outbound != nil {
 			p.Proxy = v.outbound.Snapshot()
-			p.ProxyWaiting, err = v.proxyWaiting(ctx, p.Proxy)
-			if err != nil {
-				http.Error(w, "administration temporarily unavailable", 503)
-				return
-			}
 		}
-		p.Stats, err = v.s.Stats(ctx)
-		if err == nil {
-			p.Oldest, err = v.s.OldestOutstanding(ctx)
-		}
-		if err == nil {
-			p.Lifecycle, err = v.s.AggregateLifecycle(ctx)
-		}
+		var ledger ledgerSample
+		ledger, err = v.ledgerSnapshot(ctx)
+		p.Stats, p.Oldest, p.Lifecycle, p.ProxyWaiting = ledger.stats, ledger.oldest, ledger.lifecycle, ledger.waiting
 		p.OriginalVerified = telemetry.OriginalVerified.Load()
 		p.OriginalInvalid = telemetry.OriginalInvalid.Load()
 		p.OriginalUnsupported = telemetry.OriginalUnsupported.Load()
@@ -475,30 +470,14 @@ func (v *server) action(w http.ResponseWriter, r *http.Request) {
 func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	stats, err := v.s.Stats(ctx)
+	ledger, err := v.ledgerSnapshot(ctx)
 	if err != nil {
 		http.Error(w, "metrics unavailable", 503)
 		return
 	}
-	age, err := v.s.OldestOutstanding(ctx)
-	if err != nil {
-		http.Error(w, "metrics unavailable", 503)
-		return
-	}
-	lifecycle, err := v.s.AggregateLifecycle(ctx)
-	if err != nil {
-		http.Error(w, "metrics unavailable", 503)
-		return
-	}
-	waiting := 0
-	if v.outbound != nil {
-		waiting, err = v.proxyWaiting(ctx, v.outbound.Snapshot())
-		if err != nil {
-			http.Error(w, "metrics unavailable", 503)
-			return
-		}
-	}
+	stats, age, lifecycle, waiting := ledger.stats, ledger.oldest, ledger.lifecycle, ledger.waiting
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "fedispan_ledger_sample_timestamp_seconds %d\n", ledger.observed.Unix())
 	fmt.Fprintln(w, "# TYPE fedispan_deliveries gauge")
 	for _, state := range []string{"pending", "queued", "sent", "dead", "cancelled"} {
 		fmt.Fprintf(w, "fedispan_deliveries{state=%q} %d\n", state, stats[state])

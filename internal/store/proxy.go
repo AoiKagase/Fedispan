@@ -14,8 +14,12 @@ func (s *Store) CountEligibleOutstanding(ctx context.Context, allowed []string) 
 		return 0, err
 	}
 	var n int
-	err = s.db.QueryRowContext(ctx, `WITH candidates(actor,author) AS (
- SELECT `+partyColumnsSQL+` FROM deliveries
+	err = s.db.QueryRowContext(ctx, eligibleOutstandingSQL, string(encoded), string(encoded)).Scan(&n)
+	return n, err
+}
+
+const eligibleOutstandingSQL = `WITH candidates(actor,author) AS (
+ SELECT ` + partyColumnsSQL + ` FROM deliveries
  JOIN messages m ON m.id=deliveries.message_id
  LEFT JOIN activity_sources a ON a.id=m.source_activity
  LEFT JOIN objects o ON o.id=m.object_ref
@@ -24,7 +28,7 @@ func (s *Store) CountEligibleOutstanding(ctx context.Context, allowed []string) 
  WHERE deliveries.state IN ('pending','queued') AND deliveries.created>=unixepoch()-604800
  AND recipient_member.host IN (SELECT value FROM json_each(?))
  AND (m.source_actor='' OR source_member.host IN (SELECT value FROM json_each(?)))
- AND `+deliveryPolicySQL+`
+ AND ` + deliveryPolicySQL + `
  ), blocked(origin) AS (
  SELECT 'https://'||b.host FROM members b JOIN communication_blocks c ON c.actor=b.actor
  UNION SELECT 'https://'||b.host||':443' FROM members b JOIN communication_blocks c ON c.actor=b.actor
@@ -32,6 +36,4 @@ func (s *Store) CountEligibleOutstanding(ctx context.Context, allowed []string) 
  SELECT 1 FROM blocked WHERE actor=origin OR author=origin
  OR substr(actor,1,length(origin)+1) IN (origin||'/',origin||'?')
  OR substr(author,1,length(origin)+1) IN (origin||'/',origin||'?')
- )`, string(encoded), string(encoded)).Scan(&n)
-	return n, err
-}
+ )`
