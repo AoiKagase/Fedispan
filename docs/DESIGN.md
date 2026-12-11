@@ -1,6 +1,6 @@
 # FediSpan 設計ノート
 
-現行はSQLite v16・mkq v1.7.0（公式AddBulk）です。通常Activityの202、HTTP 410の原子的な解除、Actor Delete限定の段階受付を維持します。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
+現行はSQLite v17・mkq v1.7.0（公式AddBulk）です。通常Activityの202、HTTP 410の原子的な解除、Actor Delete限定の段階受付を維持します。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
 
 ## 明示的な外部通信プロキシ
 
@@ -188,3 +188,8 @@ Actor Deleteの通知候補確認とHTTP配送結果を永続計数で分離し�
 原因不明CONNECTは当該通信だけ待機し、確認できた共有経路障害だけで共有breakerを開く。
 参加解除段階化、鍵cache、隔離修復、GC/容量、追加互換性の先行設計と未達条件は
 [REVIEW6-DESIGN.md](REVIEW6-DESIGN.md)に記録する。従来の設計記録は履歴として保全する。
+
+## 第7次：監視と保守の分離
+
+[第7次設計](REVIEW7-DESIGN.md)と[報告](REVIEW7-REPORT.md)を参照。監視集計は共有・期限付きで要求キャンセルから分離し、混雑時に待機要求を積み上げません。軽量metricsはDB失敗中も取得でき、集計成功、試行/最終成功時刻、経過時間、staleを区別します。監視cacheと清掃予定表を配送認可へ流用しません。
+配送確定と原本の全体清掃を分離し、v17予定表と期限索引で過去の空本文を再走査しません。恒久Actor障壁・世代別通知結果は本文と独立です。一般解除の段階化、鍵の失効意味を変えるcache、旧所有権の自動修復は導入していません。

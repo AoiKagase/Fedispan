@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — seventh review
+
+- Adopt the MIT product license and include LICENSE in unsigned candidates.
+- SQLite v17 preserves frozen Actor Delete notification results independently of payload GC.
+- Separate lightweight monitoring from fallible ledger aggregates; label stale samples.
+- Bound expiry maintenance using an active-original schedule; clean delivery completion locally.
+- Back off ambiguous proxy failures per destination with jitter and probe leases.
+- Recheck public consent on cached responses and cache public aggregation failures.
+- Alternate deadline-priority Actor Delete work with ordinary cleanup.
+
+
 ## Unreleased — sixth review
 
 - Keep ambiguous CONNECT/SOCKS target responses separate from the shared proxy

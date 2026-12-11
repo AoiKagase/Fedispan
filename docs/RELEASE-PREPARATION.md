@@ -11,7 +11,7 @@ source_dirty=trueであり、基準revisionだけで今回のコードを識別�
 正式Release・署名・外部配布は行っていない。以下の旧候補の値と混同しない。
 
 正式タグ・Release・本番展開の前に、公開ゲートの未達を個別に消化する。
-ここでは製品のライセンス・モジュール名・報告窓口を選定しない。
+製品ライセンスは所有者指定によりMIT（ルートLICENSE）。正式モジュール名・報告窓口は未決。
 
 ## 今回の範囲と順序
 
@@ -71,3 +71,8 @@ CI成功やartifact生成だけで、相互接続・FreeBSD実機・法的な配
 統合後のクリーンな同コミットでローカル生成を再実行し、source_dirty=false・revision一致・
 SHA256SUMSの7件一致を確認した。バイナリ内のGo依存とSBOMもLinux21件・FreeBSD23件で完全一致。
 後続コミットのCIと本番環境での検証は、上記結果と混同しない。
+
+## 第7次：MITとclean候補
+
+配布候補にルートLICENSEを同梱し、manifestへMITとLICENSEのSHA-256を記録します。第三者同梱物の個別ライセンスと表示/全文/ソース提供義務の確認は別途必要です。製品MITの採用を第三者条件の免除と扱いません。
+正式Release・タグ・外部配布・本番展開は行いません。cleanコミットからの候補と過去dirty候補をmanifestのsource_revision/source_dirty/source_sha256で区別します。最終コミットの外部出力manifest・SBOM・checksumを照合し、未push差分へ既存CI成功を流用しません。

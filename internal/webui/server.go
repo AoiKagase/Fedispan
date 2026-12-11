@@ -34,8 +34,10 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
-	Proxy        federation.ProxySnapshot
-	ProxyWaiting int
+	LedgerObserved time.Time
+	LedgerStale    bool
+	Proxy          federation.ProxySnapshot
+	ProxyWaiting   int
 	PublicData
 	Base, Handle, CSRF, View, Error, Action, Argument, Generation        string
 	Admin, Login, Confirm, Enabled                                       bool
@@ -73,6 +75,7 @@ type server struct {
 	mu        sync.Mutex
 	cache     PublicData
 	cachedAt  time.Time
+	cachedErr error
 }
 
 func New(s *store.Store, base string, allowed map[string]bool, ready func(context.Context) error, hash string, fallback http.Handler, options ...Option) (http.Handler, error) {
@@ -191,27 +194,60 @@ func chartHours(start time.Time, i int) string {
 	return start.Add(time.Duration(i) * time.Hour).Format("15:04")
 }
 func (v *server) snapshot(ctx context.Context) (PublicData, error) {
-	v.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		return PublicData{}, err
+	}
+	if !v.mu.TryLock() {
+		return PublicData{}, errors.New("public sampling in progress")
+	}
 	defer v.mu.Unlock()
 	now := time.Now().UTC()
 	if now.Sub(v.cachedAt) < 10*time.Second {
-		return v.cache, nil
+		if v.cachedErr != nil {
+			return PublicData{}, v.cachedErr
+		}
+		// Consent and membership may have changed outside the web UI. Recheck
+		// the small public member list, without rerunning historical aggregates.
+		query, cancel := context.WithTimeout(ctx, ledgerQueryBudget)
+		defer cancel()
+		members, err := v.s.PublicMembers(query)
+		if err != nil {
+			v.cachedAt, v.cachedErr = now, err
+			return PublicData{}, err
+		}
+		data := v.cache
+		data.Participants = nil
+		for _, p := range v.cache.Participants {
+			for _, m := range members {
+				if p.Host == m.Host {
+					p.PublicMember = m
+					data.Participants = append(data.Participants, p)
+					break
+				}
+			}
+		}
+		data.Healthy = v.ready != nil && v.ready(query) == nil
+		return data, nil
 	}
 	data := PublicData{Observed: now, Start: now.Truncate(time.Hour).Add(-23 * time.Hour), Version: version.Version}
-	query, cancel := context.WithTimeout(ctx, 3*time.Second)
+	query, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
+	v.cachedAt = now
 	var err error
 	data.Participants, err = v.s.SourceHistory(query, now)
 	if err != nil {
+		v.cachedErr = err
 		return data, err
 	}
 	data.Healthy = v.ready != nil && v.ready(query) == nil
 	data.History, err = v.s.DeliveryHistory(query, now)
 	if err != nil {
+		v.cachedErr = err
 		return data, err
 	}
 	v.cache = data
 	v.cachedAt = now
+	v.cachedErr = nil
 	return data, nil
 }
 func (v *server) render(w http.ResponseWriter, status int, p page) {
@@ -376,6 +412,11 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		var ledger ledgerSample
 		ledger, err = v.ledgerSnapshot(ctx)
+		p.LedgerObserved, p.LedgerStale = ledger.observed, err != nil
+		if err != nil {
+			p.Error = "台帳集計を取得できません。最後の正常値がある場合は古い観測値を表示しています。"
+			err = nil
+		}
 		p.Stats, p.Oldest, p.Lifecycle, p.ProxyWaiting = ledger.stats, ledger.oldest, ledger.lifecycle, ledger.waiting
 		p.OriginalVerified = telemetry.OriginalVerified.Load()
 		p.OriginalInvalid = telemetry.OriginalInvalid.Load()
@@ -471,13 +512,26 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	ledger, err := v.ledgerSnapshot(ctx)
-	if err != nil {
-		http.Error(w, "metrics unavailable", 503)
-		return
-	}
 	stats, age, lifecycle, waiting := ledger.stats, ledger.oldest, ledger.lifecycle, ledger.waiting
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	success := 1
+	if err != nil {
+		success = 0
+	}
+	fmt.Fprintf(w, "fedispan_ledger_sample_success %d\n", success)
+	fmt.Fprintf(w, "fedispan_ledger_sample_stale %d\n", 1-success)
+	if !ledger.attempted.IsZero() {
+		fmt.Fprintf(w, "fedispan_ledger_sample_attempt_timestamp_seconds %d\n", ledger.attempted.Unix())
+	}
+	telemetry.Write(w)
+	if v.outbound != nil {
+		v.outbound.WriteMetrics(w)
+	}
+	if ledger.observed.IsZero() {
+		return
+	}
 	fmt.Fprintf(w, "fedispan_ledger_sample_timestamp_seconds %d\n", ledger.observed.Unix())
+	fmt.Fprintf(w, "fedispan_ledger_sample_age_seconds %.3f\n", time.Since(ledger.observed).Seconds())
 	fmt.Fprintln(w, "# TYPE fedispan_deliveries gauge")
 	for _, state := range []string{"pending", "queued", "sent", "dead", "cancelled"} {
 		fmt.Fprintf(w, "fedispan_deliveries{state=%q} %d\n", state, stats[state])
@@ -488,9 +542,7 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	for name, count := range lifecycle {
 		fmt.Fprintf(w, "fedispan_lifecycle_%s %d\n", name, count)
 	}
-	telemetry.Write(w)
 	if v.outbound != nil {
-		v.outbound.WriteMetrics(w)
 		fmt.Fprintf(w, "fedispan_proxy_waiting_deliveries %d\n", waiting)
 	}
 }

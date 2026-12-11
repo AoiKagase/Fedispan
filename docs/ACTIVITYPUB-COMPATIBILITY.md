@@ -156,3 +156,7 @@ pub-relayとActivity-Relayは別relayとして同じA/B構成へ差し替え、�
 [REVIEW6-UPSTREAM.md](REVIEW6-UPSTREAM.md)に、5実装の開発branchとrelease/tagの版・SHAを記録した。
 Pleromaの正規取得は再試行しても未完了。六実装の実通信・上流生成独立署名fixtureは未検証であり、
 HTTP2xxやソース調査で投稿/編集/削除反映の成功を代替しない。従来の調査記録は履歴として保持する。
+
+## 第7次の境界
+
+v17の通知結果sentはHTTP成功であり、相手側Actor/投稿の削除反映を保証しません。期限切れやunknownを成功に補完せず、新しいDeleteによる自動再通知は導入していません。六実装の実通信・上流生成署名fixture・複数添付・Question・実際の編集/削除反映は引き続き公開ゲートです。既存の実行手順と期待結果を継続使用します。

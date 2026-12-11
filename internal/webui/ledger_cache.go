@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -14,21 +15,28 @@ type ledgerSample struct {
 	oldest    int64
 	waiting   int
 	observed  time.Time
+	attempted time.Time
 }
 
 // Overview and metrics share one bounded sample. Failures are cached too:
 // repeated scrapes cannot keep retrying a costly query against a busy ledger.
 // Samples are diagnostic only; workers always revalidate the SQLite policy.
 func (v *server) ledgerSnapshot(ctx context.Context) (ledgerSample, error) {
-	v.ledgerMu.Lock()
-	defer v.ledgerMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return ledgerSample{}, err
 	}
-	if !v.ledgerAt.IsZero() && time.Since(v.ledgerAt) < ledgerCacheTTL {
-		return v.ledger, v.ledgerErr
+	// Do not accumulate unbounded scrape waiters behind a slow SQLite query.
+	if !v.ledgerMu.TryLock() {
+		return ledgerSample{}, errors.New("ledger sampling in progress")
 	}
-	query, cancel := context.WithTimeout(ctx, ledgerQueryBudget)
+	defer v.ledgerMu.Unlock()
+	if !v.ledgerAt.IsZero() && time.Since(v.ledgerAt) < ledgerCacheTTL {
+		result := v.ledger
+		result.attempted = v.ledgerAt
+		return result, v.ledgerErr
+	}
+	// One disconnected scrape must not poison the shared sample for all callers.
+	query, cancel := context.WithTimeout(context.WithoutCancel(ctx), ledgerQueryBudget)
 	defer cancel()
 	var s ledgerSample
 	s.stats, v.ledgerErr = v.s.Stats(query)
@@ -44,7 +52,9 @@ func (v *server) ledgerSnapshot(ctx context.Context) (ledgerSample, error) {
 	v.ledgerAt = time.Now()
 	if v.ledgerErr == nil {
 		s.observed = v.ledgerAt
+		v.ledger = s
 	}
-	v.ledger = s
-	return s, v.ledgerErr
+	result := v.ledger
+	result.attempted = v.ledgerAt
+	return result, v.ledgerErr
 }

@@ -115,6 +115,8 @@ def generate(root, output, targets):
         tool = temporary / ('cyclonedx-gomod.exe' if host['GOOS'] == 'windows' else 'cyclonedx-gomod')
         stage = temporary / 'stage'
         stage.mkdir()
+        license_text = (root / 'LICENSE').read_bytes()
+        (stage / 'LICENSE').write_bytes(license_text)
         records = []
         for target in targets:
             environment = dict(controlled, GOOS=target, GOARCH='amd64', CGO_ENABLED='0')
@@ -133,6 +135,7 @@ def generate(root, output, targets):
                 '-notimestamp', '-output-version', '1.6', '-main', 'cmd/fedispan',
             ], cwd=root, env=environment))
             validate_bom(bom)
+            bom['metadata']['component']['licenses'] = [{'license': {'id': 'MIT'}}]
             properties = {item['name']: item['value']
                           for item in bom['metadata']['component'].get('properties', [])}
             for name, expected in [('GOOS', target), ('GOARCH', 'amd64'), ('CGO_ENABLED', '0')]:
@@ -157,12 +160,14 @@ def generate(root, output, targets):
             raise ValueError('Source changed during artifact generation')
         save_json(stage / 'manifest.json', {
             'release_approved': False, 'source_revision': revision, 'source_dirty': dirty,
+            'product_license': 'MIT',
+            'product_license_sha256': hashlib.sha256(license_text).hexdigest(),
             'source_sha256': before, 'sbom_tool': TOOL, 'targets': records,
             'bundled_contexts_and_notices': bundled,
             'controlled_build': {'GOFLAGS': '', 'GOWORK': 'off', 'buildvcs': False, 'trimpath': True},
             'limitations': ['Same-environment repeated build only; not independent reproducibility.',
                             'Detected licenses do not establish distribution compliance.',
-                            'Main project license, signing and publication remain unapproved.'],
+                            'Signing and publication remain unapproved.'],
         })
         checksums = ''.join(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n'
                             for path in sorted(stage.iterdir()))

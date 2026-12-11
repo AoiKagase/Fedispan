@@ -1,8 +1,8 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v16
+## Current contract: SQLite v17
 
-The schema is v16; version numbers below identify when a rule was introduced.
+The schema is v17; version numbers below identify when a rule was introduced.
 Actor Delete alone returns 202 after committing its receipt, permanent actor
 barrier and generation/audience-bound cancellation instruction. Undo delivery
 rows may expand later. Ordinary Activity acknowledgement and atomic HTTP 410
@@ -180,3 +180,11 @@ HTTP成功sent、dead、cancelled、期限切れ未展開を区別する。旧�
 ローカル取消完了を相手側削除完了と表示しない。通常Activityの202とHTTP410確定条件は変更しない。
 BeginAttempt後のプロキシ失敗でも版/Question障壁を取り消さない。通信段階と可用性の制約は
 [REVIEW6-DESIGN](REVIEW6-DESIGN.md)、回帰は[REVIEW6-REPORT](REVIEW6-REPORT.md)。
+
+## Review 7: retention and notification results
+
+Schema v17 keeps `actor_notification_results` independent of raw messages and terminal deliveries. A frozen candidate has `audience=0`; historical audience verification changes it to `audience=1`. Results distinguish unexpanded, not_targeted, ineligible, expired, pending, queued, sent, dead and cancelled. Migrated checked tuples without a remaining delivery are unknown; missing historical rows are never reconstructed. Finalized timestamps describe local classification or HTTP outcome, not remote deletion effects. Retry updates the matching delivery generation; a successful terminal delivery cannot be revived.
+
+`original_cleanup_due` schedules only original messages with pending/queued deliveries. Insert/state/expiry triggers update it transactionally. It is maintenance data and never grants delivery permission. Finish and forward ingestion clear only their own message; indexed expiry maintenance cancels at most 1000 deliveries and erases at most 1000 nonempty bodies per call, with a two-second context budget. Context deadlines are cancellation budgets, not hard wall-clock guarantees. BeginAttempt, Eligible, Retry and public GET retain expiry and membership checks even while cleanup waits.
+
+Actor Delete maintenance alternates deadline-priority and touched-order turns, preserving failure backoff. This is not a guarantee of timely notification under sustained overload. Ordinary acknowledgement and atomic HTTP410 cancellation contracts are unchanged. Result records do not authorize automatic renotification.

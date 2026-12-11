@@ -484,14 +484,27 @@ func historicalControl(ctx context.Context, t *sql.Tx, c IncomingActivity, sourc
 // CleanupOriginals erases shared raw bytes only after terminal success/cancellation
 // or expiry. Dead deliveries retain bytes for an explicit retry until expiry.
 func (s *Store) CleanupOriginals(ctx context.Context, at time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	return s.tx(ctx, func(t *sql.Tx) error { return cleanupOriginalsTx(ctx, t, at.Unix()) })
 }
 func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
-	if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='original expired' WHERE state IN ('pending','queued') AND message_id IN (SELECT id FROM messages WHERE mode='original' AND original_expires<=?)", at, at); e != nil {
+	if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='original expired' WHERE id IN (SELECT d.id FROM original_cleanup_due q INDEXED BY original_cleanup_expiry CROSS JOIN messages m ON m.id=q.message_id CROSS JOIN deliveries d ON d.message_id=q.message_id WHERE q.expires<=? AND m.mode='original' AND m.original_expires<=? AND d.state IN ('pending','queued') ORDER BY q.expires,q.message_id LIMIT 1000)", at, at, at); e != nil {
 		return e
 	}
-	_, e := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE mode='original' AND (original_expires<=? OR (NOT EXISTS(SELECT 1 FROM actor_cancellations c WHERE c.completed=0 AND c.notification_message=messages.id) AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=messages.id AND d.state IN ('pending','queued','dead'))))", at)
+	// Terminal success is cleaned locally. Maintenance only scans the indexed
+	// expired range, avoiding an unbounded search through live original bodies.
+	_, e := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE id IN (SELECT m.id FROM messages m WHERE m.mode='original' AND length(m.body)>0 AND m.original_expires<=? ORDER BY m.original_expires,m.id LIMIT 1000)", at)
 	return e
+}
+
+// Delivery completion and ingestion only clean their own message. Whole-ledger
+// expiry work belongs to bounded maintenance, never to a delivery transaction.
+func cleanupMessageOriginalTx(ctx context.Context, t *sql.Tx, id string, at int64) error {
+	_, err := t.ExecContext(ctx, `UPDATE messages SET body=x'' WHERE id=? AND mode='original' AND length(body)>0 AND
+	 (original_expires<=? OR (NOT EXISTS(SELECT 1 FROM actor_cancellations c WHERE c.completed=0 AND c.notification_message=messages.id)
+	 AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=messages.id AND d.state IN ('pending','queued','dead'))))`, id, at)
+	return err
 }
 
 // AggregateLifecycle returns only predefined aggregate names and no identifiers.
@@ -715,7 +728,7 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 			return e
 		}
 	}
-	return cleanupOriginalsTx(ctx, t, now())
+	return cleanupMessageOriginalTx(ctx, t, id, now())
 }
 
 func (s *Store) undoActivityTx(ctx context.Context, t *sql.Tx, c IncomingActivity, source Member) error {

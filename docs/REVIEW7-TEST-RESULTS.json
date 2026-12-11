@@ -1,0 +1,158 @@
+{
+  "date": "2026-12-11",
+  "baseline_commit": "33b6b36b1654cb4356c27d4d6f6f07e7e857a8a0",
+  "starting_master": "0076047b4ae30e576e56bca9fc759725976e8a72",
+  "branch": "codex/review7",
+  "runtime_source_sha256": "968f558c37783f3b0a056786d354f0cfc9bcbe5fba2e2c5953ad045d4999b421",
+  "environment": {
+    "go": "1.27.5",
+    "linux": "Ubuntu amd64 WSL2",
+    "windows": "amd64",
+    "redis": "8.0.2 dedicated disposable process",
+    "schema": 17
+  },
+  "checks": {
+    "unit_real_redis": {
+      "pass": 549,
+      "fail": 0,
+      "skip": 1,
+      "failed_tests": [],
+      "max_package_elapsed_seconds": 23.328
+    },
+    "race_real_redis": {
+      "pass": 549,
+      "fail": 0,
+      "skip": 1,
+      "failed_tests": [],
+      "max_package_elapsed_seconds": 192.298
+    }
+  },
+  "required_scenarios": {
+    "TestProcessCrashRecovery": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestRedisRestartRecovery": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestHTTPCommitCrashRecovery": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestInboxGoneProcessCrash": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestBackupRestoreAfterSQLiteAndRedisLoss": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestActorDeleteStagedSQLiteFull": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestReview5SQLiteFullRollsBackAndRecovers": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestV16NotificationMigrationAndSnapshotRestore": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestV16CheckedRecipientPreservesUnknownResult": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestMetricsSurviveLedgerFailure": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestConcurrentScrapesDoNotWaitForLedgerSampler": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestPublicSnapshotRevocationAndFailureBackoff": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestOriginalCleanupScheduleTracksRetryAndExpiry": {
+      "unit": "pass",
+      "race": "pass"
+    },
+    "TestOldRequestCannotReleaseNewAmbiguousProxyProbe": {
+      "unit": "pass",
+      "race": "pass"
+    }
+  },
+  "prior_attempts": [
+    {
+      "scope": "first Linux full unit suite before legacy fixture repair",
+      "failed_tests": [
+        "TestRestoreSupportedOlderBackup",
+        "TestLegacyBackupFixtureSchema"
+      ],
+      "cause": "legacy schema fixtures retained v17 triggers while dropping activity_sources",
+      "resolution": "drop v17 result/schedule triggers and tables in old-schema fixture",
+      "final_source_applicable": false
+    },
+    {
+      "scope": "earlier implementation before checked-audience migration regression",
+      "unit_pass": 548,
+      "unit_fail": 0,
+      "race_pass": 548,
+      "race_fail": 0,
+      "skip_per_suite": 1
+    }
+  ],
+  "static_checks": {
+    "gofmt": "passed",
+    "go_mod_tidy": "passed",
+    "go_mod_tidy_diff": "passed",
+    "go_mod_verify": "passed",
+    "go_vet": "passed",
+    "dependency_files_changed": false,
+    "govulncheck": {
+      "version": "v1.10.0",
+      "result": "No vulnerabilities found",
+      "network_attempt": "sandbox DNS failed; authorized fixed-version retry succeeded"
+    },
+    "python_linux": {
+      "pass": 9,
+      "fail": 0,
+      "skip": 0
+    },
+    "python_windows": {
+      "pass": 6,
+      "fail": 0,
+      "skip": 3
+    }
+  },
+  "ci": {
+    "review_baseline": {
+      "run_id": 48696239936,
+      "conclusion": "success",
+      "jobs_pass": 4,
+      "json_test_events_pass": 1072,
+      "json_test_events_fail": 0,
+      "json_test_events_skip": 0,
+      "scope": "unit plus race full-suite JSON events; repeated cases not deduplicated; verbose focused invocations excluded"
+    },
+    "starting_master": {
+      "run_id": 48697426677,
+      "conclusion": "success"
+    },
+    "current_branch": "not pushed; no remote CI result"
+  },
+  "unverified": [
+    "Combined metrics timeout/FULL/Redis/proxy outage matrix",
+    "Independent real federation and upstream-generated signature fixtures",
+    "Independent proxy egress-IP concealment and FreeBSD runtime",
+    "Long-duration HTTP E2E and fairness under sustained overload"
+  ],
+  "release_candidate": {
+    "status": "pending final clean-commit artifact generation",
+    "formal_release_approved": false
+  },
+  "runtime_source_sha256_policy": "SHA-256 of project-relative runtime input names and LF-normalized content; excludes tests/docs; full raw source fingerprint is recorded separately by artifact manifest."
+}

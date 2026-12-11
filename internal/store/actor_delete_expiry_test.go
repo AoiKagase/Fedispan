@@ -124,11 +124,7 @@ func TestActorDeleteNotificationDeliveryStatesSurviveGC(t *testing.T) {
 			if state == "pending" || state == "queued" {
 				return
 			}
-			// Make the fixture eligible for terminal GC independently of Actor
-			// identity history; only the durable task counters must survive.
-			if _, err := s.db.Exec("UPDATE messages SET object_ref='' WHERE id=?", d.ID); err != nil {
-				t.Fatal(err)
-			}
+			// Keep the Actor URI shape produced by the normal ingestion path.
 			if err := s.Cleanup(context.Background(), time.Now().Add(90*24*time.Hour), 7, 30, 1000); err != nil {
 				t.Fatal(err)
 			}

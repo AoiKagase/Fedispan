@@ -35,3 +35,7 @@ activities or sensitive instance details in a public issue.
 Do not relax HTTPS, signature/Digest, key ownership, SSRF, JSON-LD resource bounds,
 enrollment generations, durable version/tombstone barriers or administrator
 authentication to work around compatibility failures.
+
+## Review 7 boundary
+
+SQLite v17 keeps notification results and permanent deletion barriers independently of disposable payloads. Cleanup scheduling and monitoring caches never authorize federation delivery. Ambiguous tunnel failures retain fail-closed behavior and cannot trigger Inbox Gone membership removal. The MIT product license does not settle the official vulnerability reporting contact, signing key, upstream distribution obligations or formal publication approval. Those owner decisions remain open.

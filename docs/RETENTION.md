@@ -1,6 +1,6 @@
 # 長期保持と安全性台帳
 
-現行スキーマはv16。v13で導入した保持方針に、Actor Deleteの段階処理とv16通知会計を加えています。[公開ゲート](RELEASE-GATES.md)と[段階処理](ACTOR-DELETE-STAGING.md)を併読してください。
+現行スキーマはv17。v13で導入した保持方針に、Actor Deleteの段階処理とv16通知会計を加えています。[公開ゲート](RELEASE-GATES.md)と[段階処理](ACTOR-DELETE-STAGING.md)を併読してください。
 
 通常運用の清掃は毎分・件数制限付き。安全性情報を期限だけで消さない。
 原本の消去は論理消去であり、WAL・バックアップ・SSDの物理消去を保証しない。
@@ -41,3 +41,9 @@ actor_cancellationsの期限切れ未展開recipient、展開数、配送状態�
 未完了指示のGC pinは広いままであり、原本TTL清掃と完了時の候補tuple解放を継続する。
 DB/WAL/SHM/停止バックアップ/復元・VACUUM作業域を合わせた容量評価、安全な台帳集約は未達。
 復旧時に未完了指示や安全性証拠を削除しない。詳細は[第6次設計](REVIEW6-DESIGN.md)。
+
+## 第7次：v17の原本保守と通知結果
+
+Actor Deleteのterminal配送/messageは、削除Actor台帳と同Actor/対象URIのDelete sourceを照合してGCできます。Object用withdrawn条件と区別し、未完了指示の必要証拠pinは維持します。削除Actor・source・宛先履歴は削除しません。
+`actor_notification_results`は本文/署名なしの恒久結果台帳です。候補と確認済みaudience、凍結Follow/Inbox、結果/確定時刻、配送identityを保持します。旧checked tupleで結果を判別できないものはunknown、既に消失した結果は補完しません。
+局所終端清掃と期限保守を分離しました。清掃予定表は未完了原本だけを持ち、終端化/Retry/期限変更で同期します。空本文を再更新しません。本文消去・取消は各1000件/呼出、2秒context予算です。負荷時の消去滞留上限、恒久証拠の安全な集約、長期物理容量と復元作業域の予測は引き続き公開ゲートです。

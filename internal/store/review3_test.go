@@ -493,7 +493,7 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
 	s := lifecycleStore(t)
 	// The fixture below constructs a pre-v15 schema, including its trigger set.
-	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count"); err != nil {
+	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count; DROP TRIGGER IF EXISTS actor_notification_result_insert; DROP TRIGGER IF EXISTS actor_notification_result_state; DROP TABLE IF EXISTS actor_notification_results; DROP TRIGGER IF EXISTS original_cleanup_insert; DROP TRIGGER IF EXISTS original_cleanup_state; DROP TRIGGER IF EXISTS original_cleanup_expiry_change; DROP TABLE IF EXISTS original_cleanup_due; DROP INDEX IF EXISTS messages_original_expiry; DROP INDEX IF EXISTS messages_original_due"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

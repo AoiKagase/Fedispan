@@ -8,7 +8,7 @@
 
 Go製の招待制ActivityPubリレーです。mkqとRedisを配送キューに使い、SQLiteの配送台帳を正本として受信・配送・取消を管理します。Linux / FreeBSDでのネイティブ稼働を目指しています。
 
-**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v16、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
+**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v17、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
 
 バージョンは`0.1.0-dev`。正本は`internal/version/version.go`、モジュール名は所有者確定まで`example.com/fedispan`です。
 
@@ -86,7 +86,7 @@ fedispan -config config.json backup <BACKUP_DIRECTORY>
 fedispan -config restore.json restore <BACKUP_DIRECTORY>
 ```
 
-復元は新規ディレクトリへ行い、空の専用Redis / prefixでSQLiteからの再投入を確認します。base_urlと鍵は維持し、バックアップ原本を上書きしません。v16 DBを旧バイナリで開かず、rollbackは停止時の旧バックアップから復元してください。
+復元は新規ディレクトリへ行い、空の専用Redis / prefixでSQLiteからの再投入を確認します。base_urlと鍵は維持し、バックアップ原本を上書きしません。v17 DBを旧バイナリで開かず、rollbackは停止時の旧バックアップから復元してください。
 
 `audit-ownership`は旧DBも移行しない読み取り専用集計です。未検証の旧所有権は隔離し、自動修復・再割当て・隔離解除は行いません。削除Actor URIの自動復活も未対応です。
 
@@ -120,4 +120,9 @@ make freebsd
 | `internal/jobqueue` / `internal/mkqadapter` | バッチ契約・mkq公式APIとの接続 |
 | `internal/webui` / `internal/telemetry` | 認証付き管理・公開表示・計測 |
 
-製品ライセンス・正式モジュール名・脆弱性報告窓口は所有者判断待ちです。依存ライブラリの条件と配布前の確認範囲は[公開準備](docs/RELEASE-PREPARATION.md)に記録しています。
+製品ライセンスは[MIT](LICENSE)です。正式モジュール名・脆弱性報告窓口は所有者判断待ちです。依存ライブラリの条件と配布前の確認範囲は[公開準備](docs/RELEASE-PREPARATION.md)に記録しています。
+
+## 第7次レビュー
+
+現行SQLiteはv17です。軽量監視の継続、台帳集計の失敗・鮮度表示、Actor Deleteの実形状GCと世代別通知結果、配送確定時の局所清掃、原本期限保守、宛先別の曖昧CONNECT待機、公開同意の再確認を実装しました。
+[報告](docs/REVIEW7-REPORT.md)と[公開ゲート](docs/RELEASE-GATES.md)を参照してください。ソフトウェア正式公開・公開リレー運用は引き続き保留です。相互接続・外部プロキシIP秘匿・FreeBSD実機・長時間負荷を単体試験で代替しません。

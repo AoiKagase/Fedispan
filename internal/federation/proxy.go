@@ -445,7 +445,9 @@ func (p *proxyTransport) httpConnect(conn net.Conn, target string) (net.Conn, er
 	for len(headerBytes) < 16<<10 {
 		b, err := reader.ReadByte()
 		if err != nil {
-			return nil, &ProxyError{Category: "negotiation"}
+			// The proxy accepted TCP/TLS, but has not explained whether it or
+			// this destination failed. EOF/reset/timeout cannot stop all hosts.
+			return nil, &ProxyError{Category: "connect_response"}
 		}
 		headerBytes = append(headerBytes, b)
 		if len(headerBytes) >= 4 && string(headerBytes[len(headerBytes)-4:]) == "\r\n\r\n" {

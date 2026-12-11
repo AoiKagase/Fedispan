@@ -31,7 +31,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 16
+const SchemaVersion = 17
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -324,6 +324,12 @@ PRAGMA user_version=7;`)
 	}
 	if version <= 15 {
 		if e = migrateActorNotificationCounts(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 16 {
+		if e = migrateActorNotificationResults(ctx, db); e != nil {
 			db.Close()
 			return nil, e
 		}
@@ -719,7 +725,14 @@ func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string
 		if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state=?,last_error=?,updated=? WHERE id=? AND generation=? AND state IN ('pending','queued')", state, reason, now(), j.DeliveryID, j.Generation); e != nil {
 			return e
 		}
-		return cleanupOriginalsTx(ctx, t, now())
+		var messageID string
+		if err := t.QueryRowContext(ctx, "SELECT message_id FROM deliveries WHERE id=? AND generation=?", j.DeliveryID, j.Generation).Scan(&messageID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		return cleanupMessageOriginalTx(ctx, t, messageID, now())
 	})
 }
 func (s *Store) Retry(ctx context.Context, id string) error {

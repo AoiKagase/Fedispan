@@ -63,7 +63,7 @@ func (p *proxyTransport) socksConnect(conn net.Conn, target string) error {
 	}
 	var prefix [4]byte
 	if _, err := io.ReadFull(conn, prefix[:]); err != nil {
-		return failure()
+		return &ProxyError{Category: "connect_response"}
 	}
 	if prefix[0] != 5 || prefix[2] != 0 {
 		return failure()

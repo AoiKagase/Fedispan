@@ -229,7 +229,13 @@ func (s *Store) stageActorNotificationTx(ctx context.Context, t *sql.Tx, c Incom
 	if err != nil {
 		return err
 	}
-	return snapshotActorCancellation(ctx, t, Hash("actor-notification", c.ID), c.Actor, "", c.ID, 0)
+	taskID := Hash("actor-notification", c.ID)
+	if err = snapshotActorCancellation(ctx, t, taskID, c.Actor, "", c.ID, 0); err != nil {
+		return err
+	}
+	_, err = t.ExecContext(ctx, `INSERT OR IGNORE INTO actor_notification_results(notification,actor,recipient,follow_id,inbox,result,audience,observed)
+ SELECT ?,?,actor,follow_id,inbox,'unexpanded',0,unixepoch() FROM actor_cancellation_members WHERE task_id=?`, c.ID, c.Actor, taskID)
+	return err
 }
 
 // Only already-present C/U/A messages belong to the cleanup scope. Message
@@ -272,7 +278,10 @@ func (s *Store) AdvanceActorDeletions(ctx context.Context, limit int) error {
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var c actorCancellation
 		e := t.QueryRowContext(ctx, `SELECT id,actor,follow_id,phase,cursor,member_cursor,max_message,max_delivery,max_source,max_object,max_tentative,max_lifecycle,max_activity,notification_message,event_id
- FROM actor_cancellations WHERE completed=0 AND retry_after<=unixepoch() ORDER BY touched,id LIMIT 1`).Scan(&c.id, &c.actor, &c.follow, &c.phase, &c.cursor, &c.memberCursor, &c.maxMessage, &c.maxDelivery, &c.maxSource, &c.maxObject, &c.maxTentative, &c.maxLifecycle, &c.maxActivity, &c.notification, &c.eventID)
+FROM actor_cancellations WHERE completed=0 AND retry_after<=unixepoch()
+ORDER BY CASE WHEN (SELECT coalesce(max(touched),0) FROM actor_cancellations)%2=0 AND notification_message<>''
+ THEN coalesce((SELECT original_expires FROM messages WHERE id=notification_message),9223372036854775807)
+ ELSE 9223372036854775807 END,touched,id LIMIT 1`).Scan(&c.id, &c.actor, &c.follow, &c.phase, &c.cursor, &c.memberCursor, &c.maxMessage, &c.maxDelivery, &c.maxSource, &c.maxObject, &c.maxTentative, &c.maxLifecycle, &c.maxActivity, &c.notification, &c.eventID)
 		if errors.Is(e, sql.ErrNoRows) {
 			return nil
 		}
@@ -390,6 +399,10 @@ func insertFrozenActorDelivery(ctx context.Context, t *sql.Tx, id string, m Memb
 
 func (s *Store) advanceActorRows(ctx context.Context, t *sql.Tx, c *actorCancellation, limit int) error {
 	if c.phase == "members" {
+		if _, err := t.ExecContext(ctx, `UPDATE actor_notification_results SET result='not_targeted',finalized=unixepoch(),observed=unixepoch()
+ WHERE notification=? AND audience=0 AND result='unexpanded' AND recipient IN (SELECT actor FROM actor_cancellation_members WHERE task_id=? ORDER BY actor LIMIT ?)`, c.notification, c.id, limit); err != nil {
+			return err
+		}
 		result, err := t.ExecContext(ctx, "DELETE FROM actor_cancellation_members WHERE task_id=? AND actor IN (SELECT actor FROM actor_cancellation_members WHERE task_id=? ORDER BY actor LIMIT ?)", c.id, c.id, limit)
 		if err != nil {
 			return err
@@ -508,13 +521,16 @@ func expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation
 		return err
 	}
 	if !eligible {
-		return nil
+		return recordActorNotificationResult(ctx, t, c.notification, c.actor, m, "ineligible")
 	}
 	var live bool
 	if err = t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND mode='original' AND original_expires>unixepoch() AND length(body)>0)", c.notification).Scan(&live); err != nil {
 		return err
 	}
 	if !live {
+		if err = recordActorNotificationResult(ctx, t, c.notification, c.actor, m, "expired"); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `UPDATE actor_cancellations SET expired_recipients=expired_recipients+1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM deliveries WHERE message_id=? AND recipient=? AND recipient_follow=? AND inbox=?)`, c.id, c.notification, m.Actor, m.FollowID, m.Inbox)
 		return err
 	}

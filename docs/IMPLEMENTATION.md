@@ -2,7 +2,7 @@
 
 ## 現行構成
 
-SQLite v16・mkq v1.7.0・go-redis v9.24.1、Go 1.27.4以上。バージョンの正本は`internal/version/version.go`です。この一覧は実装済みの範囲を示し、実環境の検証合格を意味しません。[公開ゲート](RELEASE-GATES.md)と[検証記録](VALIDATION.md)を併読してください。
+SQLite v17・mkq v1.7.0・go-redis v9.24.1、Go 1.27.4以上。バージョンの正本は`internal/version/version.go`です。この一覧は実装済みの範囲を示し、実環境の検証合格を意味しません。[公開ゲート](RELEASE-GATES.md)と[検証記録](VALIDATION.md)を併読してください。
 
 | 領域 | 実装済み | 現行仕様 |
 | --- | --- | --- |
@@ -36,3 +36,8 @@ HTTP 410はSQLite内で対象参加世代の解除・対象配送dead・残存�
 ## 過去の実装記録
 
 [第6次](REVIEW6-REPORT.md)、[第5次](REVIEW5-REPORT.md)、[第4次](REVIEW4-REPORT.md)、[第3次](REVIEW3-REPORT.md)、[初期レビュー修正](REVIEW-FIXES.md)に根拠と当時の制約を保持しています。過去のスキーマ・依存・環境障害は現行構成の説明へ流用しません。
+
+## 第7次の追加実装
+
+軽量監視の障害分離、古いDB集計の明示、公開集計の失敗抑止/非待機取得/同意再確認、Actor Delete GC、凍結通知結果台帳、原本清掃予定表、局所清掃、曖昧CONNECTの宛先別指数バックオフ・Jitter・probe lease、期限優先と整理の交互進行を追加しました。
+状態と検証範囲は[第7次報告](REVIEW7-REPORT.md)。旧残課題は公開ゲートに保持し、実装済みを実通信・遠隔反映・性能SLO合格と読み替えません。

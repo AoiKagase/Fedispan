@@ -1,0 +1,239 @@
+{
+  "date": "2026-12-11",
+  "schema": 17,
+  "software_release": "保留",
+  "public_relay_operation": "保留",
+  "authoritative_gates": "RELEASE-GATES.md",
+  "items": [
+    {
+      "id": "R7-01",
+      "priority": "P1",
+      "status": "部分対応",
+      "implemented": "軽量監視/失敗・stale分離と共有取得を実装",
+      "remaining": "timeout/FULL/Redis/proxy停止とscrapeの全複合障害matrix"
+    },
+    {
+      "id": "R7-02",
+      "priority": "P1",
+      "status": "修正済み",
+      "implemented": "Actor Deleteの実形状GCと恒久証拠維持",
+      "remaining": "実サーバーの遠隔削除反映は別ゲート"
+    },
+    {
+      "id": "R7-03",
+      "priority": "P1",
+      "status": "修正済み",
+      "implemented": "Finish/forwardTx局所清掃、予定表と期限索引、有界保守",
+      "remaining": "継続大量期限切れの本文滞留と全配送E2E"
+    },
+    {
+      "id": "R7-04",
+      "priority": "P1",
+      "status": "修正済み",
+      "implemented": "v17凍結候補/確認済みaudience/世代別結果、GC/移行/復元",
+      "remaining": "自動再通知なし、旧消失結果の推測補完なし"
+    },
+    {
+      "id": "R7-05",
+      "priority": "P1",
+      "status": "部分対応",
+      "implemented": "宛先別指数backoff/Jitter/probe lease、応答待ちの分類",
+      "remaining": "独立proxy混在、共有half-open公平性、新規/既存トンネル成功の分離"
+    },
+    {
+      "id": "R7-06",
+      "priority": "P2",
+      "status": "部分対応",
+      "implemented": "公開失敗cache、重複/待機抑止、同意即時再確認",
+      "remaining": "公開HTTP負荷と通常配送の競合・長時間計測"
+    },
+    {
+      "id": "R7-07",
+      "priority": "P1",
+      "status": "部分対応",
+      "implemented": "規模別複数API/SQL/DB待機/容量/CPU/RSS/分位値",
+      "remaining": "大参照Undo、trigger単体、十分な尾部試行、長時間HTTP E2E"
+    },
+    {
+      "id": "R7-08",
+      "priority": "P2",
+      "status": "部分対応",
+      "implemented": "MIT同梱、基準/master CI照合、clean候補生成の準備",
+      "remaining": "現在ブランチremote CI、独立再現性、署名/公開承認"
+    }
+  ],
+  "prior_review6": {
+    "date": "2026-12-11",
+    "all_sixth_review_items_investigated": true,
+    "all_items_resolved": false,
+    "software_release": "保留",
+    "public_open_relay_operation": "保留",
+    "release_approved": false,
+    "deployment_performed": false,
+    "schema": 16,
+    "items": [
+      {
+        "id": "R6-01",
+        "priority": "P1",
+        "status": "修正済み・実環境未検証",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "external proxy and separate fetch/delivery reservation validation"
+      },
+      {
+        "id": "R6-02",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "deadline priority, bounded notification latency and authenticated selective renotification"
+      },
+      {
+        "id": "R6-03",
+        "priority": "P1",
+        "status": "調査の結果、修正不要",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "conservative barrier availability limitation retained; no send-stage rollback"
+      },
+      {
+        "id": "R6-04",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "general staged cancellation requires a separately approved atomicity contract"
+      },
+      {
+        "id": "R6-05",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "targeted GC evidence pinning, sustained fairness and backlog estimates"
+      },
+      {
+        "id": "R6-06",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "pre/post-auth separation, slow body occupancy and CPU scheduling"
+      },
+      {
+        "id": "R6-07",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "safe cache, invalidation, rotation and post-deletion verification"
+      },
+      {
+        "id": "R6-08",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "approved proof-based repair CLI and incomplete Follow-history recovery policy"
+      },
+      {
+        "id": "R6-09",
+        "priority": "P2",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "safe aggregation and long-duration physical capacity model"
+      },
+      {
+        "id": "R6-10",
+        "priority": "P2",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "raw SQL acceleration and concurrent delivery impact at scale"
+      },
+      {
+        "id": "R6-11",
+        "priority": "P1",
+        "status": "環境不足による未検証",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "independent HTTP/HTTPS/SOCKS egress IP and firewall runtime validation"
+      },
+      {
+        "id": "R6-12",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "Pleroma authoritative source, six-server lifecycle effects and upstream-generated fixtures"
+      },
+      {
+        "id": "R6-13",
+        "priority": "P2",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "additional actor/types/signatures/delegation/loop controls, Valkey and SharedWaiter"
+      },
+      {
+        "id": "R6-14",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "10k/100k/1m HTTP E2E, combined failures and sustained load"
+      },
+      {
+        "id": "R6-15",
+        "priority": "P1",
+        "status": "環境不足による未検証",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "FreeBSD physical/VM runtime service, storage, network and recovery validation"
+      },
+      {
+        "id": "R6-16",
+        "priority": "P1",
+        "status": "部分対応",
+        "evidence": "REVIEW6-REPORT.md",
+        "remaining": "current-diff remote CI, legal distribution review and owner decisions"
+      }
+    ],
+    "status_counts": {
+      "修正済み・実環境未検証": 1,
+      "部分対応": 12,
+      "調査の結果、修正不要": 1,
+      "環境不足による未検証": 2
+    },
+    "prior_gates_carried_forward": true,
+    "owner_decisions": {
+      "status": "所有者判断待ち",
+      "items": [
+        "product license and upstream distribution obligations",
+        "official Go module name",
+        "vulnerability reporting contact",
+        "signing key and formal publication/deployment approval"
+      ]
+    },
+    "new_independent_critical_important_open": 0,
+    "test_results": "REVIEW6-TEST-RESULTS.json",
+    "performance_results": "REVIEW6-PERFORMANCE.json"
+  },
+  "prior_gates_preserved_as_history": true,
+  "prior_gate_updates": {
+    "R6-02": "期限優先turnと通常整理turnを交互化、継続過負荷の期限内完了は未保証",
+    "R6-05": "原本保守の全履歴走査を分離、未完了指示の広いGC pinは維持",
+    "R6-10": "軽量監視はDB失敗中も継続。raw大規模集計と全配送競合は未達",
+    "R6-16": "製品MIT採用。正式module/報告窓口/署名鍵/第三者配布義務は未決"
+  },
+  "owner_decisions": {
+    "product_license": "MIT approved",
+    "pending": [
+      "official Go module name",
+      "vulnerability reporting contact",
+      "distribution signing key",
+      "third-party distribution obligations and formal publication/deployment approval",
+      "atomic general-removal contract changes"
+    ]
+  },
+  "independent_review": {
+    "important_fixed": [
+      "IR7-01",
+      "IR7-02"
+    ],
+    "new_critical_important_open": 0,
+    "scope": "read-only code review; runtime/remote acceptance separately recorded"
+  },
+  "environment_gates": [
+    "six independent upstream servers and upstream-generated signature fixtures",
+    "independent proxy and receiver to verify egress IP concealment",
+    "FreeBSD physical host or VM service/runtime recovery",
+    "long-duration full HTTP E2E and combined-failure fairness"
+  ]
+}

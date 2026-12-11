@@ -2,7 +2,7 @@
 
 ## 現行の読み方
 
-現行仕様はSQLite v16・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+現行仕様はSQLite v17・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
 
 ## 証拠一覧
 
@@ -57,3 +57,8 @@ FEDISPAN_TEST_REDIS_ADDR=127.0.0.1:6379 FEDISPAN_TEST_REDIS_SERVER=redis-server 
 READMEに既存`logo.svg`を使用し、実装済み一覧・現行ゲート・過去証拠を整理しました。以前の検証本文は[履歴](history/VALIDATION-HISTORY.md)に保持しています。文書・画像のローカル参照226件と見出しアンカー4件を検査し、リンク切れなし。`git diff --check`は成功。Markdown/JSONの機密値パターン検査で新たな候補なし、保存した第6次JSONは元の証拠とbyte一致を確認しました。文書統合時のGo通常試験を除き、Redis障害・race・実機試験は再実行していません。公開判断は変更しません。
 
 文書は第6次実装（SQLite v16）と照合し、その実装を含む最新の基準へ統合しています。文書整備による実行コード・依存関係の変更はありません。統合前に`go test ./...`が成功しました。この文書検査を実機・実相互接続の証拠として扱いません。
+
+## 第7次検証
+
+[報告](REVIEW7-REPORT.md)、[試験結果](REVIEW7-TEST-RESULTS.json)、[性能](REVIEW7-PERFORMANCE.json)、[独立レビュー](REVIEW7-INDEPENDENT-REVIEW.md)を参照してください。各検査の対象・成功/失敗/skipを分け、旧DB fixtureの初回失敗も保存します。
+性能試験は`FEDISPAN_REVIEW7_PERF=1 go test ./internal/store -run '^TestReview7HotPaths$' -count=1 -timeout=30m -v`で明示起動します。通常/raceでは意図的にskipします。合成台帳の分位値をHTTP E2Eや長時間運用の合格に読み替えません。
