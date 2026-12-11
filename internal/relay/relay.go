@@ -37,6 +37,7 @@ type App struct {
 	mu                sync.Mutex
 	busy              map[string]int
 	circuits          map[string]*circuit
+	circuitSequence   uint64
 	ambiguousProxy    map[string]*ambiguousProxyCircuit
 	ambiguousSequence uint64
 	SignatureFormat   string
@@ -257,9 +258,12 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 		return jobqueue.Outcome{Delay: delay}
 	}
 	defer a.releaseAmbiguousProxyProbe(host, lease)
-	if delay := a.circuitDelay(host, time.Now()); delay > 0 {
+	circuitStarted := time.Now()
+	delay, circuitLease := a.circuitPermit(host, circuitStarted)
+	if delay > 0 {
 		return jobqueue.Outcome{Delay: delay}
 	}
+	defer a.releaseCircuitProbe(host, circuitLease)
 	allowed, e := a.Store.BeginAttempt(ctx, j)
 	if e != nil {
 		return retry(e)
@@ -276,25 +280,20 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 	if e != nil {
 		var proxyError *federation.ProxyError
 		if errors.As(e, &proxyError) {
-			a.mu.Lock()
-			if c := a.circuits[host]; c != nil {
-				c.probe = false
-			}
-			a.mu.Unlock()
 			if proxyError.Category == "connect_response" {
 				a.ambiguousProxyResult(host, true, started, time.Now())
 				return jobqueue.Outcome{Delay: a.ambiguousProxyDelay(host, time.Now())}
 			}
 			return jobqueue.Outcome{Delay: 30 * time.Second}
 		}
-		a.circuitResult(host, ctx.Err() == nil, time.Now())
+		a.circuitResult(host, ctx.Err() == nil, circuitLease, circuitStarted, time.Now())
 		return retry(fmt.Errorf("delivery %s error", federation.DestinationFailureCategory(e)))
 	}
 	defer resp.Body.Close()
 	a.ambiguousProxyResult(host, false, started, time.Now())
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	code := resp.StatusCode
-	a.circuitResult(host, code == 408 || code == 429 || code >= 500, time.Now())
+	a.circuitResult(host, code == 408 || code == 429 || code >= 500, circuitLease, circuitStarted, time.Now())
 	if code >= 200 && code < 300 {
 		return terminal("sent", "")
 	}
