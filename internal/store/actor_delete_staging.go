@@ -12,6 +12,44 @@ import (
 
 const actorSnapshotLimit = 1024
 
+// migrateActorNotificationCounts preserves notification outcomes after delivery GC.
+// Pre-migration expired recipients cannot be reconstructed from completed cursors.
+func migrateActorNotificationCounts(ctx context.Context, db *sql.DB) error {
+	t, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	var migrated bool
+	if err = t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('actor_cancellations') WHERE name='expired_recipients')").Scan(&migrated); err != nil {
+		return err
+	}
+	if !migrated {
+		if _, err = t.ExecContext(ctx, `ALTER TABLE actor_cancellations ADD COLUMN expired_recipients INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN expanded_recipients INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellation_members ADD COLUMN notification_checked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN notification_pending INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN notification_queued INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN notification_sent INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN notification_dead INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE actor_cancellations ADD COLUMN notification_cancelled INTEGER NOT NULL DEFAULT 0;
+UPDATE actor_cancellations SET expanded_recipients=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message),notification_pending=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='pending'),notification_queued=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='queued'),notification_sent=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='sent'),notification_dead=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='dead'),notification_cancelled=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='cancelled') WHERE notification_message<>'';`); err != nil {
+			return err
+		}
+	}
+	if _, err = t.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS actor_cancellations_notification ON actor_cancellations(notification_message) WHERE notification_message<>'';
+CREATE TRIGGER IF NOT EXISTS actor_notification_insert AFTER INSERT ON deliveries BEGIN
+UPDATE actor_cancellations SET expanded_recipients=expanded_recipients+1,notification_pending=notification_pending+(NEW.state='pending'),notification_queued=notification_queued+(NEW.state='queued'),notification_sent=notification_sent+(NEW.state='sent'),notification_dead=notification_dead+(NEW.state='dead'),notification_cancelled=notification_cancelled+(NEW.state='cancelled') WHERE notification_message=NEW.message_id AND notification_message<>'';
+END;
+CREATE TRIGGER IF NOT EXISTS actor_notification_state AFTER UPDATE OF state ON deliveries WHEN OLD.state<>NEW.state BEGIN
+UPDATE actor_cancellations SET notification_pending=notification_pending+(NEW.state='pending')-(OLD.state='pending'),notification_queued=notification_queued+(NEW.state='queued')-(OLD.state='queued'),notification_sent=notification_sent+(NEW.state='sent')-(OLD.state='sent'),notification_dead=notification_dead+(NEW.state='dead')-(OLD.state='dead'),notification_cancelled=notification_cancelled+(NEW.state='cancelled')-(OLD.state='cancelled') WHERE notification_message=NEW.message_id AND notification_message<>'';
+END;
+PRAGMA user_version=16;`); err != nil {
+		return err
+	}
+	return t.Commit()
+}
+
 func migrateActorCancellations(ctx context.Context, db *sql.DB) error {
 	t, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -111,7 +149,7 @@ func snapshotActorCancellation(ctx context.Context, t *sql.Tx, id, actor, follow
 		return err
 	}
 	for _, m := range members {
-		if _, err = t.ExecContext(ctx, "INSERT INTO actor_cancellation_members VALUES(?,?,?,?)", id, m.Actor, m.FollowID, m.Inbox); err != nil {
+		if _, err = t.ExecContext(ctx, "INSERT INTO actor_cancellation_members(task_id,actor,follow_id,inbox) VALUES(?,?,?,?)", id, m.Actor, m.FollowID, m.Inbox); err != nil {
 			return err
 		}
 	}
@@ -455,12 +493,30 @@ func expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation
 		return err
 	}
 	// Never extend retention or downgrade an expired original into a reference.
+	// Classify each frozen recipient/follow/inbox tuple only once, including
+	// recipients shared by lifecycle and activity histories.
+	result, err := t.ExecContext(ctx, `UPDATE actor_cancellation_members SET notification_checked=1 WHERE task_id=? AND actor=? AND notification_checked=0`, c.id, recipient)
+	if err != nil {
+		return err
+	}
+	checked, err := result.RowsAffected()
+	if err != nil || checked == 0 {
+		return err
+	}
+	var eligible bool
+	if err = t.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM members WHERE actor=? AND follow_id=? AND inbox=? AND state='approved')`, m.Actor, m.FollowID, m.Inbox).Scan(&eligible); err != nil {
+		return err
+	}
+	if !eligible {
+		return nil
+	}
 	var live bool
 	if err = t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND mode='original' AND original_expires>unixepoch() AND length(body)>0)", c.notification).Scan(&live); err != nil {
 		return err
 	}
 	if !live {
-		return nil
+		_, err = t.ExecContext(ctx, `UPDATE actor_cancellations SET expired_recipients=expired_recipients+1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM deliveries WHERE message_id=? AND recipient=? AND recipient_follow=? AND inbox=?)`, c.id, c.notification, m.Actor, m.FollowID, m.Inbox)
+		return err
 	}
 	return insertFrozenActorDelivery(ctx, t, c.notification, m)
 }
@@ -468,15 +524,17 @@ func expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation
 // ActorCancellationProgress is exposed only through authenticated administration.
 // Completion describes local expansion/cleanup, never remote deletion effects.
 type ActorCancellationProgress struct {
-	Actor, FollowID         string
-	Notification, Completed bool
-	Retrying                bool
-	Created                 time.Time
-	Cancelled               int64
+	Actor, FollowID                                    string
+	Notification, Completed                            bool
+	Retrying                                           bool
+	Created                                            time.Time
+	Cancelled                                          int64
+	ExpiredRecipients, ExpandedRecipients              int64
+	Pending, Queued, Sent, Dead, NotificationCancelled int64
 }
 
 func (s *Store) ActorCancellations(ctx context.Context) ([]ActorCancellationProgress, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT actor,follow_id,notification_message<>'',completed<>0,created,cancelled,failures>0 FROM actor_cancellations ORDER BY created DESC,id LIMIT 100")
+	rows, err := s.db.QueryContext(ctx, "SELECT actor,follow_id,notification_message<>'',completed<>0,created,cancelled,failures>0,expired_recipients,expanded_recipients,notification_pending,notification_queued,notification_sent,notification_dead,notification_cancelled FROM actor_cancellations ORDER BY created DESC,id LIMIT 100")
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +543,7 @@ func (s *Store) ActorCancellations(ctx context.Context) ([]ActorCancellationProg
 	for rows.Next() {
 		var p ActorCancellationProgress
 		var at int64
-		if err = rows.Scan(&p.Actor, &p.FollowID, &p.Notification, &p.Completed, &at, &p.Cancelled, &p.Retrying); err != nil {
+		if err = rows.Scan(&p.Actor, &p.FollowID, &p.Notification, &p.Completed, &at, &p.Cancelled, &p.Retrying, &p.ExpiredRecipients, &p.ExpandedRecipients, &p.Pending, &p.Queued, &p.Sent, &p.Dead, &p.NotificationCancelled); err != nil {
 			return nil, err
 		}
 		p.Created = time.Unix(at, 0).UTC()

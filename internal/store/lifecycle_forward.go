@@ -533,6 +533,20 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 		}
 		counts[k] = n
 	}
+	// Read all durable notification counters in one pass over the task ledger.
+	var p ActorCancellationProgress
+	var completed int64
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE completed<>0),coalesce(sum(expired_recipients),0),coalesce(sum(expanded_recipients),0),coalesce(sum(notification_pending),0),coalesce(sum(notification_queued),0),coalesce(sum(notification_sent),0),coalesce(sum(notification_dead),0),coalesce(sum(notification_cancelled),0) FROM actor_cancellations WHERE notification_message<>''`).Scan(&completed, &p.ExpiredRecipients, &p.ExpandedRecipients, &p.Pending, &p.Queued, &p.Sent, &p.Dead, &p.NotificationCancelled); err != nil {
+		return nil, err
+	}
+	counts["actor_notification_completed"] = completed
+	counts["actor_notification_expired_recipients"] = p.ExpiredRecipients
+	counts["actor_notification_expanded_recipients"] = p.ExpandedRecipients
+	counts["actor_notification_pending_deliveries"] = p.Pending
+	counts["actor_notification_queued_deliveries"] = p.Queued
+	counts["actor_notification_sent_deliveries"] = p.Sent
+	counts["actor_notification_dead_deliveries"] = p.Dead
+	counts["actor_notification_cancelled_deliveries"] = p.NotificationCancelled
 	for _, file := range []struct{ name, path string }{{"database_bytes", s.path}, {"wal_bytes", s.path + "-wal"}} {
 		info, err := os.Stat(file.path)
 		if err != nil {

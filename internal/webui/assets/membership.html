@@ -6,8 +6,8 @@
 {{else}}<tr><td colspan="4">記録された解除履歴はありません。</td></tr>{{end}}
 </table></div></section>
 <section class="section"><h2>Actor削除の整理状況</h2>
-<p class="fine muted">直近100件。取消処理中は再試行待ちを含み、取消数は暫定値です。ローカル整理や通知配送行の展開が完了しても、相手側の削除反映を意味しません。</p>
+<p class="fine muted">直近100件。取消処理中は再試行待ちを含み、取消数は暫定値です。ローカル整理や通知候補の確認が完了しても、相手側の削除反映を意味しません。通知件数はv16から永続記録します。移行前の未記録の期限切れや、清掃済みの配送結果は復元できません。</p>
 <div class="overflow"><table><tr><th>受付日時 UTC</th><th>Actor / 参加世代</th><th>状態</th><th>取消配送数</th></tr>
-{{range .ActorCancellations}}<tr><td>{{.Created.Format "2006-01-02 15:04:05"}}</td><td class="identifier">{{.Actor}}<div class="fine muted">{{.FollowID}}</div></td><td>{{if .Notification}}{{if .Completed}}通知配送行の展開完了{{else}}通知配送行を準備中{{end}}{{else}}{{if .Completed}}ローカル整理完了{{else}}取消処理中{{end}}{{end}}{{if .Retrying}}（再試行待ち）{{end}}</td><td>{{if .Notification}}—{{else}}{{.Cancelled}}{{end}}</td></tr>
+{{range .ActorCancellations}}<tr><td>{{.Created.Format "2006-01-02 15:04:05"}}</td><td class="identifier">{{.Actor}}<div class="fine muted">{{.FollowID}}</div></td><td>{{if .Notification}}{{if .Completed}}通知候補の確認完了{{else}}通知配送行を準備中{{end}}<div>原本期限切れ・未展開の宛先: {{.ExpiredRecipients}}</div><div>展開済み: {{.ExpandedRecipients}} / 投入待ち: {{.Pending}} / queued: {{.Queued}} / sent: {{.Sent}} / dead: {{.Dead}} / cancelled: {{.NotificationCancelled}}</div>{{else}}{{if .Completed}}ローカル整理完了{{else}}取消処理中{{end}}{{end}}{{if .Retrying}}（再試行待ち）{{end}}</td><td>{{if .Notification}}—{{else}}{{.Cancelled}}{{end}}</td></tr>
 {{else}}<tr><td colspan="4">段階処理の記録はありません。</td></tr>{{end}}</table></div></section>
 {{end}}

@@ -35,6 +35,11 @@ func TestActorCancellationProgressRequiresAuthentication(t *testing.T) {
 	if err = s.Ingest(ctx, d); err != nil {
 		t.Fatal(err)
 	}
+	d.Mode, d.Public, d.Signature = "original", true, "fixture-signature"
+	d.Body = []byte(`{"type":"Delete"}`)
+	if err = s.Ingest(ctx, d); err != nil {
+		t.Fatal(err)
+	}
 	hash, err := PasswordHash("test-only-password-long-enough")
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +82,11 @@ func TestActorCancellationProgressRequiresAuthentication(t *testing.T) {
 	if !strings.Contains(metrics, "fedispan_lifecycle_actor_cancellation_pending 1") || strings.Contains(metrics, d.Actor) {
 		t.Fatal("missing or unsafe pending metric")
 	}
+	for _, metric := range []string{"actor_notification_expired_recipients", "actor_notification_expanded_recipients", "actor_notification_queued_deliveries", "actor_notification_sent_deliveries", "actor_notification_dead_deliveries", "actor_notification_cancelled_deliveries"} {
+		if !strings.Contains(metrics, "fedispan_lifecycle_"+metric+" 0") {
+			t.Fatal("notification metric missing", metric)
+		}
+	}
 	for n := 0; n < 100; n++ {
 		if err = s.AdvanceActorDeletions(ctx, 128); err != nil {
 			t.Fatal(err)
@@ -85,11 +95,17 @@ func TestActorCancellationProgressRequiresAuthentication(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stats["actor_cancellation_pending"] == 0 {
+		if stats["actor_cancellation_pending"]+stats["actor_notification_pending"] == 0 {
 			break
 		}
 	}
 	if !strings.Contains(get("/admin?view=members"), "ローカル整理完了") {
 		t.Fatal("completed local status missing")
+	}
+	body = get("/admin?view=members")
+	for _, text := range []string{"通知候補の確認完了", "原本期限切れ・未展開の宛先: 0", "展開済み: 1 / 投入待ち: 1 / queued: 0 / sent: 0 / dead: 0 / cancelled: 0"} {
+		if !strings.Contains(body, text) {
+			t.Fatal("notification outcomes missing", text)
+		}
 	}
 }
