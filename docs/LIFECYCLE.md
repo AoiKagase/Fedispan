@@ -1,6 +1,14 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v18
+## Current contract: SQLite v19
+
+The v19 admission window holds per-host normal/control reservations until the
+first successful BeginAttempt transaction, with explicit ordering/lineage wait
+exceptions. Deferred reference Undo recipients retain their frozen Follow and
+Inbox and keep cancellation unfinished until resolved. A seven-day delivery
+lifetime forbids new HTTP attempts; bounded maintenance adds a sixty-second
+terminalization grace and protects process-local active attempts. These changes
+do not broaden the v18 acknowledgement contract below. See [review 9](REVIEW9-REPORT.md).
 
 For large membership termination, the owner-approved v18 contract commits the
 membership state, old Follow barrier, cancellation instruction and audit event

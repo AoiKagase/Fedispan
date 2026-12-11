@@ -2,7 +2,9 @@
 
 ## 現行構成
 
-SQLite v18・mkq v1.7.0・go-redis v9.24.1、Go 1.27.4以上。バージョンの正本は`internal/version/version.go`です。この一覧は実装済みの範囲を示し、実環境の検証合格を意味しません。[公開ゲート](RELEASE-GATES.md)と[検証記録](VALIDATION.md)を併読してください。
+SQLite v19・mkq v1.7.0・go-redis v9.24.1、Go 1.27.4以上。バージョンの正本は`internal/version/version.go`です。この一覧は実装済みの範囲を示し、実環境の検証合格を意味しません。[公開ゲート](RELEASE-GATES.md)と[検証記録](VALIDATION.md)を併読してください。
+
+v19では宛先別の投入予約、段階取消の未展開Undo台帳、配送寿命の有界保守、対象pending/queuedに限定した取消走査を追加しました。制御配送は通常配送と別の投入枠を使います。契約の境界・実測・未達は[第9次報告](REVIEW9-REPORT.md)を参照してください。
 
 | 領域 | 実装済み | 現行仕様 |
 | --- | --- | --- |

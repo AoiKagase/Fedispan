@@ -1,15 +1,14 @@
 # 第9次レビュー作業報告
 
 基準: `a3541bd`。第8次の通常/race各571成功・失敗0・skip6は過去証拠として保全する。
-本書は作業中。未実施・未検証を成功と扱わない。
-実装状況: R9-01・遮断probe・R9-06・R9-04・R9-05・R9-08は関連回帰成功。最終一括検証は未完了。10万件HTTP E2E比較は測定中。
+R9-01・遮断probe・R9-06・R9-04・R9-05・R9-08を実装した。最終通常/raceと1万/10万件HTTP E2E比較は成功。未実施・未検証を成功と扱わない。配布候補の結果は末尾へ記録する。
 
 ## 実施条件と進捗
 
 1. R9-01: 修正・保存層回帰成功。Note/Question、送信元再参加/別参加者転送の両経路を検証。
 2. 遮断probe: 修正・relay回帰成功。leaseで取得/解放/結果を拘束。
-3. R9-06/Undo: 実装・Windows通常全体回帰成功。投入窓はR9-04との統合検証まで有効化しない。
-4. R9-04: 実装・Windows全体/Linux実Redis統合成功。R9-05は索引走査と実Runner測定中。R9-08は未着手。
+3. R9-06/Undo・R9-04: 実装・Windows全体/Linux実Redis統合成功後に投入窓を有効化した。1万/10万件HTTP E2E比較も成功。
+4. R9-05・R9-08: 索引走査・最小表示を実装し関連回帰成功。取消の実Runner規模測定も完了した。
 5. R9-02/R9-03/同期Undo迂回は報告のみ。R9-07と第8次以前の残課題は対象外。
 
 最新の所有者条件を優先する。予約解放は初回BeginAttempt成功Tx、終端/取消/世代変更、または順序/lineage待ち。接続枠/遮断/proxy待ちは保持する。宛先通常4・制御2を初期値とし、全体窓・probe候補巡回は導入しない。全体11万件は監視値のみで拒否に使わない。
@@ -21,7 +20,7 @@ v19は予約表・Follow/Inboxを含む未展開Undo台帳・承認済み索引2
 専用ブランチ作成はsandbox内のGit参照書込拒否後、承認された権限で成功した。
 R9-01の新規試験は20条件。未試行/機会数上限の8条件で新配送0件・期待1件のREDを確認した。試行後失敗・結果不明・sentの12条件は従来の抑止を維持した。修正後の対象試験は成功し、物理取消完了後の再転送で証拠が失われない検査も追加した。`go test -count=1 ./internal/store` は成功（31.688秒）。
 未試行配送の同版判定/機会数だけに現在の送信元Follow・approved照合を追加し、試行/成功証拠は独立して維持した。Noteの過去source取消後も証拠を参照できるよう、source状態の条件を未試行側へ限定した。
-実Redis、race、性能、配布候補、最終CI確認は未実施。
+以下は各項目着手時の関連検証記録。最終の全体/race・配布候補・上流確認は末尾へまとめる。
 
 遮断probeはDB triggerでBeginAttemptの証拠INSERTを失敗させ、HTTP未実行でも宛先probeが残るREDを確認した。deferでlease解放し、proxy経路の無条件probe解除も除去した。古いleaseのrelease/成功/失敗が新しいprobeを解放しない試験を追加した。初回修正では成功側がlease検査より先にcircuitを削除することを試験で検出し、成功/失敗共通の検査へ修正した。`go test -count=1 ./internal/relay` 成功（11.994秒）。
 
@@ -41,7 +40,7 @@ R9-01の新規試験は20条件。未試行/機会数上限の8条件で新配�
 R9-06の途中検証では、旧版fixtureにv19構造が残る移行失敗、部分索引を新たに選ぶEXPLAIN、通知宛先0件時の壊れた参照JSON検出漏れを確認した。fixtureの旧構造化、message_id検索という試験目的の維持、空audienceでも参照JSON検証を行う修正後、store/relay全体は成功（23.267秒/10.928秒）。
 
 R9-06の新規証拠: 10候補を容量2で処理すると旧実装はUndo10配送を生成するRED。修正後は2配送と8候補を保持し、snapshot復元後に欠落/重複なく10配送へ展開できた。Actor Delete候補表の削除後も3候補のFollow/Inboxを保存し、再参加後の別Follow/Inboxへ転用しない。接続枠/遮断のDelayで通常4予約を保持し、16停止宛先があっても健全宛先の8投稿が配送された。これらのHTTPは試験transportであり、実サーバー相互接続ではない。
-CLIの旧バックアップfixtureもv19構造を除外して修正し、Windows `go test -count=1 ./...` は全package成功（store 27.585秒、relay 12.393秒）。Linux実Redis検証は別に実行中であり、このWindows成功へ含めない。
+CLIの旧バックアップfixtureもv19構造を除外して修正し、Windows `go test -count=1 ./...` は全package成功（store 27.585秒、relay 12.393秒）。Linux実Redisの結果はこのWindows成功へ含めず、次に記録する。
 
 R9-06のLinux実Redis対象回帰は成功（mkqadapter 32.354秒、store 10.055秒、relay 8.234秒）。専用Redis 8.0.2とLinux Go 1.27.5、既存govulncheck v1.10.0を確認した。環境の実パスや接続設定は本書へ保存しない。
 
@@ -51,7 +50,7 @@ BeginAttemptが7日超過を許可するREDを確認し、現在世代のcreated
 
 60秒猶予だけの実装で、HTTP進行中に保守時計を期限より先へ進めると成功証拠が0件になるREDを確認した。必要性が再現されたため、BeginAttemptのcommit前からHTTP結果確定まで世代別のプロセス内guardを保持する。期限保守だけがguardを参照し、配送認可へ流用しない。commit失敗・HTTP終了で解放する。プロセス喪失後の結果不明は成功として補完しない。
 
-修正後のstore/relay通常試験は成功（24.062秒/11.652秒）。過去のReject資格fixtureがcreated=1だったため、期限ではなく資格を検証する現在時刻へ修正した。新規期限fixtureの複文バインド誤りも分割して修正。実Redis5状態試験はSQLite driverの試験側import不足で初回失敗し、明示import後に再実行中。
+修正後のstore/relay通常試験は成功（24.062秒/11.652秒）。過去のReject資格fixtureがcreated=1だったため、期限ではなく資格を検証する現在時刻へ修正した。新規期限fixtureの複文バインド誤りも分割して修正。実Redis5状態試験はSQLite driverの試験側import不足で初回失敗し、明示import後に再実行した。
 
 実Redisのwaiting/orphan HASH/paused/delayed/初回試行前activeの5状態は成功（0.187秒）。HASH再投入が所属を直さないことと、SQLite期限保守だけでdead・予約解放が確定すること、遅延workerが送信を始めないこと、明示Retryの新created/世代を許可することを確認した。猶予がHTTP開始期間を延ばさず、cursor確定失敗でdead化と予約解放がrollbackされる試験も成功した。
 
@@ -67,15 +66,28 @@ BeginAttemptが7日超過を許可するREDを確認し、現在世代のcreated
 
 周期は1秒、最大8反復/250ms開始予算を維持する。空のActor/参加解除は読み取り専用のready probeでwriter Txを開かず、通知・取消の再認可は各Tx内で行う。容量再集計と原本保守は別途必要なまま残す。
 
-測定はLinux Go 1.27.5の合成SQLite台帳。複数messageへ分散するが、同じ公開object/参照bodyを複製した構造試験であり、署名検証済みの百万投稿や本番SLOではない。100万未完了配送は通常受付上限を超える人工負荷。連続APIと実RunMaintenanceを分ける。修正後の途中結果は1万API 295.038ms/Runner 2266.360ms、10万API 3461.822ms/Runner 14003.682ms、100万API 34384.825msで各残存0。100万Runnerは測定中。
+測定はLinux Go 1.27.5の合成SQLite台帳。複数messageへ分散するが、同じ公開object/参照bodyを複製した構造試験であり、署名検証済みの百万投稿や本番SLOではない。100万未完了配送は通常受付上限を超える人工負荷。連続APIと実RunMaintenanceを分ける。1万API 295.038ms/Runner 2266.360ms、10万API 3461.822ms/Runner 14003.682ms、100万API 34384.825ms/Runner 133105.969msで各残存0。
 
 修正後の受信側測定は全6条件成功。100万Runnerも133105.969msで完了し、残存0、取消100万件。1万/10万/100万の受付はAPI条件0.382/0.417/0.361ms、Runner条件0.484/0.411/0.430ms。連続API反復は14/104/1004回。Runner周期を外した数値を実Runner完了時間へ読み替えない。テスト全体251.026秒にはfixture準備も含まれる。
 
 送信元の実Runner測定も全4条件成功。1万原本26155.720ms・参照41282.243ms、10万原本257123.299ms・参照560326.927ms。受付は順に0.547/0.376/0.473/0.580ms。残存原本bodyは0、生成Undoは原本条件0・参照条件で各1万/10万。これは合成messageの取消/展開とSQL完了sinkの測定であり、HTTP成功の実測ではない。参照条件では別SQL writerのsinkとの併用中にgenericな保守延期警告を観測した。未計測の原因をmkq/Redis障害や本番の単一writer性能へ読み替えない。全体890.644秒にはfixture準備を含む。
 
-HTTP E2E比較は、実Redis/Outbox/WorkerとTLS sinkを使い、配送署名/Digestをsinkで検証する。入力側はHTTP署名付き要求をInbox handlerへ通し、取得用のActor/Noteは試験transportで供給する。外部Fediverse/proxy/IP秘匿の証拠ではない。初回は試験証明書の名前が宛先と一致せずTLS接続で失敗したため中止。試験内で20個の予約ドメインをSANに持つ証明書を生成し、検証無効化やURL/Host/SNIの書換えをせずに修正した。送信エラーを早期検出する検査も追加して再実行中。
+HTTP E2E比較は、実Redis/Outbox/WorkerとTLS sinkを使い、配送署名/Digestをsinkで検証する。入力側はHTTP署名付き要求をInbox handlerへ通し、取得用のActor/Noteは試験transportで供給する。外部Fediverse/proxy/IP秘匿の証拠ではない。初回は試験証明書の名前が宛先と一致せずTLS接続で失敗したため中止。試験内で20個の予約ドメインをSANに持つ証明書を生成し、検証無効化やURL/Host/SNIの書換えをせずに修正した。送信エラーを早期検出する検査も追加して再実行し、以下の条件を完走した。
 
 1万配送/20宛先のHTTP E2E比較は両条件成功。窓なし153148.946ms・65.296配送/秒、窓あり59030.481ms・169.404配送/秒。受付p95/p99は23.864/45.926msと44.700/58.775ms、配送p95/p99は132879.841/138615.703msと22646.341/25546.594ms。20件の制御Undoのp95/p99は898.645/898.645msと225.372/225.372ms。Redisコマンドは409701と422570。受付遅延とRedisコストは増えており、全指標が改善したとは扱わない。HTTP署名/Digest失敗0、各通常1万とUndo20がsentへ確定した。小標本・単発であり本番SLOではない。
+
+10万配送比較は両条件成功。通常各10万と制御Undo各20がsentへ確定し、HTTP署名/Digest検証失敗0。測定開始時の実装は9dd0ee4であり、実行中の変更は管理表示とDeleteの見積り加算である。共有開発環境で対象回帰と静的レビューも実施したため、独占CPU条件の厳密なbenchmarkや本番SLOとは扱わない。
+
+| 10万配送・20宛先 | 窓なし | 窓あり |
+| --- | ---: | ---: |
+| 完了ms | 1565222.733 | 484094.366 |
+| 通常配送/秒 | 63.889 | 206.571 |
+| 受付p95/p99 ms | 37.259 / 71.840 | 52.170 / 88.682 |
+| 配送p95/p99 ms | 1423799.907 / 1484361.158 | 350807.678 / 424916.313 |
+| 制御Undo p95/p99 ms | 927.075 / 927.075 | 313.510 / 313.510 |
+| Redisコマンド | 3951842 | 3993638 |
+
+この単発条件ではスループットと配送/制御待ちが改善し、受付遅延とRedisコマンドは増加した。1万/10万で全指標の改善や障害時の長期公平性を保証しない。
 
 長期の投入判定で終端予約を毎回走査しないよう、予約だけの整理を追加した。64配送を終端化しても予約64行が残るREDを確認。終端または配送世代変更ではticketを同じTxで削除し、遅延ackはticket不在と配送state/世代CASで無効化する。再試行/順序待ちの非終端ticketは再予約tokenのため保持する。HTTP試行/成功の証拠は別台帳のまま保持し、遅延ack後もsent64件・HTTP成功証拠64件が残るGREENを確認した。新しい表・索引は追加していない。
 
@@ -128,3 +140,26 @@ Deleteの受付/Retryは上限でも拒否せず、予定配送を見積りに�
 案のみ: 本人の不可逆な非公開化/遮断・取消指示を先にcommitし、所有権・source/recipient世代・既存の原本権限を凍結した有界workerへ物理取消と参照Undoを移す。退会と異なる著者単位の指示・監査・再開契約が必要になるため、既存の本人取消を容量で拒否したり、広い述語を段階タスクへそのまま移したりしない。今回この契約変更は実装しない。
 
 R9-07は所有者指定により見送り。pending抽出SQLに論理取消の条件を追加していない。
+
+## 最終一括検証
+
+Linux Go 1.27.5、使い捨てRedis 8.0.2、govulncheck v1.10.0で実施。Go JSONのTest付きpass/fail/skipイベントを集計し、packageイベントは加算していない。
+
+| 検査 | 結果 |
+| --- | --- |
+| gofmt / tidy / tidy-diff / verify | 成功。go.mod/go.sum変更なし |
+| go vet ./... | 成功 |
+| go test -count=1 ./... | 627成功・失敗0・skip9、44.488秒 |
+| go test -race -count=1 ./... | 627成功・失敗0・skip9、344.501秒。race検出なし |
+| govulncheck ./... | 成功、検出なし |
+| Python配布/測定ツール試験 | 9成功・失敗0 |
+
+skip9は既存の任意性能試験6件と第9次のHTTP E2E/送信元/受信側規模試験3件。第9次は別実行した上記実測であり、通常/raceの成功数へ重複加算しない。第8次の通常/race各571成功・失敗0・skip6と過去成果物は変更していない。
+
+実Redisのバッチ・重複ID・identity/JSON破損・HASH孤立・Marker障害・stall/Drain、Redis停止/再起動/消失、投入後/HTTP結果前後のプロセスクラッシュ、SQLite FULL・旧版移行・snapshot復元、旧Follow/新Follow・Note/Question・遅延結果の既存回帰を含む。追加した`TestReview9WindowRedisLossReusesHeldReservations`は、接続待ち中のqueued4件を維持し、この試験専用Redis名前空間を消失させた後、Missing照合によって同じ4配送/世代を再投入できることを通常/raceで確認した。時間だけで再投入せず、他の試験名空間は変更しない。本番にRedis内部キー操作を追加していない。
+
+GitHubは[run 48721565546](https://github.com/AoiKagase/Fedispan/actions/runs/48721565546)が最新で、基準a3541bdの4job（security、linux、Linux build、FreeBSD build）は全成功。今回の枝はpushしておらず、このCIを今回差分の成功証拠へ流用しない。[mkq最新Release](https://github.com/Elythia-Network/mkq/releases/latest)はv1.7.0、[189](https://github.com/Elythia-Network/mkq/issues/189)・[190](https://github.com/Elythia-Network/mkq/issues/190)・[191](https://github.com/Elythia-Network/mkq/issues/191)はopenのまま。依存更新・重複Issue・上流投稿は行っていない。既存の上流補足案を維持する。
+
+未達: 複数解除/Actor Delete/通常配送とRedis・proxy停止・SQLite FULL・長期GC pinを組み合わせた全条件の規模別HTTP性能matrixは未実施。個別fault回帰と合成Runner測定をその代用にしない。六実装相互接続、独立署名fixture、外部proxyの実IP秘匿、FreeBSD実機、Valkey、長時間障害/継続流入、既存の鍵/所有権/安全性台帳/GC課題は公開ゲートとして残す。
+
+配布候補は次のclean commitを入力に、Linux/FreeBSD amd64・CGO無効の反復ビルド、SBOM・検出ライセンス一覧・LICENSE・checksumを生成して検証する。署名・タグ・公開承認とは区別する。

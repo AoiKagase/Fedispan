@@ -1,12 +1,14 @@
 # 長期保持と安全性台帳
 
-現行スキーマはv17。v13で導入した保持方針に、Actor Deleteの段階処理とv16通知会計を加えています。[公開ゲート](RELEASE-GATES.md)と[段階処理](ACTOR-DELETE-STAGING.md)を併読してください。
+現行スキーマはv19。v13で導入した保持方針に、Actor Deleteの段階処理とv16通知会計、v19投入予約/未展開Undoを加えています。[公開ゲート](RELEASE-GATES.md)と[段階処理](ACTOR-DELETE-STAGING.md)を併読してください。
 
 通常運用の清掃は毎分・件数制限付き。安全性情報を期限だけで消さない。
 原本の消去は論理消去であり、WAL・バックアップ・SSDの物理消去を保証しない。
 
 | 台帳 | 現行保持方針・理由 |
 | --- | --- |
+| enqueue_reservations | 投入結果不明もheldとして保持。試行開始・明示待機例外・取消で解放し、終端/世代変更では削除。時間だけで再投入しない |
+| deferred_undos | 展開または現在資格の不一致確認までFollow/Inboxを保持。残件中は取消完了とせず、既存の未完了指示によるGC保護を維持 |
 | follow_history | 恒久予約。過去Follow IDの再利用と旧世代復活を防ぐ。消失した旧履歴は捏造しない |
 | tentative_objects | 7日。受信時最大1000件、定期清掃は指定件数まで。恒久版障壁とは独立 |
 | verified_objects / verified_aliases | 所有権・alias対応を恒久保持。本文の寿命と分離 |
