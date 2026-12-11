@@ -389,10 +389,23 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 		return e
 	}
 	defer t.Rollback()
+	watch := s.windows.Load() && ctx.Value(quietOutboxKey{}) != true
+	observe := watch && ctx.Value(observeOutboxKey{}) == true
+	var before, after int64
+	if observe {
+		if e = t.QueryRowContext(ctx, "SELECT total_changes()").Scan(&before); e != nil {
+			return e
+		}
+	}
 	if e = f(t); e != nil {
 		return e
 	}
-	if e = t.Commit(); e == nil && ctx.Value(quietOutboxKey{}) != true {
+	if observe {
+		if e = t.QueryRowContext(ctx, "SELECT total_changes()").Scan(&after); e != nil {
+			return e
+		}
+	}
+	if e = t.Commit(); e == nil && watch && (!observe || after > before) {
 		s.wakeOutbox()
 	}
 	return e
@@ -722,6 +735,9 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 
 // CAS prevents a fast worker from being overwritten by a late producer ack.
 func (s *Store) Transition(ctx context.Context, j jobqueue.Job, from, to, reason string) error {
+	if to == "sent" || to == "dead" || to == "cancelled" {
+		ctx = context.WithValue(ctx, quietOutboxKey{}, false)
+	}
 	return s.tx(ctx, func(t *sql.Tx) error {
 		return transitionTx(ctx, t, j, from, to, reason)
 	})

@@ -24,8 +24,12 @@ func probeMax(a *atomic.Int64, n int64) {
 
 // Synthetic mkq-only pressure, not HTTP/proxy/SQLite E2E or a production SLO.
 func TestReview8DelayPressureMeasurements(t *testing.T) {
-	if os.Getenv("FEDISPAN_REVIEW8_PERFORMANCE") != "1" {
+	if os.Getenv("FEDISPAN_REVIEW8_PERFORMANCE") != "1" && os.Getenv("FEDISPAN_REVIEW9_PERFORMANCE") != "1" {
 		t.Skip("explicit performance run")
+	}
+	delay := 250 * time.Millisecond
+	if os.Getenv("FEDISPAN_REVIEW9_PERFORMANCE") == "1" {
+		delay = time.Second
 	}
 	for _, size := range []int{10000, 100000} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -51,7 +55,7 @@ func TestReview8DelayPressureMeasurements(t *testing.T) {
 				probeMax(&maxStarted, int64(j.AttemptsStarted))
 				if j.Data.Value == "held" && time.Now().Before(release) {
 					delays.Add(1)
-					return nil, mkq.Delay(250 * time.Millisecond)
+					return nil, mkq.Delay(delay)
 				}
 				if j.Data.Value == "healthy" {
 					healthy <- time.Now()
@@ -92,6 +96,7 @@ func TestReview8DelayPressureMeasurements(t *testing.T) {
 			var mem runtime.MemStats
 			runtime.ReadMemStats(&mem)
 			data := map[string]any{"kind": "delay_pressure", "rows": size, "concurrency": 16, "hold_seconds": 3, "delay_ms": 250, "elapsed_ms": float64(time.Since(start).Microseconds()) / 1000, "dispatches": calls.Load(), "delay_moves": delays.Load(), "attempts_made_max": maxMade.Load(), "attempts_started_max": maxStarted.Load(), "redis_commands": after["total_commands_processed"] - before["total_commands_processed"], "redis_cpu_seconds": after["used_cpu_sys"] + after["used_cpu_user"] - before["used_cpu_sys"] - before["used_cpu_user"], "redis_memory_bytes": after["used_memory"], "redis_connections": after["connected_clients"], "go_heap_bytes": mem.Alloc, "healthy_dispatch_ms": float64((<-healthy).Sub(start).Microseconds()) / 1000, "control_dispatch_ms": float64((<-control).Sub(start).Microseconds()) / 1000}
+			data["delay_ms"] = int64(delay / time.Millisecond)
 			data["process_resources"] = processProbeResources()
 			encoded, _ := json.Marshal(data)
 			t.Log("measurement " + string(encoded))

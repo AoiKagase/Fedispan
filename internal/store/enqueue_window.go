@@ -11,6 +11,11 @@ import (
 )
 
 type quietOutboxKey struct{}
+type observeOutboxKey struct{}
+
+func observeOutboxContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, observeOutboxKey{}, true)
+}
 
 // OutboxContext prevents the producer's own bookkeeping from waking itself.
 func OutboxContext(ctx context.Context) context.Context {
@@ -92,6 +97,15 @@ func (s *Store) ReleaseEnqueue(ctx context.Context, j jobqueue.Job, reason strin
 	if !s.windows.Load() {
 		return nil
 	}
+	var held bool
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM enqueue_reservations WHERE delivery_id=? AND generation=? AND state='held')", j.DeliveryID, j.Generation).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return nil
+	}
+	ctx = context.WithValue(ctx, quietOutboxKey{}, false)
+	ctx = observeOutboxContext(ctx)
 	return s.tx(ctx, func(t *sql.Tx) error { return releaseEnqueueTx(ctx, t, j, reason) })
 }
 

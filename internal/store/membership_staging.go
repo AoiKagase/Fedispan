@@ -70,6 +70,7 @@ func stageMembershipTx(ctx context.Context, t *sql.Tx, actor, follow, state, rea
 // membership state/follow mismatch already denies old workers, retries and GETs.
 // Cursors, accounting and generated Undo rows commit together and resume safely.
 func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
+	ctx = observeOutboxContext(ctx)
 	var selected int64
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var event, cursor, maxDelivery, maxMessage, maxSource int64

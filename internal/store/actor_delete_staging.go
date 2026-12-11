@@ -273,6 +273,7 @@ func actorCancellationBarred(ctx context.Context, t *sql.Tx, j jobqueue.Job) (bo
 // AdvanceActorDeletions performs one durable SQLite maintenance batch. Redis
 // availability and mkq identity never participate in this local transaction.
 func (s *Store) AdvanceActorDeletions(ctx context.Context, limit int) error {
+	ctx = observeOutboxContext(ctx)
 	if limit < 1 || limit > 128 {
 		return fmt.Errorf("invalid actor cancellation batch")
 	}

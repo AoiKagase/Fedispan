@@ -57,7 +57,8 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 		return false, ErrConflict
 	}
 	more := false
-	err := s.tx(ctx, func(t *sql.Tx) error {
+	freed := false
+	err := s.tx(OutboxContext(ctx), func(t *sql.Tx) error {
 		var legacyQueued *deliveryExpiryCursor
 		for _, state := range []string{"pending", "queued"} {
 			key := "delivery_expiry_cursor"
@@ -118,10 +119,16 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 				if c.created > cutoff || s.attemptActive(c.job) {
 					continue
 				}
-				if _, err := t.ExecContext(ctx, `UPDATE deliveries SET state='dead',updated=?,last_error='delivery expired'
- WHERE id=? AND generation=? AND state IN ('pending','queued') AND created<=?`, at.Unix(), c.job.DeliveryID, c.job.Generation, cutoff); err != nil {
+				r, err := t.ExecContext(ctx, `UPDATE deliveries SET state='dead',updated=?,last_error='delivery expired'
+	WHERE id=? AND generation=? AND state IN ('pending','queued') AND created<=?`, at.Unix(), c.job.DeliveryID, c.job.Generation, cutoff)
+				if err != nil {
 					return err
 				}
+				n, err := r.RowsAffected()
+				if err != nil {
+					return err
+				}
+				freed = freed || n > 0
 			}
 			more = more || len(page) == limit
 			if len(page) < limit {
@@ -138,5 +145,8 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 		}
 		return nil
 	})
+	if err == nil && freed {
+		s.wakeOutbox()
+	}
 	return more, err
 }

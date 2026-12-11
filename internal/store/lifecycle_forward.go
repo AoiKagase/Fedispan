@@ -491,6 +491,7 @@ func (s *Store) CleanupOriginals(ctx context.Context, at time.Time) error {
 // CleanupOriginalsBatch reports whether a full bounded batch was consumed.
 // It does not count or scan the whole backlog between cleanup transactions.
 func (s *Store) CleanupOriginalsBatch(ctx context.Context, at time.Time) (bool, error) {
+	ctx = observeOutboxContext(ctx)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var more bool
