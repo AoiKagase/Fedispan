@@ -17,10 +17,24 @@ func Pump(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int) e
 }
 func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int, at time.Time) error {
 	ctx = store.OutboxContext(ctx)
-	jobs, e := s.Batch(ctx, "pending", at.Unix(), limit)
-	if e != nil || len(jobs) == 0 {
+	candidates, e := s.PrepareEnqueue(ctx, at.Unix(), limit)
+	if e != nil || len(candidates) == 0 {
 		return e
 	}
+	return pumpPrepared(ctx, s, p, candidates)
+}
+
+func pumpPrepared(ctx context.Context, s *store.Store, p jobqueue.Producer, candidates []store.EnqueueCandidate) error {
+	ctx = store.OutboxContext(ctx)
+	jobs := make([]jobqueue.Job, 0, len(candidates))
+	tokens := make(map[jobqueue.Job]int64, len(candidates))
+	uncertainJobs := make(map[jobqueue.Job]bool, len(candidates))
+	for _, c := range candidates {
+		jobs = append(jobs, c.Job)
+		tokens[c.Job] = c.Token
+		uncertainJobs[c.Job] = c.Uncertain
+	}
+	var e error
 	var first error
 	// Each inspection result has a bounded durable finalization. If Redis used
 	// the operation deadline, persist that result once, then stop inspecting.
@@ -32,11 +46,7 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 	if inspector, ok := p.(jobqueue.Inspector); ok {
 		ready := make([]jobqueue.Job, 0, len(jobs))
 		for _, j := range jobs {
-			uncertain, err := s.EnqueueUncertain(ctx, j)
-			if err != nil {
-				return err
-			}
-			if !uncertain {
+			if !uncertainJobs[j] {
 				ready = append(ready, j)
 				continue
 			}
@@ -74,22 +84,6 @@ func pumpAt(ctx context.Context, s *store.Store, p jobqueue.Producer, limit int,
 		}
 		jobs = ready
 	}
-	if len(jobs) == 0 {
-		return first
-	}
-	ready := make([]jobqueue.Job, 0, len(jobs))
-	tokens := make(map[jobqueue.Job]int64, len(jobs))
-	for _, j := range jobs {
-		token, allowed, err := s.ReserveEnqueue(ctx, j)
-		if err != nil {
-			return err
-		}
-		if allowed {
-			ready = append(ready, j)
-			tokens[j] = token
-		}
-	}
-	jobs = ready
 	if len(jobs) == 0 {
 		return first
 	}
@@ -198,6 +192,20 @@ func reconcileBefore(ctx context.Context, s *store.Store, p jobqueue.Inspector, 
 // and shutdown. A failed remote call ends the cycle immediately.
 func outboxCycle(ctx context.Context, s *store.Store, p jobqueue.Producer, i jobqueue.Inspector, batch int, reconcile bool) error {
 	start := time.Now()
+	if !reconcile {
+		candidates, err := s.PrepareEnqueue(store.OutboxContext(ctx), time.Now().Unix(), batch*8)
+		if err != nil {
+			return err
+		}
+		for len(candidates) > 0 {
+			n := min(batch, len(candidates))
+			if err := pumpPrepared(ctx, s, p, candidates[:n]); err != nil {
+				return err
+			}
+			candidates = candidates[n:]
+		}
+		return nil
+	}
 	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
 		if err := ctx.Err(); err != nil {
 			return err

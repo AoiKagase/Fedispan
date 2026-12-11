@@ -186,3 +186,9 @@ clean入力`bb1da9afec873ecd7aef5aae0d6fca4d95b6a934`からLinux/FreeBSD amd64�
 相関副問い合わせによる予約走査をREDで検出し、v20のtuple INへ変更してGREEN。v19移行自体は変更していない。実行計画は予約主キーのSEARCH、messages_source_activity、deliveries_messageを使用し、相関なし。held/released各5万件の予約と128件のCreate取消を同一Txでcommitする試験は、v18起点4ms、v19起点15msで成功（Windows Go 1.27.5、初回測定）。保存層の通常試験は成功（27.762秒）。
 
 member/actor triggerはともに予約表SCANと相関SCALAR SUBQUERYを使用するが、内側のdelivery/message/sourceは主キーSEARCH。sourceの128回反復とは頻度が異なるため、現段階では変更していない。この単発走査の負荷は最終規模測定でも確認する。
+
+### 2. 空き宛先の選択
+
+満杯時の書き込み2行を検出するREDから、書き込み0行のGREENへ修正した。周期の選択・予約を同じTxへまとめ、heldを一度走査して宛先/制御区分別に集計し、そのTx内で最終枠確認する。満杯の両枠を持つ宛先は配送表を走査しない。その他は既存deliveries_pending_recipientでFollow/rowid順に128行まで確認し、backoff・通常/制御枠を適用する。updated順のソートとwindow_full更新を廃止。held pendingの不明結果は枠が満杯でも先に再照合候補へ戻す。現メンバーの承認状態・現Followによる候補の切り捨ては行わない。
+
+停止16宛先・通常5万件・両枠満杯の回帰では、健全宛先の新しい通常配送とDeleteを1.998msで選択、書き込みはその2予約のみ。不明held結果の再選択も成功。実行計画は宛先部分索引SEARCH、message/retry主キーSEARCH、一時ソートなし。Pumpの部分成功・identity照合・キャンセル後確定などの対象回帰も成功。実Redis試験はこの段階では環境未指定のためskipであり、最終検証で別記する。

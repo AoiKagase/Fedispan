@@ -43,6 +43,9 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
+	enqueueMu            sync.Mutex
+	enqueueAfter         string
+	enqueuePositions     map[string]enqueuePosition
 	attemptMu            sync.Mutex
 	activeAttempts       map[jobqueue.Job]int
 	capacityMu           sync.Mutex

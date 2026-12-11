@@ -1,5 +1,13 @@
 package store
 
+// Seek to the next destination without reading departed membership history or
+// walking a full destination's delivery rows. Both order and seek use the
+// existing partial index, including historical Follow tuples and Rejects.
+const windowDestinationSQL = `SELECT r.actor,r.host FROM deliveries d INDEXED BY deliveries_pending_recipient
+ CROSS JOIN members r ON r.actor=d.recipient
+ WHERE d.state IN ('pending','queued') AND d.recipient>?
+ ORDER BY d.recipient,d.recipient_follow,d.rowid LIMIT 1`
+
 // Bound each priority group before combining. The ordinary scan can stop at its
 // limit instead of sorting every pending row by a joined message-kind CASE.
 const pendingBatchSQL = `WITH controls AS (

@@ -68,14 +68,7 @@ func (s *Store) ReserveEnqueue(ctx context.Context, j jobqueue.Job) (int64, bool
 			return err
 		}
 		if used >= limit {
-			// Rotate the rejected candidate behind other pending work. Backoff
-			// alone would select the same oldest prefix on every one-second tick.
-			if _, err := t.ExecContext(ctx, `UPDATE deliveries SET updated=max(updated+1,unixepoch()) WHERE id=? AND generation=? AND state='pending'`, j.DeliveryID, j.Generation); err != nil {
-				return err
-			}
-			_, err := t.ExecContext(ctx, `INSERT INTO enqueue_retries VALUES(?,?,0,?,'window_full')
- ON CONFLICT(delivery_id) DO UPDATE SET generation=excluded.generation,next_at=excluded.next_at,error_class='window_full'`, j.DeliveryID, j.Generation, now()+1)
-			return err
+			return nil
 		}
 		token++
 		_, err = t.ExecContext(ctx, `INSERT INTO enqueue_reservations(delivery_id,generation,token,host,control,state,reserved,touched)
