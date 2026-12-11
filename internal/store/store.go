@@ -43,21 +43,24 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
-	enqueueMu        sync.Mutex
-	enqueueAfter     string
-	enqueuePositions map[string]enqueuePosition
-	attemptMu        sync.Mutex
-	activeAttempts   map[jobqueue.Job]int
-	capacityMu       sync.Mutex
-	ordinaryCapacity int
-	windows          atomic.Bool
-	outboxWake       chan struct{}
-	batchSequence    atomic.Uint64
-	storageLimits    StorageLimits
-	diskFree         func(string) (uint64, error)
-	db               *sql.DB
-	base             string
-	path             string
+	enqueueMu         sync.Mutex
+	enqueueAfter      string
+	enqueuePositions  map[string]enqueuePosition
+	attemptMu         sync.Mutex
+	activeAttempts    map[jobqueue.Job]int
+	capacityMu        sync.Mutex
+	ordinaryCapacity  int
+	capacityActual    int
+	capacityChecked   time.Time
+	capacityRecounted time.Time
+	windows           atomic.Bool
+	outboxWake        chan struct{}
+	batchSequence     atomic.Uint64
+	storageLimits     StorageLimits
+	diskFree          func(string) (uint64, error)
+	db                *sql.DB
+	base              string
+	path              string
 }
 type Member struct{ Actor, Host, Inbox, FollowID, Target, State string }
 type Delivery struct {
@@ -432,14 +435,22 @@ func receipt(ctx context.Context, t *sql.Tx, id, actor, kind string) (bool, erro
 	return n == 1, nil
 }
 func capacity(ctx context.Context, t *sql.Tx, n int) error {
-	var count int
-	if e := t.QueryRowContext(ctx, "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.state IN ('pending','queued') AND m.kind<>'Undo'").Scan(&count); e != nil {
+	count, e := countCapacity(ctx, t)
+	if e != nil {
 		return e
 	}
 	if count+n > MaxOutstanding {
 		return ErrCapacity
 	}
 	return nil
+}
+
+func countCapacity(ctx context.Context, t *sql.Tx) (int, error) {
+	var count int
+	if e := t.QueryRowContext(ctx, "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.state IN ('pending','queued') AND m.kind<>'Undo'").Scan(&count); e != nil {
+		return 0, e
+	}
+	return count, nil
 }
 func scanMember(r interface{ Scan(...any) error }) (Member, error) {
 	var m Member

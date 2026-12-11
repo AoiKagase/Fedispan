@@ -10,6 +10,8 @@ Go製の招待制ActivityPubリレーです。
 
 **開発中のため、正式公開・公開リレー運用は保留です。** [公開ゲート](docs/RELEASE-GATES.md)を確認してください。
 
+現行DBはSQLite v20です。第9次追加修正の実測結果・未達は[検証報告](docs/REVIEW9-REPORT.md)を参照してください。
+
 ## 必要環境
 
 Go 1.27.4以上、Redis 7以上、HTTPSリバースプロキシ、SQLite用のローカルディスクが必要です。対象OSはLinux / FreeBSDです。

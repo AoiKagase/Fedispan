@@ -1,14 +1,25 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v19
+## Current contract: SQLite v20
 
 The v19 admission window holds per-host normal/control reservations until the
 first successful BeginAttempt transaction, with explicit ordering/lineage wait
-exceptions. Deferred reference Undo recipients retain their frozen Follow and
-Inbox and keep cancellation unfinished until resolved. A seven-day delivery
+exceptions. Each cycle selects available destinations and reserves under one
+writer transaction. New reference Undo notifications expand directly into pending
+deliveries in bounded transactions without outstanding-count limits. Historical
+v19 deferred recipients retain their frozen Follow and Inbox until drained through
+undo_wait. The v20 migration only replaces the source reservation trigger; no
+new tables, indexes or configuration are introduced. A seven-day delivery
 lifetime forbids new HTTP attempts; bounded maintenance adds a sixty-second
-terminalization grace and protects process-local active attempts. These changes
+terminalization grace, independent pending/queued cursors, and process-local active
+attempt protection. These changes
 do not broaden the v18 acknowledgement contract below. See [review 9](REVIEW9-REPORT.md).
+
+The bounded ready batch orders controls first and interleaves destination turns.
+Candidate SQL returns only pending rows while retaining the mixed-state partial
+index predicate. Returned candidate counts are bounded; traversal of preceding
+queued index entries is not a fixed raw-row budget. This distinction is explicitly
+owner-approved and does not add another queue or worker wait manager.
 
 For large membership termination, the owner-approved v18 contract commits the
 membership state, old Follow barrier, cancellation instruction and audit event

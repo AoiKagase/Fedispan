@@ -1,6 +1,6 @@
 # FediSpan 設計ノート
 
-現行はSQLite v19・mkq v1.7.0（公式AddBulk）です。通常Activityの202、HTTP 410の資格照合と解除commit、大規模参加解除とActor Deleteの承認済み段階処理を維持します。v19の投入窓・未展開Undo・期限保守は[第9次報告](REVIEW9-REPORT.md)を参照してください。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
+現行はSQLite v20・mkq v1.7.0（公式AddBulk）です。通常Activityの202、HTTP 410の資格照合と解除commit、大規模参加解除とActor Deleteの承認済み段階処理を維持します。投入窓・Undo直接展開・旧台帳排出・期限保守は[第9次報告](REVIEW9-REPORT.md)を参照してください。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
 
 ## 明示的な外部通信プロキシ
 

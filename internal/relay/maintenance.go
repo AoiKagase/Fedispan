@@ -41,7 +41,7 @@ func retentionCycle(ctx context.Context, s *store.Store, terminalDays, receiptDa
 
 func localMaintenanceCycle(ctx context.Context, s *store.Store) error {
 	capacityCtx, capacityCancel := context.WithTimeout(ctx, 2*time.Second)
-	capacityErr := s.RecountCapacity(capacityCtx)
+	capacityErr := s.RefreshCapacity(capacityCtx)
 	capacityCancel()
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	start := time.Now()

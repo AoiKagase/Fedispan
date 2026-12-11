@@ -82,3 +82,9 @@ REVIEW5-REPORT/RELEASE-GATESを参照し、相互接続・実機・長時間負�
 ## 第8次レビューの承認済み契約（v18）
 
 現行SQLiteはv18。所有者承認により、大規模なHTTP410/Undo(Follow)/Suspend/参加Actor Blockは即時の参加状態・旧Follow配送禁止・取消指示・監査eventをcommitし、物理取消・参照Undo・最終件数を後続の有界処理で確定する。HTTP410のPOST/配送identity/Inbox/Follow/approved照合を維持し、GET/CONNECTの410を解除へ使わない。途中件数を確定値と表示しない。旧Followと新Followを混同せず、Delete/Undo原本・他著者・版障壁を維持する。詳細と未達はREVIEW8-REPORT/RELEASE-GATESを参照。v17以前の現在表記は履歴。
+
+## 第9次追加修正の承認済み契約（v20）
+
+現行SQLiteはv20。v19移行を保持し、source予約triggerだけを差し替える。新しい表・索引・設定を追加しない。投入は宛先/制御区分の空き枠、held不明結果の再照合、backoff、既存EnqueueBatchと公式AddBulkを維持する。新規Undoは有界Txで直接pending配送へ展開し、Undo件数上限と新規未展開台帳を廃止する。既存deferred_undosとundo_waitは排出完了まで残す。期限保守はpending/queuedの独立cursorと予算を持つ。容量見積り上限では実数を確認し、集計失敗を受付許可へ変えない。検証と未達はdocs/REVIEW9-REPORT.mdを参照。R9-02、R9-03、R9-07、同期Undo経路の段階化は今回の対象外。v19以前の現在表記は履歴。
+
+追加承認により、readyバッチは制御優先で宛先の1件目、2件目の順に並べる。待機管理は新設しない。候補SQLは既存部分索引の条件を維持したままpendingへ絞る。返却候補件数は有界だが、queued先行行のSQL内部走査に生行数の固定上限は保証しない。この区別を検証・報告で隠さない。

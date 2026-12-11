@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestReview9DeleteAddsCapacityWithoutRefusal(t *testing.T) {
@@ -48,6 +49,15 @@ func TestReview9DeleteAddsCapacityWithoutRefusal(t *testing.T) {
 			}
 			next := incoming("capacity-next", "Create")
 			next.Object += "-next"
+			// Refusal is now confirmed against real capacity, not only an
+			// injected stale estimate. Keep this fixture genuinely full.
+			if _, err := s.db.Exec(`INSERT INTO messages(id,kind,body,created) VALUES('capacity-padding','Announce',x'',0);
+WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000)
+INSERT INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated)
+SELECT 'capacity-padding-'||x,'capacity-padding','https://destination.example/actor','https://destination.example/follow','https://destination.example/inbox',0,0 FROM n;`); err != nil {
+				t.Fatal(err)
+			}
+			s.capacityChecked = time.Time{}
 			if err := s.Ingest(ctx, next); !errors.Is(err, ErrCapacity) {
 				t.Fatal("normal admission ignored newly added Delete", err)
 			}
