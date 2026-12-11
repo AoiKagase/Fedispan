@@ -737,10 +737,10 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 		}
 		if c.Kind == "Update" && c.ObjectType != "Question" {
 			var existing int
-			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN messages p ON p.source_activity=a.id WHERE a.object_ref=? AND a.actor=? AND a.kind='Update' AND a.version=? AND a.id<>? AND a.state IN ('active','superseded') AND
+			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM activity_sources a JOIN messages p ON p.source_activity=a.id WHERE a.object_ref=? AND a.actor=? AND a.kind='Update' AND a.version=? AND a.id<>? AND
  (EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=p.id AND d.recipient=? AND d.recipient_follow=? AND
- (d.state='sent' OR (d.state IN ('pending','queued') AND `+actorCancellationPendingSource+` AND (p.mode<>'original' OR p.original_expires>unixepoch() AND length(p.body)>0)) OR
- (d.state='dead' AND (?='' OR NOT EXISTS(SELECT 1 FROM activity_fingerprints f WHERE f.activity_id=a.id AND f.digest=?))))) OR
+ (d.state='sent' OR (d.state IN ('pending','queued') AND a.state IN ('active','superseded') AND `+updateOpportunitySourceSQL+` AND (p.mode<>'original' OR p.original_expires>unixepoch() AND length(p.body)>0)) OR
+ (d.state='dead' AND a.state IN ('active','superseded') AND `+updateOpportunitySourceSQL+` AND (?='' OR NOT EXISTS(SELECT 1 FROM activity_fingerprints f WHERE f.activity_id=a.id AND f.digest=?))))) OR
  EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=a.object_ref AND v.author=a.author AND v.version=a.version AND v.recipient=? AND v.recipient_follow=?))`, c.Object, c.Actor, version, c.ID, m.Actor, m.FollowID, c.Fingerprint, c.Fingerprint, m.Actor, m.FollowID).Scan(&existing); e != nil {
 				return e
 			}
@@ -748,7 +748,7 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 				continue
 			}
 			var opportunities int
-			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity WHERE a.object_ref=? AND a.author=? AND a.kind='Update' AND a.version=? AND d.recipient=? AND d.recipient_follow=? AND (`+actorCancellationPendingSource+` OR EXISTS(SELECT 1 FROM delivery_versions v WHERE v.delivery_id=d.id AND v.generation=d.generation))`, c.Object, c.Author, version, m.Actor, m.FollowID).Scan(&opportunities); e != nil {
+			if e = t.QueryRowContext(ctx, `SELECT count(*) FROM deliveries d JOIN messages p ON p.id=d.message_id JOIN activity_sources a ON a.id=p.source_activity WHERE a.object_ref=? AND a.author=? AND a.kind='Update' AND a.version=? AND d.recipient=? AND d.recipient_follow=? AND (d.state='sent' OR `+updateOpportunitySourceSQL+` OR EXISTS(SELECT 1 FROM delivery_versions v WHERE v.delivery_id=d.id AND v.generation=d.generation))`, c.Object, c.Author, version, m.Actor, m.FollowID).Scan(&opportunities); e != nil {
 				return e
 			}
 			if opportunities >= 3 {
