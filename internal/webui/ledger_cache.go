@@ -9,6 +9,8 @@ import (
 const ledgerCacheTTL = 5 * time.Second
 const ledgerQueryBudget = 500 * time.Millisecond
 
+var errLedgerSampling = errors.New("ledger sampling in progress")
+
 type ledgerSample struct {
 	stats     map[string]int
 	lifecycle map[string]int64
@@ -27,7 +29,10 @@ func (v *server) ledgerSnapshot(ctx context.Context) (ledgerSample, error) {
 	}
 	// Do not accumulate unbounded scrape waiters behind a slow SQLite query.
 	if !v.ledgerMu.TryLock() {
-		return ledgerSample{}, errors.New("ledger sampling in progress")
+		if last := v.ledgerLast.Load(); last != nil {
+			return *last, errLedgerSampling
+		}
+		return ledgerSample{}, errLedgerSampling
 	}
 	defer v.ledgerMu.Unlock()
 	if !v.ledgerAt.IsZero() && time.Since(v.ledgerAt) < ledgerCacheTTL {
@@ -56,5 +61,8 @@ func (v *server) ledgerSnapshot(ctx context.Context) (ledgerSample, error) {
 	}
 	result := v.ledger
 	result.attempted = v.ledgerAt
+	// The maps are immutable after publication. Busy scrapes never touch the
+	// fields owned by ledgerMu, and never wait for the SQLite sampler.
+	v.ledgerLast.Store(&result)
 	return result, v.ledgerErr
 }

@@ -2,7 +2,7 @@
 <section class="section"><h2>参加解除履歴</h2>
 <p class="fine muted">直近100件。inbox_gone は登録済みInboxのHTTP 410による自動解除です。再参加には新しいFollowと管理者承認が必要です。</p>
 <div class="overflow"><table><tr><th>日時 UTC</th><th>Actor / 参加世代</th><th>理由</th><th>取消配送数</th></tr>
-{{range .MembershipEvents}}<tr><td>{{.Created.Format "2006-01-02 15:04:05"}}</td><td class="identifier">{{.Actor}}<div class="fine muted">{{.FollowID}}</div></td><td>{{.Reason}}</td><td>{{.Cancelled}}</td></tr>
+{{range .MembershipEvents}}<tr><td>{{.Created.Format "2006-01-02 15:04:05"}}</td><td class="identifier">{{.Actor}}<div class="fine muted">{{.FollowID}}</div></td><td>{{.Reason}}</td><td>{{.Cancelled}}{{if not .Completed}}（集計中・未確定）{{end}}</td></tr>
 {{else}}<tr><td colspan="4">記録された解除履歴はありません。</td></tr>{{end}}
 </table></div></section>
 <section class="section"><h2>Actor削除の整理状況</h2>

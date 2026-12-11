@@ -1,0 +1,31 @@
+# mkq互換性と運用判断（第8次）
+
+対象はmkq v1.7.0 / `005baca069ba25e2db6ede70e6bba5482064b5c0`、go-redis v9.24.1。実Redisの追加試験はRedis 8.0.2。Redis 7系列、Valkey、FreeBSD実機、外部プロキシの実運用合格へ拡張しない。
+
+## 採用を維持する契約
+
+公式AddBulkとEnqueueBatchを維持する。返却Dataは投入引数であり保存内容ではない。新規経路を全件Getへ置換せず、結果不明/再投入時のInspectorとworkerの保存identity検査を維持する。SQLiteが投入結果確定に失敗しても決定的IDと世代を変えず、terminal/CASを上書きしない。
+
+HASH存在と実際のキュー所属は別である。孤立HASHを時間だけでMissingへ変換すると稼働中Jobを二重化しうるため、自動削除・別ID発行・内部Redis操作で修復しない。公開状態APIの改善を待ち、異常は管理者調査とSQLite監査へつなぐ。独立障害probeの内部キー操作を本番へ移植しない。
+
+JSON構文/型不一致、必須identity欠落、ID/世代不一致は隔離する。Redis通信障害・context取消/timeout・型付きでない未知エラーは破損と推測しない。旧payloadを世代0として補完しない。
+
+## DelayとSharedWaiter
+
+Delayは失敗試行数を消費しないが、再dispatchでattemptsStartedとRedis/SQLite照合負荷は増える。1万/10万件のmkq単独合成負荷は[性能JSON](REVIEW8-PERFORMANCE.json)に記録する。健全な宛先/control相当Jobの遅延は全HTTPや実Delete/Undoの配送遅延と同義ではない。
+
+Marker追加失敗は、上流が公開仕様で説明する最大30秒の再dispatch遅延を持つ。独立probeでは1回のMarker書込み失敗を注入し、健全Job継続・Delayの試行非消費と約30秒後の再dispatchを観測した。20秒期限で失敗した初回fixtureを上流バグとしない。fetchNext取得直後の強制終了、Drain/heartbeat/Stopの全通信境界は別の未達ゲート。
+
+SharedWaiterは1/16/64/128のConcurrencyと同数のWorker、共有有無を比較した。保持接続数、blocking接続数、idleコマンド、CPU/メモリ、投入/遅延Jobのdispatch、Drainを分けて読む。短い合成標本から本番の接続上限や尾部SLOを決めない。現在の構成への明確な総合改善と障害matrixの証拠が不足するため、導入しない。
+
+## 公式監視APIの評価
+
+`Queue.Counts`はwait/active/delayed/prioritized/completed/failedをLua 1往復へ集約する。pausedを含めるとmeta確認の追加往復があり、v6形式ではpaused件数とwait件数が重複する。全項目の単純合算をSQLiteとの差分としない。5状態の100回取得の平均時間は性能JSONに記録する。
+
+`Config.Metrics`は固定名のadded/processed/in-flight/handler duration/dispatch waitを受ける。`Config.Tracer`はAddとhandlerのspanを受ける。Queue.GetMetricsの完了/失敗時系列はWithJobMetricsの有効化と別の保存コストを持つ。retry、Delay、stalled回収、finalise失敗が独立した全ての公式counterとして提供されると仮定しない。
+
+導入時はqueue/name/status以外の任意属性、Job ID、本文、Actor/Inbox、error全文を捨て、固定labelだけを認証metricsへ出す。Tracerは秘密情報の経路になりうるため既定noopを維持する。現在はSQLite正本監視とDB非依存の固定名保守counter/histogramを追加し、Redis/mkqの全監視項目の本番接続は未完了とする。
+
+## 追加対策の判断
+
+宛先別の永続的な配送可能時刻と投入窓は、大量Delayを減らす候補である。proxyの実回復、参加世代・原本期限・版障壁の再照合と取消優先を壊さず、再起動後のstampedeも抑える必要がある。今回の短時間mkq測定だけでは採用しない。現行の投入バックオフ、通常配送枠、容量拒否、SQLite正本を維持し、長時間のHTTP混在負荷とセットで評価する。

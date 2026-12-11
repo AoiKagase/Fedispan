@@ -1,0 +1,179 @@
+{
+  "review": 8,
+  "date": "2026-12-11",
+  "schema_version": 18,
+  "base_commit": "b52f4e00644031e84cb72f5981bf179caf9ddb78",
+  "source_dirty_at_test": true,
+  "runtime_and_test_fingerprint_sha256": "56567eff454f746097b48f8ab63692731e0ad8faf04817ba86cf92eae686c032",
+  "fingerprint": "Relative cmd/internal Go inputs and go.mod/go.sum; text normalized to LF",
+  "environment": {
+    "go": "go1.27.5",
+    "normal_race_os": "linux/amd64",
+    "redis": "8.0.2",
+    "mkq": "v1.7.0",
+    "go_redis": "v9.24.1",
+    "sqlite": "v18"
+  },
+  "historical_review7": {
+    "normal_passed": 549,
+    "race_passed": 549,
+    "skip_each": 1,
+    "state": "preserved historical measurement; not rerun evidence"
+  },
+  "normal": {
+    "state": "passed",
+    "passed": 571,
+    "failed": 0,
+    "skipped": [
+      "TestReview8DelayPressureMeasurements",
+      "TestReview7HotPaths",
+      "TestReview8ExpiryBurstPerformance",
+      "TestReview8ExpiryDeliveryScale",
+      "TestReview8MembershipScale",
+      "TestReview8SharedWaiterMeasurements"
+    ],
+    "counting": "Go JSON Test events including named subtests; package events excluded",
+    "failed_tests": []
+  },
+  "race": {
+    "state": "passed",
+    "passed": 571,
+    "failed": 0,
+    "skipped": [
+      "TestReview8DelayPressureMeasurements",
+      "TestReview8SharedWaiterMeasurements",
+      "TestReview7HotPaths",
+      "TestReview8ExpiryBurstPerformance",
+      "TestReview8ExpiryDeliveryScale",
+      "TestReview8MembershipScale"
+    ],
+    "counting": "Go JSON Test events including named subtests; package events excluded",
+    "failed_tests": []
+  },
+  "checks": {
+    "gofmt": "passed; no output",
+    "tidy": "passed; dependency versions unchanged",
+    "tidy_diff": "passed",
+    "verify": "all modules verified",
+    "vet": "passed",
+    "govulncheck": "No vulnerabilities found.",
+    "linux_amd64_cgo0": "passed",
+    "freebsd_amd64_cgo0": "passed",
+    "python_tools_windows": {
+      "passed": 6,
+      "skipped": 3,
+      "failed": 0,
+      "skip_reason": "Unix-only process tests"
+    },
+    "python_tools_linux": {
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0
+    },
+    "git_diff_check": "passed before final evidence generation; repeated at completion"
+  },
+  "independent_mkq_probes": [
+    "New and duplicate payload acknowledgement including real completed/failed jobs",
+    "HASH-only/ID-only fault injection and healthy sibling continuation",
+    "Per-item partial AddBulk failure and post-write response loss",
+    "Paused/delayed, SCRIPT FLUSH and NOSCRIPT fallback",
+    "Marker ZADD failure after Delay prefetch; documented delayed redispatch"
+  ],
+  "fedispan_integration": [
+    "Stored identity and typed decode quarantine",
+    "Required job fields and generation zero distinction",
+    "Queue sampling failure does not suppress retention",
+    "Local cancellation progresses during blocked Redis call",
+    "v18 rollback/new Follow/snapshot restore/accounting/poison task fairness",
+    "128-recipient Undo expansion with 261-recipient snapshot resume",
+    "v17 migration without inferred tasks; inherited SQLite FULL, crash and backup regressions"
+  ],
+  "red_green": [
+    {
+      "test": "TestBusyLedgerSamplerRetainsSuccessfulObservation",
+      "red": "Last observation discarded under TryLock contention"
+    },
+    {
+      "test": "TestSavedJobRequiresExplicitIdentityFields",
+      "red": "Empty saved JSON accepted as generation zero"
+    },
+    {
+      "test": "TestActorDeleteDoesNotDuplicateCandidateLedger",
+      "red": "Two candidate rows duplicated into permanent result ledger"
+    },
+    {
+      "test": "TestInboxGoneStagedBlocksBeforePhysicalCancellation",
+      "red": "Large cancellation still completed synchronously"
+    },
+    {
+      "test": "TestRetentionSurvivesQueueSampleFailure",
+      "red": "Independent retention cycle absent before extraction"
+    },
+    {
+      "test": "TestMembershipCancellationUsesBoundedRowidPlan",
+      "red": "Planner selected deliveries_state_updated for each cursor range"
+    },
+    {
+      "test": "TestExpiryCleanupUsesPositiveBodyIndex",
+      "red": "Planner selected messages_original_due and revisited erased bodies"
+    }
+  ],
+  "initial_failures": [
+    {
+      "kind": "race",
+      "test": "TestActorCancellationMaintenanceSurvivesRedisOutage",
+      "cause": "500ms maintenance budget too short",
+      "fix": "Separate budgets retain original 2s bound"
+    },
+    {
+      "kind": "migration_fixture",
+      "tests": [
+        "TestLegacyBackupFixtureSchema",
+        "TestReview3V7BackupQuarantinesLegacyOwnership",
+        "TestReviewV8SuppressedCreateCanBeReplayedAfterMigration"
+      ],
+      "cause": "New trigger left in synthetic old schema",
+      "fix": "Remove v18 trigger/table/index when constructing historical fixtures"
+    },
+    {
+      "kind": "probe_fixture",
+      "test": "TestUpstreamProbePausedDelayedAndScriptFlush",
+      "cause": "Reserved internal state name used as custom Job ID",
+      "fix": "Use probe-prefixed job IDs"
+    },
+    {
+      "kind": "probe_deadline",
+      "test": "TestUpstreamProbeMarkerFailureAfterDelayPrefetch",
+      "cause": "20s deadline shorter than documented 30s marker-loss wait",
+      "fix": "45s fixture deadline; measured approximately 30s recovery"
+    },
+    {
+      "kind": "harness",
+      "cause": "Editing an executing shell script changed command offsets",
+      "fix": "Use immutable separate final harness; individual earlier check outcomes kept separate"
+    },
+    {
+      "kind": "scale_timeout",
+      "test": "TestReview8MembershipScale/1000000",
+      "cause": "State-index scan repeated for each rowid window; 600s suite timeout",
+      "fix": "NOT INDEXED selects bounded INTEGER PRIMARY KEY range; production EXPLAIN regression"
+    }
+  ],
+  "ci": {
+    "run": 48706962315,
+    "status": "completed",
+    "conclusion": "success",
+    "scope": "base master only; current local branch not pushed"
+  },
+  "unsigned_candidate": {
+    "state": "pending_clean_commit_verification",
+    "publication": "not authorized or performed"
+  },
+  "unverified": [
+    "Six-server federation and upstream signature fixtures",
+    "External proxy source-IP privacy and FreeBSD hardware",
+    "Valkey and prolonged HTTP/Redis/proxy/SQLite FULL mixed stress",
+    "Every fetchNext process-kill/heartbeat/Stop boundary",
+    "Production FIFO/retention/cancellation latency SLOs"
+  ]
+}

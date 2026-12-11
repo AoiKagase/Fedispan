@@ -1,0 +1,499 @@
+{
+  "review": 8,
+  "sample_count_per_size": 1,
+  "production_slo": false,
+  "runtime_and_test_fingerprint_sha256": "56567eff454f746097b48f8ab63692731e0ad8faf04817ba86cf92eae686c032",
+  "measurement_source_scope": "Final measurements after rowid and positive-body index fixes; prior measurements labeled separately",
+  "process_resources_semantics": "Cumulative Go test process CPU since process start; instantaneous RSS; not a FediSpan HTTP server measurement",
+  "scope": "Synthetic SQLite API or independent mkq probes; HTTP and remote effects excluded",
+  "environment": {
+    "go": "go1.27.5 linux/amd64",
+    "redis": "8.0.2",
+    "concurrent_validation_processes": true
+  },
+  "expiry": [
+    {
+      "rows": 10000,
+      "batches": 11,
+      "elapsed_ms": 31.673,
+      "remaining": 0
+    },
+    {
+      "rows": 100000,
+      "batches": 101,
+      "elapsed_ms": 329.554,
+      "remaining": 0
+    },
+    {
+      "rows": 1000000,
+      "batches": 1001,
+      "elapsed_ms": 3524.896,
+      "remaining": 0
+    }
+  ],
+  "expiry_deliveries": [
+    {
+      "rows": 10000,
+      "batches": 11,
+      "elapsed_ms": 325.231,
+      "remaining": 0
+    },
+    {
+      "rows": 100000,
+      "batches": 101,
+      "elapsed_ms": 4168.31,
+      "remaining": 0
+    },
+    {
+      "rows": 1000000,
+      "batches": 1001,
+      "elapsed_ms": 47348.656,
+      "remaining": 0
+    }
+  ],
+  "membership": [
+    {
+      "rows": 10000,
+      "admission_ms": 1.33,
+      "cleanup_ms": 383.552,
+      "steps": 81,
+      "remaining": 0
+    },
+    {
+      "rows": 100000,
+      "admission_ms": 2.017,
+      "cleanup_ms": 3962.873,
+      "steps": 784,
+      "remaining": 0
+    },
+    {
+      "rows": 1000000,
+      "admission_ms": 1.567,
+      "cleanup_ms": 32816.419,
+      "steps": 7815,
+      "remaining": 0
+    }
+  ],
+  "shared_waiter": [
+    {
+      "counts_call_ms": 0.14723,
+      "delay_lateness_ms": 0.91,
+      "dispatch_ms": 0.755,
+      "go_heap_bytes": 2732000,
+      "idle_redis_commands": 9,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.02,
+        "rss_bytes": 22753280
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 1,
+      "redis_cpu_seconds": 0.0012630000000000002,
+      "redis_memory_bytes": 1497800,
+      "shape": "one_worker",
+      "shared": false,
+      "slots": 1
+    },
+    {
+      "counts_call_ms": 0.10685,
+      "delay_lateness_ms": 0.953,
+      "dispatch_ms": 0.57,
+      "go_heap_bytes": 2683192,
+      "idle_redis_commands": 9,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.04,
+        "rss_bytes": 23482368
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 1,
+      "redis_cpu_seconds": 0.0011810000000000015,
+      "redis_memory_bytes": 1898960,
+      "shape": "one_worker",
+      "shared": true,
+      "slots": 1
+    },
+    {
+      "counts_call_ms": 0.14997,
+      "delay_lateness_ms": 0.846,
+      "dispatch_ms": 0.524,
+      "go_heap_bytes": 2595856,
+      "idle_redis_commands": 9,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.06,
+        "rss_bytes": 23318528
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 1,
+      "redis_cpu_seconds": 0.000964000000000003,
+      "redis_memory_bytes": 1904832,
+      "shape": "many_workers",
+      "shared": false,
+      "slots": 1
+    },
+    {
+      "counts_call_ms": 0.12118000000000001,
+      "delay_lateness_ms": 0.989,
+      "dispatch_ms": 0.449,
+      "go_heap_bytes": 2423184,
+      "idle_redis_commands": 9,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.09,
+        "rss_bytes": 23318528
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 1,
+      "redis_cpu_seconds": 0.0009009999999999956,
+      "redis_memory_bytes": 1910624,
+      "shape": "many_workers",
+      "shared": true,
+      "slots": 1
+    },
+    {
+      "counts_call_ms": 0.12635,
+      "delay_lateness_ms": 0.057,
+      "dispatch_ms": 1.049,
+      "go_heap_bytes": 2850288,
+      "idle_redis_commands": 129,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.13,
+        "rss_bytes": 29741056
+      },
+      "redis_blocked_clients": 16,
+      "redis_clients_delta": 15,
+      "redis_cpu_seconds": 0.0017309999999999964,
+      "redis_memory_bytes": 1975592,
+      "shape": "one_worker",
+      "shared": false,
+      "slots": 16
+    },
+    {
+      "counts_call_ms": 0.12551,
+      "delay_lateness_ms": 0.568,
+      "dispatch_ms": 0.517,
+      "go_heap_bytes": 2876720,
+      "idle_redis_commands": 114,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.17,
+        "rss_bytes": 26988544
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 15,
+      "redis_cpu_seconds": 0.0012719999999999954,
+      "redis_memory_bytes": 1974192,
+      "shape": "one_worker",
+      "shared": true,
+      "slots": 16
+    },
+    {
+      "counts_call_ms": 0.10307000000000001,
+      "delay_lateness_ms": 0.337,
+      "dispatch_ms": 0.652,
+      "go_heap_bytes": 2937528,
+      "idle_redis_commands": 129,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.22,
+        "rss_bytes": 27774976
+      },
+      "redis_blocked_clients": 16,
+      "redis_clients_delta": 16,
+      "redis_cpu_seconds": 0.0018430000000000044,
+      "redis_memory_bytes": 1991120,
+      "shape": "many_workers",
+      "shared": false,
+      "slots": 16
+    },
+    {
+      "counts_call_ms": 0.10551,
+      "delay_lateness_ms": 0.829,
+      "dispatch_ms": 0.598,
+      "go_heap_bytes": 2904664,
+      "idle_redis_commands": 114,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.26,
+        "rss_bytes": 27803648
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 15,
+      "redis_cpu_seconds": 0.001435999999999986,
+      "redis_memory_bytes": 1985968,
+      "shape": "many_workers",
+      "shared": true,
+      "slots": 16
+    },
+    {
+      "counts_call_ms": 0.10592,
+      "delay_lateness_ms": 0.415,
+      "dispatch_ms": 1.042,
+      "go_heap_bytes": 6550408,
+      "idle_redis_commands": 513,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.34,
+        "rss_bytes": 35696640
+      },
+      "redis_blocked_clients": 64,
+      "redis_clients_delta": 63,
+      "redis_cpu_seconds": 0.0035409999999999955,
+      "redis_memory_bytes": 2144072,
+      "shape": "one_worker",
+      "shared": false,
+      "slots": 64
+    },
+    {
+      "counts_call_ms": 0.10693,
+      "delay_lateness_ms": 1.423,
+      "dispatch_ms": 0.605,
+      "go_heap_bytes": 5989752,
+      "idle_redis_commands": 504,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.4,
+        "rss_bytes": 38555648
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 59,
+      "redis_cpu_seconds": 0.0034470000000000056,
+      "redis_memory_bytes": 2616496,
+      "shape": "one_worker",
+      "shared": true,
+      "slots": 64
+    },
+    {
+      "counts_call_ms": 0.10291,
+      "delay_lateness_ms": 0.311,
+      "dispatch_ms": 0.561,
+      "go_heap_bytes": 7307544,
+      "idle_redis_commands": 513,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.5,
+        "rss_bytes": 35622912
+      },
+      "redis_blocked_clients": 64,
+      "redis_clients_delta": 67,
+      "redis_cpu_seconds": 0.0031190000000000245,
+      "redis_memory_bytes": 2174560,
+      "shape": "many_workers",
+      "shared": false,
+      "slots": 64
+    },
+    {
+      "counts_call_ms": 0.10012,
+      "delay_lateness_ms": 1.436,
+      "dispatch_ms": 0.768,
+      "go_heap_bytes": 6733528,
+      "idle_redis_commands": 483,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.58,
+        "rss_bytes": 34439168
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 61,
+      "redis_cpu_seconds": 0.0043320000000000025,
+      "redis_memory_bytes": 2894784,
+      "shape": "many_workers",
+      "shared": true,
+      "slots": 64
+    },
+    {
+      "counts_call_ms": 0.12637,
+      "delay_lateness_ms": 1.647,
+      "dispatch_ms": 0.761,
+      "go_heap_bytes": 10688792,
+      "idle_redis_commands": 1025,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.69,
+        "rss_bytes": 40083456
+      },
+      "redis_blocked_clients": 128,
+      "redis_clients_delta": 128,
+      "redis_cpu_seconds": 0.0054680000000000145,
+      "redis_memory_bytes": 2365864,
+      "shape": "one_worker",
+      "shared": false,
+      "slots": 128
+    },
+    {
+      "counts_call_ms": 0.11460000000000001,
+      "delay_lateness_ms": 1.236,
+      "dispatch_ms": 0.578,
+      "go_heap_bytes": 11326392,
+      "idle_redis_commands": 943,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.79,
+        "rss_bytes": 45510656
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 127,
+      "redis_cpu_seconds": 0.004187999999999983,
+      "redis_memory_bytes": 3121472,
+      "shape": "one_worker",
+      "shared": true,
+      "slots": 128
+    },
+    {
+      "counts_call_ms": 0.12916,
+      "delay_lateness_ms": 0.731,
+      "dispatch_ms": 0.521,
+      "go_heap_bytes": 12641112,
+      "idle_redis_commands": 1025,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 0.96,
+        "rss_bytes": 41771008
+      },
+      "redis_blocked_clients": 128,
+      "redis_clients_delta": 131,
+      "redis_cpu_seconds": 0.0043950000000000655,
+      "redis_memory_bytes": 2393696,
+      "shape": "many_workers",
+      "shared": false,
+      "slots": 128
+    },
+    {
+      "counts_call_ms": 0.13149,
+      "delay_lateness_ms": 0.358,
+      "dispatch_ms": 0.671,
+      "go_heap_bytes": 11507984,
+      "idle_redis_commands": 1066,
+      "idle_seconds": 1.2,
+      "kind": "shared_waiter",
+      "process_resources": {
+        "cpu_seconds": 1.12,
+        "rss_bytes": 40247296
+      },
+      "redis_blocked_clients": 1,
+      "redis_clients_delta": 123,
+      "redis_cpu_seconds": 0.0068090000000000095,
+      "redis_memory_bytes": 3690016,
+      "shape": "many_workers",
+      "shared": true,
+      "slots": 128
+    }
+  ],
+  "delay_pressure": [
+    {
+      "attempts_made_max": 0,
+      "attempts_started_max": 4,
+      "concurrency": 16,
+      "control_dispatch_ms": 1101.899,
+      "delay_moves": 29699,
+      "delay_ms": 250,
+      "dispatches": 39701,
+      "elapsed_ms": 3775.72,
+      "go_heap_bytes": 3324128,
+      "healthy_dispatch_ms": 1101.817,
+      "hold_seconds": 3,
+      "kind": "delay_pressure",
+      "process_resources": {
+        "cpu_seconds": 7.65,
+        "rss_bytes": 30699520
+      },
+      "redis_commands": 988686,
+      "redis_connections": 19,
+      "redis_cpu_seconds": 3.67175,
+      "redis_memory_bytes": 7216128,
+      "rows": 10000
+    },
+    {
+      "attempts_made_max": 0,
+      "attempts_started_max": 2,
+      "concurrency": 16,
+      "control_dispatch_ms": 7559.428,
+      "delay_moves": 33067,
+      "delay_ms": 250,
+      "dispatches": 133069,
+      "elapsed_ms": 9743.065,
+      "go_heap_bytes": 3332488,
+      "healthy_dispatch_ms": 7558.871,
+      "hold_seconds": 3,
+      "kind": "delay_pressure",
+      "process_resources": {
+        "cpu_seconds": 25.99,
+        "rss_bytes": 33615872
+      },
+      "redis_commands": 3232829,
+      "redis_connections": 20,
+      "redis_cpu_seconds": 9.632717,
+      "redis_memory_bytes": 53636016,
+      "rows": 100000
+    }
+  ],
+  "marker_fault": [
+    {
+      "injected": 1,
+      "lateness_ms": 29925.117,
+      "classification": "documented API recovery window"
+    }
+  ],
+  "before_positive_body_index": {
+    "rows": 1000000,
+    "elapsed_ms": 110832.165,
+    "remaining": 0,
+    "scope": "Body-only cleanup; old full-original expiry index selected"
+  },
+  "historical_review7_inbox_gone": [
+    {
+      "rows": 10000,
+      "ms": 154.372
+    },
+    {
+      "rows": 100000,
+      "ms": 1767.054
+    },
+    {
+      "rows": 1000000,
+      "ms": 18681.597
+    }
+  ],
+  "initial_windows_expiry": [
+    {
+      "rows": 10000,
+      "elapsed_ms": 72.433
+    },
+    {
+      "rows": 100000,
+      "elapsed_ms": 2331.821
+    },
+    {
+      "rows": 1000000,
+      "elapsed_ms": 164121.31
+    }
+  ],
+  "initial_membership_fixture": {
+    "state": "stopped_and_replaced",
+    "reason": "Many duplicate delivery rows concentrated on one message; not representative of normal deterministic delivery identities"
+  },
+  "limitations": [
+    "Single observations, no p95/p99 inference",
+    "Concurrent host work and shared process caches affect CPU/RSS and timing",
+    "Probe control payload is not actual Delete/Undo HTTP",
+    "FediSpan HTTP CPU/RSS, SQLite checks under proxy recovery and long-term overload unmeasured",
+    "Broad task GC pin and legacy candidate rows remain"
+  ]
+}

@@ -3,6 +3,7 @@ package mkqadapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"example.com/fedispan/internal/jobqueue"
 	"example.com/fedispan/internal/telemetry"
@@ -63,6 +64,9 @@ func (a *Adapter) Inspect(ctx context.Context, j jobqueue.Job) (jobqueue.Status,
 		return jobqueue.Missing, nil
 	}
 	if err != nil {
+		if storedDecodeError(err) || errors.Is(err, jobqueue.ErrStoredIdentity) {
+			return jobqueue.Pending, jobqueue.ErrStoredIdentity
+		}
 		return jobqueue.Pending, err
 	}
 	if !validJob(stored) || stored.Data != j {
@@ -83,6 +87,14 @@ func (a *Adapter) Inspect(ctx context.Context, j jobqueue.Job) (jobqueue.Status,
 type retryAfter struct {
 	cause error
 	delay time.Duration
+}
+
+// Concrete JSON types prove saved payload corruption. Untyped, transport,
+// timeout and cancellation errors retain their transient semantics.
+func storedDecodeError(err error) bool {
+	var syntax *json.SyntaxError
+	var mismatch *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &mismatch)
 }
 
 func (e *retryAfter) Error() string { return e.cause.Error() }

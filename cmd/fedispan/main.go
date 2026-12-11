@@ -369,24 +369,7 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	}
 	go func() {
 		defer close(maintenanceDone)
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pumpCtx.Done():
-				return
-			case <-ticker.C:
-				ctx, cancel := context.WithTimeout(pumpCtx, 10*time.Second)
-				err := s.SampleQueue(ctx, time.Now())
-				if err == nil {
-					err = s.Cleanup(ctx, time.Now(), c.TerminalRetentionDays, c.ReceiptRetentionDays, 1000)
-				}
-				cancel()
-				if err != nil && pumpCtx.Err() == nil {
-					slog.Warn("retention cleanup failed")
-				}
-			}
-		}
+		relay.RunMaintenance(pumpCtx, s, c.TerminalRetentionDays, c.ReceiptRetentionDays)
 	}()
 	metadataDone := make(chan struct{})
 	go func() {

@@ -98,6 +98,9 @@ func TestActorCancellationMaintenanceSurvivesRedisOutage(t *testing.T) {
 	}
 	q := unavailableActorQueue{}
 	for n := 0; n < 40; n++ {
+		if err := localMaintenanceCycle(ctx, s); err != nil {
+			t.Fatal(err)
+		}
 		_ = outboxCycle(ctx, s, q, q, 16, false)
 		stats, err := s.AggregateLifecycle(ctx)
 		if err != nil {
@@ -154,6 +157,9 @@ func TestActorCancellationFailureDoesNotStopOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := &fakeQueue{calls: map[string]int{}}
+	if err := localMaintenanceCycle(ctx, s); err == nil {
+		t.Fatal("fixture maintenance error lost")
+	}
 	if err = outboxCycle(ctx, s, q, q, 16, false); err != nil {
 		t.Fatal("maintenance error stopped normal outbox", err)
 	}

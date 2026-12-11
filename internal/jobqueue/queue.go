@@ -3,6 +3,7 @@ package jobqueue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +16,23 @@ var ErrStoredIdentity = errors.New("stored queue job identity mismatch")
 type Job struct {
 	DeliveryID string `json:"delivery_id"`
 	Generation int    `json:"generation"`
+}
+
+// UnmarshalJSON rejects missing fields before a saved queue payload can be
+// mistaken for the valid generation zero. It accepts unknown future fields.
+func (j *Job) UnmarshalJSON(data []byte) error {
+	var saved struct {
+		DeliveryID *string `json:"delivery_id"`
+		Generation *int    `json:"generation"`
+	}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	if saved.DeliveryID == nil || *saved.DeliveryID == "" || saved.Generation == nil || *saved.Generation < 0 {
+		return ErrStoredIdentity
+	}
+	j.DeliveryID, j.Generation = *saved.DeliveryID, *saved.Generation
+	return nil
 }
 
 func (j Job) ID() string { return fmt.Sprintf("%s-%d", j.DeliveryID, j.Generation) }

@@ -2,7 +2,11 @@
 
 ## 現行の読み方
 
-現行仕様はSQLite v17・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+現行仕様はSQLite v18・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+
+第8次の[報告](REVIEW8-REPORT.md)、[試験JSON](REVIEW8-TEST-RESULTS.json)、[性能JSON](REVIEW8-PERFORMANCE.json)、[状態JSON](REVIEW8-GATES.json)、[独立レビュー](REVIEW8-INDEPENDENT-REVIEW.md)を追加しました。第7次の通常/race各549成功・skip1は過去証拠として変更しません。新規のmkq単独fault probeとFediSpan統合/SQLite試験を区別します。APIの所属制約、Marker失敗時の公開仕様内30秒待機を上流バグと断定しません。
+
+任意の規模別試験は`FEDISPAN_REVIEW8_PERFORMANCE=1`で明示起動し、`TestReview8ExpiryBurstPerformance`、`TestReview8MembershipScale`、`TestReview8SharedWaiterMeasurements`、`TestReview8DelayPressureMeasurements`を対象とします。通常suiteのskipへ成功件数を足しません。使い捨てRedis以外でfault probeを実行しません。
 
 ## 証拠一覧
 

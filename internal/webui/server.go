@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"example.com/fedispan/internal/federation"
@@ -61,21 +62,22 @@ type page struct {
 	PendingSegments, QueuedSegments, LatencySegments                     []string
 }
 type server struct {
-	ledgerMu  sync.Mutex
-	ledgerAt  time.Time
-	ledger    ledgerSample
-	ledgerErr error
-	outbound  *federation.OutboundClients
-	s         *store.Store
-	base      string
-	allowed   map[string]bool
-	ready     func(context.Context) error
-	auth      *Auth
-	template  *template.Template
-	mu        sync.Mutex
-	cache     PublicData
-	cachedAt  time.Time
-	cachedErr error
+	ledgerLast atomic.Pointer[ledgerSample]
+	ledgerMu   sync.Mutex
+	ledgerAt   time.Time
+	ledger     ledgerSample
+	ledgerErr  error
+	outbound   *federation.OutboundClients
+	s          *store.Store
+	base       string
+	allowed    map[string]bool
+	ready      func(context.Context) error
+	auth       *Auth
+	template   *template.Template
+	mu         sync.Mutex
+	cache      PublicData
+	cachedAt   time.Time
+	cachedErr  error
 }
 
 func New(s *store.Store, base string, allowed map[string]bool, ready func(context.Context) error, hash string, fallback http.Handler, options ...Option) (http.Handler, error) {
@@ -520,6 +522,15 @@ func (v *server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintf(w, "fedispan_ledger_sample_success %d\n", success)
 	fmt.Fprintf(w, "fedispan_ledger_sample_stale %d\n", 1-success)
+	busy, available := 0, 0
+	if errors.Is(err, errLedgerSampling) {
+		busy = 1
+	}
+	if !ledger.observed.IsZero() {
+		available = 1
+	}
+	fmt.Fprintf(w, "fedispan_ledger_sample_in_progress %d\n", busy)
+	fmt.Fprintf(w, "fedispan_ledger_sample_available %d\n", available)
 	if !ledger.attempted.IsZero() {
 		fmt.Fprintf(w, "fedispan_ledger_sample_attempt_timestamp_seconds %d\n", ledger.attempted.Unix())
 	}

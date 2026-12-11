@@ -1,8 +1,22 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v17
+## Current contract: SQLite v18
 
-The schema is v17; version numbers below identify when a rule was introduced.
+For large membership termination, the owner-approved v18 contract commits the
+membership state, old Follow barrier, cancellation instruction and audit event
+immediately. Physical cancellation, historical-recipient Undo expansion and final
+counts complete in resumable bounded transactions. Pending counts are explicitly
+unfinished. POST 410 still requires the exact delivery generation, recipient,
+registered Inbox, Follow generation, approved membership and shared eligibility.
+GET/CONNECT 410 never triggers termination. New Follow approval never reactivates
+old work. Delete/Undo originals and unrelated authors remain protected.
+
+The v17 contract below records the previous atomic physical-cancellation rule;
+v18 changes only the approved large-membership boundary described above.
+
+### Historical v17 acknowledgement boundary
+
+In v17, version numbers below identified when a rule was introduced.
 Actor Delete alone returns 202 after committing its receipt, permanent actor
 barrier and generation/audience-bound cancellation instruction. Undo delivery
 rows may expand later. Ordinary Activity acknowledgement and atomic HTTP 410

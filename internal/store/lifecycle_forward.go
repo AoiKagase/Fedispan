@@ -484,19 +484,50 @@ func historicalControl(ctx context.Context, t *sql.Tx, c IncomingActivity, sourc
 // CleanupOriginals erases shared raw bytes only after terminal success/cancellation
 // or expiry. Dead deliveries retain bytes for an explicit retry until expiry.
 func (s *Store) CleanupOriginals(ctx context.Context, at time.Time) error {
+	_, err := s.CleanupOriginalsBatch(ctx, at)
+	return err
+}
+
+// CleanupOriginalsBatch reports whether a full bounded batch was consumed.
+// It does not count or scan the whole backlog between cleanup transactions.
+func (s *Store) CleanupOriginalsBatch(ctx context.Context, at time.Time) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return s.tx(ctx, func(t *sql.Tx) error { return cleanupOriginalsTx(ctx, t, at.Unix()) })
+	var more bool
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var err error
+		more, err = cleanupOriginalsBatchTx(ctx, t, at.Unix())
+		return err
+	})
+	return more, err
 }
 func cleanupOriginalsTx(ctx context.Context, t *sql.Tx, at int64) error {
-	if _, e := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',updated=?,last_error='original expired' WHERE id IN (SELECT d.id FROM original_cleanup_due q INDEXED BY original_cleanup_expiry CROSS JOIN messages m ON m.id=q.message_id CROSS JOIN deliveries d ON d.message_id=q.message_id WHERE q.expires<=? AND m.mode='original' AND m.original_expires<=? AND d.state IN ('pending','queued') ORDER BY q.expires,q.message_id LIMIT 1000)", at, at, at); e != nil {
-		return e
+	_, err := cleanupOriginalsBatchTx(ctx, t, at)
+	return err
+}
+
+func cleanupOriginalsBatchTx(ctx context.Context, t *sql.Tx, at int64) (bool, error) {
+	r, e := t.ExecContext(ctx, expiredDeliveryCleanupSQL, at, at, at)
+	if e != nil {
+		return false, e
+	}
+	n, e := r.RowsAffected()
+	if e != nil {
+		return false, e
 	}
 	// Terminal success is cleaned locally. Maintenance only scans the indexed
 	// expired range, avoiding an unbounded search through live original bodies.
-	_, e := t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE id IN (SELECT m.id FROM messages m WHERE m.mode='original' AND length(m.body)>0 AND m.original_expires<=? ORDER BY m.original_expires,m.id LIMIT 1000)", at)
-	return e
+	r, e = t.ExecContext(ctx, expiredBodyCleanupSQL, at)
+	if e != nil {
+		return false, e
+	}
+	bodies, e := r.RowsAffected()
+	return n == 1000 || bodies == 1000, e
 }
+
+const expiredBodyCleanupSQL = "UPDATE messages SET body=x'' WHERE id IN (SELECT m.id FROM messages m INDEXED BY messages_original_expiry WHERE m.mode='original' AND length(m.body)>0 AND m.original_expires<=? ORDER BY m.original_expires,m.id LIMIT 1000)"
+
+const expiredDeliveryCleanupSQL = "UPDATE deliveries SET state='cancelled',updated=?,last_error='original expired' WHERE id IN (SELECT d.id FROM original_cleanup_due q INDEXED BY original_cleanup_expiry CROSS JOIN messages m ON m.id=q.message_id CROSS JOIN deliveries d ON d.message_id=q.message_id WHERE q.expires<=? AND m.mode='original' AND m.original_expires<=? AND d.state IN ('pending','queued') ORDER BY q.expires,q.message_id LIMIT 1000)"
 
 // Delivery completion and ingestion only clean their own message. Whole-ledger
 // expiry work belongs to bounded maintenance, never to a delivery transaction.
@@ -511,33 +542,39 @@ func cleanupMessageOriginalTx(ctx context.Context, t *sql.Tx, id string, at int6
 func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error) {
 	counts := map[string]int64{}
 	queries := map[string]string{
-		"actor_cancellation_deliveries": "SELECT coalesce(sum(cancelled),0) FROM actor_cancellations WHERE notification_message=''",
-		"actor_cancellation_pending":    "SELECT count(*) FROM actor_cancellations WHERE notification_message='' AND completed=0",
-		"actor_cancellation_completed":  "SELECT count(*) FROM actor_cancellations WHERE notification_message='' AND completed<>0",
-		"actor_notification_pending":    "SELECT count(*) FROM actor_cancellations WHERE notification_message<>'' AND completed=0",
-		"actor_deleted_total":           "SELECT count(*) FROM actor_deletions",
-		"quarantined_objects":           "SELECT count(*) FROM object_quarantine",
-		"tentative_objects":             "SELECT count(*) FROM tentative_objects",
-		"verified_aliases":              "SELECT count(*) FROM verified_aliases",
-		"legacy_alias_claims":           "SELECT count(*) FROM legacy_alias_claims",
-		"enqueue_backoff":               "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.next_at>unixepoch()",
-		"enqueue_unknown":               "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.error_class='unknown'",
-		"queue_identity_mismatch":       "SELECT count(*) FROM deliveries WHERE last_error LIKE 'stored queue identity mismatch%'",
-		"reference_version_barriers":    "SELECT count(*) FROM reference_versions",
-		"inbox_gone_total":              "SELECT count(*) FROM membership_events WHERE reason='inbox_gone'",
-		"ordering_wait":                 orderingWaitSQL,
-		"stale_suppressed":              "SELECT count(*) FROM activity_sources WHERE state='stale'",
-		"atom_uri_mismatch":             "SELECT count(*) FROM activity_sources WHERE state='alias_mismatch'",
-		"version_attempts":              "SELECT count(*) FROM delivery_versions WHERE attempted>0",
-		"version_http_success":          "SELECT count(*) FROM delivery_versions WHERE http_success=1",
-		"original_bodies_bytes":         "SELECT coalesce(sum(length(body)),0) FROM messages WHERE mode='original'",
-		"tombstones":                    "SELECT count(*) FROM lifecycle_tombstones",
-		"mode_original":                 "SELECT count(*) FROM activity_sources WHERE mode='original'",
-		"mode_reference":                "SELECT count(*) FROM activity_sources WHERE mode='reference'",
-		"announce_discovered_objects":   "SELECT count(*) FROM objects WHERE create_seen=0 AND state='public'",
-		"pending_delete":                "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Delete' AND d.state IN ('pending','queued')",
-		"pending_undo":                  "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.state IN ('pending','queued')",
-		"expired_original_deliveries":   "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.mode='original' AND d.last_error LIKE 'original expired%' AND d.state IN ('cancelled','dead')",
+		"membership_cancellation_pending":   "SELECT count(*) FROM membership_cancellations WHERE completed=0",
+		"membership_cancellation_completed": "SELECT count(*) FROM membership_cancellations WHERE completed<>0",
+		"cleanup_due_messages":              "SELECT count(*) FROM original_cleanup_due WHERE expires<=unixepoch()",
+		"cleanup_due_bodies":                "SELECT count(*) FROM messages WHERE mode='original' AND length(body)>0 AND original_expires<=unixepoch()",
+		"cleanup_oldest_delivery_expiry":    "SELECT coalesce(min(expires),0) FROM original_cleanup_due WHERE expires<=unixepoch()",
+		"cleanup_oldest_body_expiry":        "SELECT coalesce(min(original_expires),0) FROM messages WHERE mode='original' AND length(body)>0 AND original_expires<=unixepoch()",
+		"actor_cancellation_deliveries":     "SELECT coalesce(sum(cancelled),0) FROM actor_cancellations WHERE notification_message=''",
+		"actor_cancellation_pending":        "SELECT count(*) FROM actor_cancellations WHERE notification_message='' AND completed=0",
+		"actor_cancellation_completed":      "SELECT count(*) FROM actor_cancellations WHERE notification_message='' AND completed<>0",
+		"actor_notification_pending":        "SELECT count(*) FROM actor_cancellations WHERE notification_message<>'' AND completed=0",
+		"actor_deleted_total":               "SELECT count(*) FROM actor_deletions",
+		"quarantined_objects":               "SELECT count(*) FROM object_quarantine",
+		"tentative_objects":                 "SELECT count(*) FROM tentative_objects",
+		"verified_aliases":                  "SELECT count(*) FROM verified_aliases",
+		"legacy_alias_claims":               "SELECT count(*) FROM legacy_alias_claims",
+		"enqueue_backoff":                   "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.next_at>unixepoch()",
+		"enqueue_unknown":                   "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.error_class='unknown'",
+		"queue_identity_mismatch":           "SELECT count(*) FROM deliveries WHERE last_error LIKE 'stored queue identity mismatch%'",
+		"reference_version_barriers":        "SELECT count(*) FROM reference_versions",
+		"inbox_gone_total":                  "SELECT count(*) FROM membership_events WHERE reason='inbox_gone'",
+		"ordering_wait":                     orderingWaitSQL,
+		"stale_suppressed":                  "SELECT count(*) FROM activity_sources WHERE state='stale'",
+		"atom_uri_mismatch":                 "SELECT count(*) FROM activity_sources WHERE state='alias_mismatch'",
+		"version_attempts":                  "SELECT count(*) FROM delivery_versions WHERE attempted>0",
+		"version_http_success":              "SELECT count(*) FROM delivery_versions WHERE http_success=1",
+		"original_bodies_bytes":             "SELECT coalesce(sum(length(body)),0) FROM messages WHERE mode='original'",
+		"tombstones":                        "SELECT count(*) FROM lifecycle_tombstones",
+		"mode_original":                     "SELECT count(*) FROM activity_sources WHERE mode='original'",
+		"mode_reference":                    "SELECT count(*) FROM activity_sources WHERE mode='reference'",
+		"announce_discovered_objects":       "SELECT count(*) FROM objects WHERE create_seen=0 AND state='public'",
+		"pending_delete":                    "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Delete' AND d.state IN ('pending','queued')",
+		"pending_undo":                      "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.state IN ('pending','queued')",
+		"expired_original_deliveries":       "SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.mode='original' AND d.last_error LIKE 'original expired%' AND d.state IN ('cancelled','dead')",
 	}
 	for k, q := range queries {
 		var n int64

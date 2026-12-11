@@ -64,6 +64,16 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state, reason
 	if err := t.QueryRowContext(ctx, "SELECT follow_id,state FROM members WHERE actor=?", actor).Scan(&follow, &oldState); err != nil {
 		return err
 	}
+	staged, err := stageMembershipNeeded(ctx, t)
+	if err != nil {
+		return err
+	}
+	if staged {
+		if oldState == state {
+			return nil
+		}
+		return stageMembershipTx(ctx, t, actor, follow, state, reason)
+	}
 	before, err := cancelledCount(ctx, t)
 	if err != nil {
 		return err

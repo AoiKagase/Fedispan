@@ -27,6 +27,7 @@ func migrateMembershipEvents(ctx context.Context, db *sql.DB) error {
 }
 
 type MembershipEvent struct {
+	Completed               bool
 	Actor, FollowID, Reason string
 	Created                 time.Time
 	Cancelled               int64
@@ -35,7 +36,7 @@ type MembershipEvent struct {
 // MembershipEvents is an authenticated administration view, never public data.
 // The bounded view does not prune the durable history or cumulative counter.
 func (s *Store) MembershipEvents(ctx context.Context) ([]MembershipEvent, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT actor,follow_id,reason,created,cancelled FROM membership_events ORDER BY id DESC LIMIT 100")
+	rows, err := s.db.QueryContext(ctx, "SELECT actor,follow_id,reason,created,cancelled,NOT EXISTS(SELECT 1 FROM membership_cancellations c WHERE c.event_id=membership_events.id AND c.completed=0) FROM membership_events ORDER BY id DESC LIMIT 100")
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func (s *Store) MembershipEvents(ctx context.Context) ([]MembershipEvent, error)
 	for rows.Next() {
 		var e MembershipEvent
 		var at int64
-		if err := rows.Scan(&e.Actor, &e.FollowID, &e.Reason, &at, &e.Cancelled); err != nil {
+		if err := rows.Scan(&e.Actor, &e.FollowID, &e.Reason, &at, &e.Cancelled, &e.Completed); err != nil {
 			return nil, err
 		}
 		e.Created = time.Unix(at, 0).UTC()
@@ -100,7 +101,14 @@ func (s *Store) HandleInboxGone(ctx context.Context, snapshot Delivery) (bool, e
 		if ok, err := partiesAllowed(ctx, t, party, author); err != nil || !ok {
 			return err
 		}
-		before, err := cancelledCount(ctx, t)
+		staged, err := stageMembershipNeeded(ctx, t)
+		if err != nil {
+			return err
+		}
+		var before int64
+		if !staged {
+			before, err = cancelledCount(ctx, t)
+		}
 		if err != nil {
 			return err
 		}
@@ -112,6 +120,13 @@ func (s *Store) HandleInboxGone(ctx context.Context, snapshot Delivery) (bool, e
 		n, err := r.RowsAffected()
 		if err != nil || n != 1 {
 			return err
+		}
+		if staged {
+			if err := stageMembershipTx(ctx, t, actor, follow, "left", "inbox_gone"); err != nil {
+				return err
+			}
+			changed = true
+			return nil
 		}
 		if err = s.terminateEnrollmentTx(ctx, t, actor, "left", follow); err != nil {
 			return err

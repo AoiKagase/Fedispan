@@ -1,0 +1,37 @@
+{
+  "review": 8,
+  "schema_version": 18,
+  "mkq_version": "v1.7.0",
+  "base_commit": "b52f4e00644031e84cb72f5981bf179caf9ddb78",
+  "software_release": "hold",
+  "public_relay_operation": "hold",
+  "product_license": "MIT (decided)",
+  "membership_contract_approval": {"date": "2026-12-11", "state": "explicitly_approved", "scope": "Immediate membership barrier and instruction; deferred physical cancellation and final accounting"},
+  "classifications": {"A": "FediSpan implementation defect", "B": "FediSpan design/performance constraint", "C": "confirmed mkq defect", "D": "mkq documented/public API limitation", "E": "Redis/go-redis/environment", "F": "not reproduced or unverified"},
+  "items": [
+    {"id":"R8-01","classes":["B"],"status":"partial","implemented":"New candidates are not duplicated into permanent results; confirmed audience remains durable","remaining":"Legacy non-target records retained; no speculative migration/deletion"},
+    {"id":"R8-02","classes":["A","B"],"status":"partial","implemented":"Mandatory cleanup survives sampling failure; bounded repeated expiry cleanup and backlog/maintenance monitoring","remaining":"Sustained overload, mixed HTTP fairness and new path FULL matrix"},
+    {"id":"R8-03","classes":["B"],"status":"partial","implemented":"Independent Redis-free local runner, separate actor/membership/expiry budgets and graceful stop","remaining":"Combined proxy/Redis/FULL/HTTP contention and long-duration workload"},
+    {"id":"R8-04","classes":["B"],"status":"implemented_with_remaining_load_gates","implemented":"Approved v18 staged termination with durable cursors, historical recipient tuples, accounting, retry rotation and audit status","remaining":"Broad GC pin, sustained overload and full production-shaped HTTP comparison"},
+    {"id":"R8-05","classes":["A","B"],"status":"partial","implemented":"Last immutable sample survives TryLock contention; in-progress/available/failure/stale separated","remaining":"Raw SQL optimization and public HTTP stress"},
+    {"id":"R8-06","classes":["D","F"],"status":"evaluated_partial","implemented":"Official Counts/Metrics/Tracer evaluation, Counts cost measurements, fixed maintenance metrics","remaining":"Full Redis/mkq production monitoring integration"},
+    {"id":"MKQ-01","classes":["D"],"status":"verified_api_constraint","remaining":"Official created/reused identity evidence; upstream issue 189"},
+    {"id":"MKQ-02","classes":["D","E","F"],"status":"fault_injection_reproduced","remaining":"Natural loss path and complete state corruption matrix; upstream issue 190"},
+    {"id":"MKQ-03","classes":["A","D"],"status":"fixed_with_api_followup","remaining":"Upstream typed decode wrapper issue 191; unknown errors remain transient"},
+    {"id":"MKQ-04","classes":["B","D","F"],"status":"mkq_pressure_measured","remaining":"SQLite/HTTP/proxy mixed stress, recovery stampede and durable destination scheduling"},
+    {"id":"MKQ-05","classes":["D","F"],"status":"marker_failure_measured","remaining":"Every fetchNext crash/Drain/Stop/heartbeat boundary and exact delayed-owner loss matrix"},
+    {"id":"MKQ-06","classes":["D","F"],"status":"measured_not_adopted","remaining":"Complete shared-mode outage/reconnect/stalled/Stop stress matrix"},
+    {"id":"MKQ-07","classes":["D"],"status":"read_only_upstream_review_complete","remaining":"No upstream publication authorized or performed"}
+  ],
+  "inherited_unmet": [
+    "Pre-auth resource reservation, safe key fetch coalescing/cache/rotation/revocation, approved ownership repair CLI",
+    "Actor Delete sustained deadline/fairness, GC pin reduction, safe long-term ledger aggregation and raw monitoring SQL",
+    "Six-server federation, upstream independent signature fixtures, external source-IP privacy",
+    "FreeBSD device, Valkey and prolonged mixed HTTP E2E",
+    "Final third-party distribution obligations, formal module/security contact/signing keys and owner publication decision"
+  ],
+  "new_confirmed_upstream_contract_violation": false,
+  "upstream_issues_posted": false,
+  "release_or_tag_created": false,
+  "production_deployed": false
+}

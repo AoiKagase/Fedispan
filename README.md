@@ -8,7 +8,9 @@
 
 Go製の招待制ActivityPubリレーです。mkqとRedisを配送キューに使い、SQLiteの配送台帳を正本として受信・配送・取消を管理します。Linux / FreeBSDでのネイティブ稼働を目指しています。
 
-**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v17、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
+**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v18、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
+
+[第8次レビュー](docs/REVIEW8-REPORT.md)では、監視障害とRedisから独立したローカル保守、保存Job破損の隔離、Actor Delete候補の重複保持抑止、承認済みの大規模参加解除の段階処理を追加しました。解除直後から旧Followの配送を禁止し、物理取消と最終件数は後続で確定します。
 
 バージョンは`0.1.0-dev`。正本は`internal/version/version.go`、モジュール名は所有者確定まで`example.com/fedispan`です。
 

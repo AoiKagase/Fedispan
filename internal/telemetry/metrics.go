@@ -50,6 +50,7 @@ var DeliveryDuration Histogram
 var EnqueueErrors atomic.Uint64
 
 func Write(w io.Writer) {
+	writeMaintenance(w)
 	EnqueueDuration.Write(w, "fedispan_enqueue_batch_seconds")
 	EnqueueBatches.Write(w)
 	DeliveryDuration.Write(w, "fedispan_delivery_attempt_seconds")

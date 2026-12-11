@@ -233,9 +233,12 @@ func (s *Store) stageActorNotificationTx(ctx context.Context, t *sql.Tx, c Incom
 	if err = snapshotActorCancellation(ctx, t, taskID, c.Actor, "", c.ID, 0); err != nil {
 		return err
 	}
-	_, err = t.ExecContext(ctx, `INSERT OR IGNORE INTO actor_notification_results(notification,actor,recipient,follow_id,inbox,result,audience,observed)
- SELECT ?,?,actor,follow_id,inbox,'unexpanded',0,unixepoch() FROM actor_cancellation_members WHERE task_id=?`, c.ID, c.Actor, taskID)
-	return err
+	// Frozen candidates already live in actor_cancellation_members until the
+	// task completes. Only confirmed historical audience belongs in the
+	// permanent result ledger; recordActorNotificationResult/the delivery
+	// trigger create those rows in the same transaction as expansion.
+	// Legacy unexpanded/unknown rows remain intact and are never inferred.
+	return nil
 }
 
 // Only already-present C/U/A messages belong to the cleanup scope. Message

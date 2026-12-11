@@ -78,3 +78,7 @@ REVIEW5-REPORT/RELEASE-GATESを参照し、相互接続・実機・長時間負�
 ## 第7次レビューの現行指示（v17）
 
 現行SQLiteはv17。世代別Actor Delete通知結果と候補/確認済みaudienceの区別、旧結果unknown、未完了原本の清掃予定表、局所終端清掃と有界期限保守を維持する。予定表・監視cacheを配送認可へ流用しない。MITを製品ライセンスとし、第三者条件を免除しない。第7次以前の未達と実環境ゲートはRELEASE-GATES.mdを参照する。v16以前の現在表記は履歴。
+
+## 第8次レビューの承認済み契約（v18）
+
+現行SQLiteはv18。所有者承認により、大規模なHTTP410/Undo(Follow)/Suspend/参加Actor Blockは即時の参加状態・旧Follow配送禁止・取消指示・監査eventをcommitし、物理取消・参照Undo・最終件数を後続の有界処理で確定する。HTTP410のPOST/配送identity/Inbox/Follow/approved照合を維持し、GET/CONNECTの410を解除へ使わない。途中件数を確定値と表示しない。旧Followと新Followを混同せず、Delete/Undo原本・他著者・版障壁を維持する。詳細と未達はREVIEW8-REPORT/RELEASE-GATESを参照。v17以前の現在表記は履歴。

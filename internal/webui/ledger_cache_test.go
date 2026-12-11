@@ -35,6 +35,26 @@ func TestConcurrentScrapesDoNotWaitForLedgerSampler(t *testing.T) {
 	}
 }
 
+func TestBusyLedgerSamplerRetainsSuccessfulObservation(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "ledger.db"), "https://relay.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	v := &server{s: s}
+	first, err := v.ledgerSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.ledgerMu.Lock()
+	defer v.ledgerMu.Unlock()
+	last, err := v.ledgerSnapshot(ctx)
+	if err == nil || last.observed.IsZero() || !last.observed.Equal(first.observed) || last.stats == nil {
+		t.Fatal("busy sampler discarded last successful observation", err)
+	}
+}
+
 func TestMetricsSurviveLedgerFailure(t *testing.T) {
 	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "ledger.db"), "https://relay.example")
 	if err != nil {

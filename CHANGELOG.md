@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — eighth review
+
+- SQLite v18 stages large membership cancellation after committing the membership barrier, durable instruction and audit event. Preserve POST identity validation and old Follow isolation.
+- Bound physical cancellation, recipient Undo expansion and source cleanup with persistent cursors, retry backoff and durable outcome accounting.
+- Run local cancellation/expiry independently of Redis; continue retention after diagnostic sampling failure and drain bounded expiry batches.
+- Keep the last successful monitoring sample available during concurrent sampling.
+- Quarantine typed JSON corruption and missing saved job identity fields without classifying transport errors as corruption.
+- Keep new Actor Delete candidates only in their frozen task snapshot; preserve confirmed audience evidence and legacy unknown results.
+- Add independent mkq fault probes and opt-in expiry, membership, Delay and SharedWaiter measurements. Keep formal release and public relay gates closed.
+
 ## Unreleased — seventh review
 
 - Adopt the MIT product license and include LICENSE in unsigned candidates.
