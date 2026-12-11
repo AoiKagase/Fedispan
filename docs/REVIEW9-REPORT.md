@@ -192,3 +192,9 @@ member/actor triggerはともに予約表SCANと相関SCALAR SUBQUERYを使用�
 満杯時の書き込み2行を検出するREDから、書き込み0行のGREENへ修正した。周期の選択・予約を同じTxへまとめ、heldを一度走査して宛先/制御区分別に集計し、そのTx内で最終枠確認する。満杯の両枠を持つ宛先は配送表を走査しない。その他は既存deliveries_pending_recipientでFollow/rowid順に128行まで確認し、backoff・通常/制御枠を適用する。updated順のソートとwindow_full更新を廃止。held pendingの不明結果は枠が満杯でも先に再照合候補へ戻す。現メンバーの承認状態・現Followによる候補の切り捨ては行わない。
 
 停止16宛先・通常5万件・両枠満杯の回帰では、健全宛先の新しい通常配送とDeleteを1.998msで選択、書き込みはその2予約のみ。不明held結果の再選択も成功。実行計画は宛先部分索引SEARCH、message/retry主キーSEARCH、一時ソートなし。Pumpの部分成功・identity照合・キャンセル後確定などの対象回帰も成功。実Redis試験はこの段階では環境未指定のためskipであり、最終検証で別記する。
+
+### 3. Undo上限と新規未展開台帳の廃止
+
+既存Undo 10,001件があると一般解除が未完了のままになるREDを再現。全体/宛先/未展開上限とUndo容量見積り、新規台帳挿入を削除した。v18同様にpending配送を直接生成し、既存128件上限・資格照合・cursorと同じTxでcommitする。表とundo_waitは残し、v19の凍結tupleを読み取って排出する。展開にCheckStorageCapacityは追加せず、SQLite FULLのrollback/再試行を維持する。
+
+停止10宛先に各1,100件超のUndoを生成する回帰で一般解除完了、健全宛先へのUndo候補選択、原本GC処理の再開を確認（6.46秒）。DB容量抑止状態でも取消は完了。v19台帳残件の再open→展開→完了、旧Follow候補の排出と新Followへの非継承、snapshot重複防止、既存Actor DeleteのFULL/rollback回帰もGREEN（対象群11.77秒）。遠隔HTTP受理の証拠とは区別する。

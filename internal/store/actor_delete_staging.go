@@ -386,7 +386,7 @@ func (s *Store) expandActorReferenceUnit(ctx context.Context, t *sql.Tx, c *acto
 		return err
 	}
 	for _, m := range ms {
-		advanced, err := s.queueReferenceUndoTx(ctx, t, "actor", c.id, id, m)
+		advanced, err := s.tryReferenceUndoTx(ctx, t, id, m)
 		if err != nil || !advanced {
 			return err
 		}

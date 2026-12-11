@@ -227,7 +227,7 @@ func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, task, 
 		return "", false, 0, err
 	}
 	for i, m := range recipients {
-		advanced, err := s.queueReferenceUndoTx(ctx, t, "membership", task, id, m)
+		advanced, err := s.tryReferenceUndoTx(ctx, t, id, m)
 		if err != nil || !advanced {
 			return after, false, i, err
 		}

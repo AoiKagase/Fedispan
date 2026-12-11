@@ -14,8 +14,8 @@ func currentUndoRecipient(ctx context.Context, t *sql.Tx, m Member) (bool, error
 	return ok, err
 }
 
-// tryReferenceUndoTx returns false only when capacity defers an otherwise
-// eligible notification. A changed Follow/Inbox never inherits the candidate.
+// A changed Follow/Inbox never inherits the candidate. Expansion is bounded by
+// the task cursor, not by outstanding notifications or physical database size.
 func (s *Store) tryReferenceUndoTx(ctx context.Context, t *sql.Tx, original string, m Member) (bool, error) {
 	ok, err := currentUndoRecipient(ctx, t, m)
 	if err != nil || !ok {
@@ -28,9 +28,6 @@ func (s *Store) tryReferenceUndoTx(ctx context.Context, t *sql.Tx, original stri
 	}
 	if exists {
 		return true, nil
-	}
-	if !s.reserveUndoCapacity(m.Actor) {
-		return false, nil
 	}
 	var body []byte
 	var object string
@@ -47,39 +44,14 @@ func (s *Store) tryReferenceUndoTx(ctx context.Context, t *sql.Tx, original stri
 	return true, insertFrozenActorDelivery(ctx, t, undo, m)
 }
 
-// QueueReferenceUndo keeps the existing message/recipient cursors restartable:
-// a cursor advances only after expansion or durable deferred-tuple insertion.
-func (s *Store) queueReferenceUndoTx(ctx context.Context, t *sql.Tx, kind, task, original string, m Member) (bool, error) {
-	done, err := s.tryReferenceUndoTx(ctx, t, original, m)
-	if err != nil || done {
-		return done, err
-	}
-	var exists bool
-	if err := t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deferred_undos WHERE task_kind=? AND task_id=? AND message_id=? AND recipient=?)", kind, task, original, m.Actor).Scan(&exists); err != nil {
-		return false, err
-	}
-	if exists {
-		return true, nil
-	}
-	s.capacityMu.Lock()
-	if s.deferredCapacity >= MaxDeferredUndos {
-		s.capacityMu.Unlock()
-		return false, nil
-	}
-	s.deferredCapacity++
-	s.capacityMu.Unlock()
-	_, err = t.ExecContext(ctx, `INSERT INTO deferred_undos(task_kind,task_id,message_id,recipient,recipient_follow,inbox,created) VALUES(?,?,?,?,?,?,?)`, kind, task, original, m.Actor, m.FollowID, m.Inbox, now())
-	return err == nil, err
-}
-
 func deferredUndoPending(ctx context.Context, t *sql.Tx, kind, task string) (bool, error) {
 	var pending bool
 	err := t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM deferred_undos WHERE task_kind=? AND task_id=?)", kind, task).Scan(&pending)
 	return pending, err
 }
 
-// The primary-key tuple is also the persistent scan order. Full destinations
-// cannot hide later recipients; one bounded page rotates on each invocation.
+// Drain historical v19 tuples without creating new deferred work. The existing
+// primary-key cursor and task commit retain rollback and restart guarantees.
 func (s *Store) advanceDeferredUndoTx(ctx context.Context, t *sql.Tx, kind, task, cursor string) (string, bool, error) {
 	var after [2]string
 	if cursor != "" {
