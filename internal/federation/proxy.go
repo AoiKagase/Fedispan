@@ -64,6 +64,7 @@ type ProxySnapshot struct {
 	ConnectFailures        uint64
 	TLSFailures            uint64
 	DNSFailures            uint64
+	AmbiguousFailures      uint64
 }
 
 type OutboundClients struct {
@@ -210,7 +211,11 @@ func (p *proxyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer p.mu.Unlock()
 	var pe *ProxyError
 	if errors.As(err, &pe) {
-		if pe.Category != "circuit_open" {
+		if pe.Category == "connect_response" {
+			// A CONNECT status cannot prove whether the proxy or this target
+			// failed. Preserve that uncertainty without stopping other targets.
+			p.stats.AmbiguousFailures++
+		} else if pe.Category != "circuit_open" {
 			p.failureEpoch++
 			p.stats.State = "unavailable"
 			p.stats.Failures++
@@ -274,9 +279,10 @@ func (p *proxyTransport) dialDestination(ctx context.Context, network, addr stri
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		// Authentication/TLS/malformed replies are global proxy failures, not address failures.
+		// Retry an ambiguous target response on the next validated numeric IP.
+		// Authentication/TLS/malformed replies are not address-specific.
 		var pe *ProxyError
-		if errors.As(err, &pe) && pe.Category != "connect" {
+		if errors.As(err, &pe) && pe.Category != "connect" && pe.Category != "connect_response" {
 			break
 		}
 	}
@@ -454,7 +460,7 @@ func (p *proxyTransport) httpConnect(conn net.Conn, target string) (net.Conn, er
 				return nil, &ProxyError{Category: "authentication"}
 			}
 			if response.StatusCode < 200 || response.StatusCode >= 300 {
-				return nil, &ProxyError{Category: "connect"}
+				return nil, &ProxyError{Category: "connect_response"}
 			}
 			return &bufferedProxyConn{Conn: conn, reader: reader}, nil
 		}

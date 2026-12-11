@@ -24,4 +24,5 @@ func writeProxyMetrics(w io.Writer, s ProxySnapshot) {
 	fmt.Fprintf(w, "fedispan_proxy_state_observed %d\nfedispan_proxy_connected %d\nfedispan_proxy_scope{scope=%q} 1\n", observed, connected, s.Scope)
 	fmt.Fprintf(w, "fedispan_proxy_requests_total %d\nfedispan_proxy_connections_total %d\nfedispan_proxy_failures_total %d\n", s.Requests, s.Connections, s.Failures)
 	fmt.Fprintf(w, "fedispan_proxy_authentication_failures_total %d\nfedispan_proxy_connect_failures_total %d\nfedispan_proxy_tls_failures_total %d\nfedispan_proxy_dns_failures_total %d\n", s.AuthenticationFailures, s.ConnectFailures, s.TLSFailures, s.DNSFailures)
+	fmt.Fprintf(w, "fedispan_proxy_ambiguous_connect_failures_total %d\n", s.AmbiguousFailures)
 }

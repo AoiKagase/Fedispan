@@ -72,7 +72,7 @@ func (p *proxyTransport) socksConnect(conn net.Conn, target string) error {
 		if prefix[1] >= 3 && prefix[1] <= 6 {
 			return ErrDestinationUnavailable
 		}
-		return &ProxyError{Category: "connect"}
+		return &ProxyError{Category: "connect_response"}
 	}
 	var length int
 	switch prefix[3] {
