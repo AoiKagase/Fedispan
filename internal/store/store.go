@@ -43,24 +43,25 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
-	enqueueMu         sync.Mutex
-	enqueueAfter      string
-	enqueuePositions  map[string]enqueuePosition
-	attemptMu         sync.Mutex
-	activeAttempts    map[jobqueue.Job]int
-	capacityMu        sync.Mutex
-	ordinaryCapacity  int
-	capacityActual    int
-	capacityChecked   time.Time
-	capacityRecounted time.Time
-	windows           atomic.Bool
-	outboxWake        chan struct{}
-	batchSequence     atomic.Uint64
-	storageLimits     StorageLimits
-	diskFree          func(string) (uint64, error)
-	db                *sql.DB
-	base              string
-	path              string
+	enqueueMu             sync.Mutex
+	enqueueAfter          string
+	enqueueControlChecked time.Time
+	enqueueControlAfter   string
+	attemptMu             sync.Mutex
+	activeAttempts        map[jobqueue.Job]int
+	capacityMu            sync.Mutex
+	ordinaryCapacity      int
+	capacityActual        int
+	capacityChecked       time.Time
+	capacityRecounted     time.Time
+	windows               atomic.Bool
+	outboxWake            chan struct{}
+	batchSequence         atomic.Uint64
+	storageLimits         StorageLimits
+	diskFree              func(string) (uint64, error)
+	db                    *sql.DB
+	base                  string
+	path                  string
 }
 type Member struct{ Actor, Host, Inbox, FollowID, Target, State string }
 type Delivery struct {

@@ -3,16 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sort"
+	"time"
 
 	"example.com/fedispan/internal/jobqueue"
 )
 
-type enqueuePosition struct {
-	Follow string
-	Row    int64
-}
 type EnqueueCandidate struct {
 	Job       jobqueue.Job
 	Token     int64
@@ -28,11 +26,31 @@ type enqueueWindow struct {
 // The mixed-state partial index supplies recipient/Follow/rowid order. Bound
 // returned pending candidates before backoff/class checks. SQLite may traverse
 // preceding queued keys internally; they must not consume the candidate page.
-const windowCandidatesSQL = `SELECT d.id,d.generation,d.recipient_follow,d.rowid,d.updated,m.kind,coalesce(r.next_at,0),coalesce(r.error_class,'')
+const windowCandidatesSQL = `SELECT d.id,d.generation,coalesce(r.error_class,'')
  FROM deliveries d INDEXED BY deliveries_pending_recipient JOIN messages m ON m.id=d.message_id
  LEFT JOIN enqueue_retries r ON r.delivery_id=d.id AND r.generation=d.generation
- WHERE d.state IN ('pending','queued') AND d.state='pending' AND d.recipient=? AND (d.recipient_follow,d.rowid)>(?,?)
+ WHERE d.state IN ('pending','queued') AND d.state='pending' AND d.recipient=?
+ AND m.kind NOT IN ('Delete','Undo','Accept','Reject') AND d.updated<=? AND coalesce(r.next_at,0)<=?
+ AND NOT EXISTS(SELECT 1 FROM enqueue_reservations e WHERE e.delivery_id=d.id AND e.generation=d.generation AND e.state='held')
  ORDER BY d.recipient,d.recipient_follow,d.rowid LIMIT ?`
+
+// Rank eligible controls per destination before applying the batch LIMIT. Full
+// windows and held identities are excluded before ranking, so a single backlog
+// cannot hide other destinations. Only existing indexes and ephemeral SQL are used.
+const controlCandidatesSQL = `WITH ranked AS (
+ SELECT d.id,d.generation,r.host,d.recipient,d.updated,coalesce(retry.error_class,'') AS class,
+  row_number() OVER(PARTITION BY r.host ORDER BY d.updated,d.rowid) AS turn,
+  2-coalesce(slots.value,0) AS free
+ FROM messages m INDEXED BY messages_enqueue_kind
+ CROSS JOIN deliveries d INDEXED BY deliveries_message ON d.message_id=m.id
+ JOIN members r ON r.actor=d.recipient
+ LEFT JOIN json_each(?) slots ON slots.key=r.host
+ LEFT JOIN enqueue_retries retry ON retry.delivery_id=d.id AND retry.generation=d.generation
+ WHERE m.kind IN ('Delete','Undo','Accept','Reject') AND d.state='pending'
+ AND d.updated<=? AND coalesce(retry.next_at,0)<=? AND coalesce(slots.value,0)<2
+ AND NOT EXISTS(SELECT 1 FROM enqueue_reservations e WHERE e.delivery_id=d.id AND e.generation=d.generation AND e.state='held')
+ ) SELECT id,generation,host,recipient,class FROM ranked WHERE turn<=free
+ ORDER BY turn,CASE WHEN recipient>? THEN 0 ELSE 1 END,recipient LIMIT ?`
 
 // PrepareEnqueue performs the cycle's single held scan and the final reservation
 // checks under one SQLite writer transaction. The process-local cursors grant no
@@ -57,9 +75,6 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 	}
 	s.enqueueMu.Lock()
 	defer s.enqueueMu.Unlock()
-	if s.enqueuePositions == nil {
-		s.enqueuePositions = map[string]enqueuePosition{}
-	}
 	var out []EnqueueCandidate
 	err := s.tx(OutboxContext(ctx), func(t *sql.Tx) error {
 		var pending bool
@@ -102,6 +117,69 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 		if err != nil {
 			return err
 		}
+		type candidate struct {
+			job                jobqueue.Job
+			host, actor, class string
+			control            bool
+		}
+		reserve := func(c candidate) error {
+			w := enqueueWindow{c.host, c.control}
+			bound := 4
+			if c.control {
+				bound = 2
+			}
+			if len(out) >= limit || selected[c.job] || used[w] >= bound {
+				return nil
+			}
+			var token int64
+			if err := t.QueryRowContext(ctx, "INSERT INTO enqueue_reservations(delivery_id,generation,token,host,control,state,reserved,touched) VALUES(?,?,1,?,?,'held',?,?) ON CONFLICT(delivery_id,generation) DO UPDATE SET token=token+1,host=excluded.host,control=excluded.control,state='held',reserved=excluded.reserved,touched=excluded.touched,wait_kind='' RETURNING token", c.job.DeliveryID, c.job.Generation, c.host, c.control, now(), now()).Scan(&token); err != nil {
+				return err
+			}
+			used[w]++
+			selected[c.job] = true
+			out = append(out, EnqueueCandidate{Job: c.job, Token: token, Uncertain: c.class != "" && c.class != "window_full", control: c.control, turn: turns[w]})
+			turns[w]++
+			return nil
+		}
+		// Wall-clock monotonic time bounds expensive control-history scans even
+		// when request commits wake the producer repeatedly within one second.
+		if len(out) < limit && time.Since(s.enqueueControlChecked) >= time.Second {
+			s.enqueueControlChecked = time.Now()
+			slots := map[string]int{}
+			for w, n := range used {
+				if w.Control {
+					slots[w.Host] = n
+				}
+			}
+			encoded, err := json.Marshal(slots)
+			if err != nil {
+				return err
+			}
+			page, err := t.QueryContext(ctx, controlCandidatesSQL, string(encoded), before, before, s.enqueueControlAfter, limit-len(out))
+			if err != nil {
+				return err
+			}
+			var candidates []candidate
+			for page.Next() {
+				c := candidate{control: true}
+				if err := page.Scan(&c.job.DeliveryID, &c.job.Generation, &c.host, &c.actor, &c.class); err != nil {
+					page.Close()
+					return err
+				}
+				candidates = append(candidates, c)
+			}
+			err = page.Err()
+			page.Close()
+			if err != nil {
+				return err
+			}
+			for _, c := range candidates {
+				if err := reserve(c); err != nil {
+					return err
+				}
+				s.enqueueControlAfter = c.actor
+			}
+		}
 		type destination struct{ actor, host string }
 		visited := map[string]bool{}
 		wrapped := false
@@ -125,30 +203,18 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 			}
 			visited[d.actor] = true
 			s.enqueueAfter = d.actor
-			if used[enqueueWindow{d.host, false}] >= 4 && used[enqueueWindow{d.host, true}] >= 2 {
+			free := min(4-used[enqueueWindow{d.host, false}], limit-len(out))
+			if free <= 0 {
 				continue
 			}
-			pos := s.enqueuePositions[d.actor]
-			// Keep the usual small, available-window path short. When a class
-			// is full, a larger bounded search still finds the other class.
-			pageLimit := 16
-			if used[enqueueWindow{d.host, false}] >= 4 || used[enqueueWindow{d.host, true}] >= 2 {
-				pageLimit = 128
-			}
-			page, err := t.QueryContext(ctx, windowCandidatesSQL, d.actor, pos.Follow, pos.Row, pageLimit)
+			page, err := t.QueryContext(ctx, windowCandidatesSQL, d.actor, before, before, free)
 			if err != nil {
 				return err
 			}
-			type candidate struct {
-				job           jobqueue.Job
-				pos           enqueuePosition
-				kind, class   string
-				updated, next int64
-			}
 			var candidates []candidate
 			for page.Next() {
-				var c candidate
-				if err := page.Scan(&c.job.DeliveryID, &c.job.Generation, &c.pos.Follow, &c.pos.Row, &c.updated, &c.kind, &c.next, &c.class); err != nil {
+				c := candidate{host: d.host, actor: d.actor}
+				if err := page.Scan(&c.job.DeliveryID, &c.job.Generation, &c.class); err != nil {
 					page.Close()
 					return err
 				}
@@ -160,36 +226,9 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 				return err
 			}
 			for _, c := range candidates {
-				pos = c.pos
-				if c.updated > before || c.next > before || selected[c.job] {
-					continue
-				}
-				control := c.kind == "Delete" || c.kind == "Undo" || c.kind == "Accept" || c.kind == "Reject"
-				w := enqueueWindow{d.host, control}
-				bound := 4
-				if control {
-					bound = 2
-				}
-				if used[w] >= bound {
-					continue
-				}
-				var token int64
-				if err := t.QueryRowContext(ctx, `INSERT INTO enqueue_reservations(delivery_id,generation,token,host,control,state,reserved,touched)
- VALUES(?,?,1,?,?,'held',?,?) ON CONFLICT(delivery_id,generation) DO UPDATE SET token=token+1,host=excluded.host,control=excluded.control,state='held',reserved=excluded.reserved,touched=excluded.touched,wait_kind='' RETURNING token`, c.job.DeliveryID, c.job.Generation, d.host, control, now(), now()).Scan(&token); err != nil {
+				if err := reserve(c); err != nil {
 					return err
 				}
-				used[w]++
-				selected[c.job] = true
-				out = append(out, EnqueueCandidate{Job: c.job, Token: token, Uncertain: c.class != "" && c.class != "window_full", control: control, turn: turns[w]})
-				turns[w]++
-				if len(out) == limit {
-					break
-				}
-			}
-			if len(candidates) < pageLimit && len(out) < limit {
-				delete(s.enqueuePositions, d.actor)
-			} else {
-				s.enqueuePositions[d.actor] = pos
 			}
 		}
 		return nil

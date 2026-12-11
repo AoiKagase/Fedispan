@@ -158,7 +158,7 @@ func TestReview9FixQueuedRetryPrefixCannotHideNewPending(t *testing.T) {
 
 func TestReview9FixWindowCandidatesPlan(t *testing.T) {
 	s := lifecycleStore(t)
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+windowCandidatesSQL, "https://destination.example/actor", "", 0, 128)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+windowCandidatesSQL, "https://destination.example/actor", now(), now(), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
