@@ -117,3 +117,36 @@ func TestReview9ActorDeletionReleasesReservationsAtCommit(t *testing.T) {
 		t.Fatal("logical Actor Delete retained reservation", held, err)
 	}
 }
+
+func TestReview9TerminalReservationsDoNotAccumulate(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	jobs := review9WindowJobs(t, s, 64)
+	s.EnableEnqueueWindows()
+	for _, j := range jobs {
+		token, ok, err := s.ReserveEnqueue(ctx, j)
+		if err != nil || !ok {
+			t.Fatal("fresh admission", ok, err)
+		}
+		if ok, err := s.BeginAttempt(ctx, j); err != nil || !ok {
+			t.Fatal("attempt", ok, err)
+		}
+		if err := s.Finish(ctx, j, "sent", ""); err != nil {
+			t.Fatal(err)
+		}
+		s.EndAttempt(j)
+		if err := s.AcknowledgeEnqueue(ctx, j, token); err != nil {
+			t.Fatal(err)
+		}
+		if d, err := s.Delivery(ctx, j); err != nil || d.State != "sent" {
+			t.Fatal("late ack revived completed delivery", d.State, err)
+		}
+	}
+	var reservations, successes int
+	if err := s.db.QueryRow("SELECT count(*) FROM enqueue_reservations").Scan(&reservations); err != nil || reservations != 0 {
+		t.Fatal("completed admission history accumulates in window scans", reservations, err)
+	}
+	if err := s.db.QueryRow("SELECT count(*) FROM delivery_versions WHERE http_success=1").Scan(&successes); err != nil || successes != len(jobs) {
+		t.Fatal("ticket cleanup erased HTTP evidence", successes, err)
+	}
+}

@@ -11,7 +11,7 @@ import (
 
 func TestMembershipCancellationUsesBoundedRowidPlan(t *testing.T) {
 	s := lifecycleStore(t)
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+membershipDeliveryCancelSQL, 0, 128, "https://destination.example/actor", "https://destination.example/follow", "https://destination.example/actor", "https://destination.example/follow")
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+membershipRecipientPageSQL, "https://destination.example/actor", "https://destination.example/follow", 0, 128, 128)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestMembershipCancellationUsesBoundedRowidPlan(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Log(detail)
-		if strings.Contains(detail, "SEARCH deliveries USING INTEGER PRIMARY KEY") {
+		if strings.Contains(detail, "deliveries_pending_recipient") {
 			bounded = true
 		}
 	}
@@ -32,7 +32,7 @@ func TestMembershipCancellationUsesBoundedRowidPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bounded {
-		t.Fatal("bounded rowid cancellation scanned the state index")
+		t.Fatal("cancellation did not seek the pending recipient/follow index")
 	}
 }
 

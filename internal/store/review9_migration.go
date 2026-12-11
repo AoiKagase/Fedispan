@@ -30,8 +30,7 @@ INSERT INTO enqueue_reservations(delivery_id,generation,token,host,control,state
  AND NOT EXISTS(SELECT 1 FROM question_attempts q WHERE q.delivery_id=d.id AND q.generation=d.generation AND q.attempted>0);
 CREATE TRIGGER enqueue_reservation_delivery AFTER UPDATE OF state,generation ON deliveries
 WHEN NEW.state IN ('sent','dead','cancelled') OR OLD.generation<>NEW.generation BEGIN
- UPDATE enqueue_reservations SET state='released',touched=unixepoch(),wait_kind='terminal'
- WHERE delivery_id=OLD.id AND generation=OLD.generation AND state='held'; END;
+ DELETE FROM enqueue_reservations WHERE delivery_id=OLD.id AND generation=OLD.generation; END;
 CREATE TRIGGER enqueue_reservation_member AFTER UPDATE OF state,follow_id,inbox ON members
 WHEN OLD.state<>NEW.state OR OLD.follow_id<>NEW.follow_id OR OLD.inbox<>NEW.inbox BEGIN
  UPDATE enqueue_reservations SET state='released',touched=unixepoch(),wait_kind='membership'

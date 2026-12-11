@@ -47,6 +47,14 @@ func localMaintenanceCycle(ctx context.Context, s *store.Store) error {
 	start := time.Now()
 	var first error = capacityErr
 	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
+		ready, err := s.ActorCancellationReady(c)
+		if err != nil {
+			first = errors.Join(first, err)
+			break
+		}
+		if !ready {
+			break
+		}
 		if err := s.AdvanceActorDeletions(c, 128); err != nil {
 			first = errors.Join(first, err)
 			break
@@ -59,6 +67,15 @@ func localMaintenanceCycle(ctx context.Context, s *store.Store) error {
 	start = time.Now()
 	var membershipErr error
 	for n := 0; n < 8 && time.Since(start) < 250*time.Millisecond; n++ {
+		ready, err := s.MembershipCancellationReady(c)
+		if err != nil {
+			membershipErr = err
+			first = errors.Join(first, err)
+			break
+		}
+		if !ready {
+			break
+		}
 		if err := s.AdvanceMembershipCancellations(c); err != nil {
 			membershipErr = err
 			first = errors.Join(first, err)

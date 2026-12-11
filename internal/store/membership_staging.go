@@ -69,12 +69,6 @@ func stageMembershipTx(ctx context.Context, t *sql.Tx, actor, follow, state, rea
 // AdvanceMembershipCancellations commits one bounded phase. The immediate
 // membership state/follow mismatch already denies old workers, retries and GETs.
 // Cursors, accounting and generated Undo rows commit together and resume safely.
-// The state index would rescan all outstanding rows for every cursor window.
-// Force the already-selected bounded INTEGER PRIMARY KEY range instead.
-const membershipDeliveryCancelSQL = `UPDATE deliveries NOT INDEXED SET state='cancelled',updated=unixepoch(),last_error='membership changed'
- WHERE rowid>? AND rowid<=? AND state IN ('pending','queued') AND
- ((recipient=? AND recipient_follow=?) OR EXISTS(SELECT 1 FROM messages m WHERE m.id=deliveries.message_id AND m.source_actor=? AND m.source_follow=? AND m.kind IN ('Create','Update','Announce')))`
-
 func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 	var selected int64
 	err := s.tx(ctx, func(t *sql.Tx) error {
@@ -91,72 +85,71 @@ func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 		end := cursor
 		count := 0
 		switch phase {
-		case "deliveries":
-			rows, err := t.QueryContext(ctx, "SELECT rowid FROM deliveries WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 128", cursor, maxDelivery)
+		case "deliveries", "recipient_deliveries":
+			if phase == "deliveries" {
+				// Resume an old global cursor by seeking the scoped index from
+				// its beginning. Previously cancelled rows cannot be recounted.
+				cursor = 0
+			}
+			ids, err := membershipRowIDs(ctx, t, membershipRecipientPageSQL, actor, follow, cursor, maxDelivery, membershipDeliveryPage)
 			if err != nil {
 				return err
 			}
-			for rows.Next() {
-				if err = rows.Scan(&end); err != nil {
-					rows.Close()
-					return err
-				}
-				count++
+			if err := cancelMembershipRows(ctx, t, ids); err != nil {
+				return err
 			}
-			err = rows.Err()
-			rows.Close()
+			phase = "recipient_deliveries"
+			if len(ids) > 0 {
+				end = ids[len(ids)-1]
+			}
+			if len(ids) < membershipDeliveryPage {
+				phase, end, recipientCursor = "source_deliveries", 0, ""
+			}
+		case "source_deliveries":
+			var done bool
+			end, recipientCursor, done, err = advanceMembershipSourceTx(ctx, t, actor, follow, cursor, maxMessage, maxDelivery, recipientCursor)
 			if err != nil {
 				return err
 			}
-			_, err = t.ExecContext(ctx, membershipDeliveryCancelSQL, cursor, end, actor, follow, actor, follow)
-			if err != nil {
-				return err
-			}
-			if count < 128 {
-				phase, end = "messages", 0
+			if done {
+				phase, end, recipientCursor = "messages", 0, ""
 			}
 		case "messages":
-			var id string
-			err := t.QueryRowContext(ctx, `SELECT rowid,id FROM messages WHERE rowid>? AND rowid<=? AND source_actor=? AND source_follow=? AND kind IN ('Create','Update','Announce') ORDER BY rowid LIMIT 1`, cursor, maxMessage, actor, follow).Scan(&end, &id)
-			if errors.Is(err, sql.ErrNoRows) {
-				phase, end = "sources", 0
-				recipientCursor = ""
-				break
-			}
+			var done bool
+			end, recipientCursor, done, err = s.advanceMembershipMessagesTx(ctx, t, strconv.FormatInt(event, 10), actor, follow, cursor, maxMessage, recipientCursor)
 			if err != nil {
 				return err
 			}
-			next, done, err := s.membershipReferenceUndoTx(ctx, t, strconv.FormatInt(event, 10), id, recipientCursor)
-			if err != nil {
-				return err
-			}
-			if !done {
-				end = cursor
-				recipientCursor = next
-				break
-			}
-			recipientCursor = ""
-			if _, err = t.ExecContext(ctx, "UPDATE messages SET body=x'' WHERE id=? AND mode='original' AND kind IN ('Create','Update','Announce')", id); err != nil {
-				return err
+			if done {
+				phase, end, recipientCursor = "sources", 0, ""
 			}
 		case "sources":
-			rows, err := t.QueryContext(ctx, `SELECT rowid FROM activity_sources WHERE rowid>? AND rowid<=? AND source_actor=? AND source_follow=? AND kind IN ('Create','Update','Announce') ORDER BY rowid LIMIT 128`, cursor, maxSource, actor, follow)
+			rows, err := t.QueryContext(ctx, `SELECT rowid,kind FROM activity_sources WHERE rowid>? AND rowid<=? AND source_actor=? AND source_follow=? ORDER BY rowid LIMIT 128`, cursor, maxSource, actor, follow)
 			if err != nil {
 				return err
 			}
+			var selected []int64
 			for rows.Next() {
-				if err = rows.Scan(&end); err != nil {
+				var kind string
+				if err = rows.Scan(&end, &kind); err != nil {
 					rows.Close()
 					return err
 				}
 				count++
+				if membershipPublication(kind) {
+					selected = append(selected, end)
+				}
 			}
 			err = rows.Err()
 			rows.Close()
 			if err != nil {
 				return err
 			}
-			if _, err = t.ExecContext(ctx, `UPDATE activity_sources SET state='cancelled' WHERE rowid>? AND rowid<=? AND source_actor=? AND source_follow=? AND kind IN ('Create','Update','Announce') AND state='active'`, cursor, end, actor, follow); err != nil {
+			encoded, err := json.Marshal(selected)
+			if err != nil {
+				return err
+			}
+			if _, err = t.ExecContext(ctx, `UPDATE activity_sources NOT INDEXED SET state='cancelled' WHERE rowid IN (SELECT value FROM json_each(?)) AND state='active'`, string(encoded)); err != nil {
 				return err
 			}
 			if count < 128 {
@@ -194,51 +187,51 @@ func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
 	return err
 }
 
-func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, task, id, after string) (string, bool, error) {
+func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, task, id, after string, limit int) (string, bool, int, error) {
 	var reference bool
 	err := t.QueryRowContext(ctx, "SELECT mode='reference' AND kind='Announce' FROM messages WHERE id=?", id).Scan(&reference)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", true, nil
+		return "", true, 0, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	if !reference {
-		return "", true, nil
+		return "", true, 0, nil
 	}
 	var body []byte
 	if err := t.QueryRowContext(ctx, "SELECT body FROM messages WHERE id=?", id).Scan(&body); err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	if !json.Valid(body) {
-		return "", false, ErrConflict
+		return "", false, 0, ErrConflict
 	}
 	// Freeze eligibility to the historical recipient tuple. A rejoined actor
 	// with a new Follow/Inbox must not inherit this old notification.
-	rows, err := t.QueryContext(ctx, `SELECT `+memberColumns+` FROM members WHERE state='approved' AND actor>? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=? AND d.recipient=members.actor AND d.recipient_follow=members.follow_id AND d.inbox=members.inbox) ORDER BY actor LIMIT 128`, after, id)
+	rows, err := t.QueryContext(ctx, `SELECT `+memberColumns+` FROM members WHERE state='approved' AND actor>? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=? AND d.recipient=members.actor AND d.recipient_follow=members.follow_id AND d.inbox=members.inbox) ORDER BY actor LIMIT ?`, after, id, limit)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	var recipients []Member
 	for rows.Next() {
 		m, err := scanMember(rows)
 		if err != nil {
 			rows.Close()
-			return "", false, err
+			return "", false, 0, err
 		}
 		recipients = append(recipients, m)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
-	for _, m := range recipients {
+	for i, m := range recipients {
 		advanced, err := s.queueReferenceUndoTx(ctx, t, "membership", task, id, m)
 		if err != nil || !advanced {
-			return after, false, err
+			return after, false, i, err
 		}
 		after = m.Actor
 	}
-	return after, len(recipients) < 128, nil
+	return after, len(recipients) < limit, len(recipients), nil
 }

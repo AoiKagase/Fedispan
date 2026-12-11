@@ -2,13 +2,14 @@
 
 基準: `a3541bd`。第8次の通常/race各571成功・失敗0・skip6は過去証拠として保全する。
 本書は作業中。未実施・未検証を成功と扱わない。
+実装状況: R9-01・遮断probe・R9-06・R9-04・R9-05は関連回帰成功。R9-08と最終一括検証は未完了。10万件HTTP E2E比較は測定中。
 
 ## 実施条件と進捗
 
 1. R9-01: 修正・保存層回帰成功。Note/Question、送信元再参加/別参加者転送の両経路を検証。
 2. 遮断probe: 修正・relay回帰成功。leaseで取得/解放/結果を拘束。
 3. R9-06/Undo: 実装・Windows通常全体回帰成功。投入窓はR9-04との統合検証まで有効化しない。
-4. R9-04: 実装・Windows全体/Linux実Redis統合成功。R9-05/R9-08は未着手。
+4. R9-04: 実装・Windows全体/Linux実Redis統合成功。R9-05は索引走査と実Runner測定中。R9-08は未着手。
 5. R9-02/R9-03/同期Undo迂回は報告のみ。R9-07と第8次以前の残課題は対象外。
 
 最新の所有者条件を優先する。予約解放は初回BeginAttempt成功Tx、終端/取消/世代変更、または順序/lineage待ち。接続枠/遮断/proxy待ちは保持する。宛先通常4・制御2を初期値とし、全体窓・probe候補巡回は導入しない。全体11万件は監視値のみで拒否に使わない。
@@ -57,3 +58,59 @@ BeginAttemptが7日超過を許可するREDを確認し、現在世代のcreated
 有効化前の統合で、旧v18のqueued行が予約0件になるRED、段階Actor Deleteのcommit後に予約1件が残るREDを追加確認した。v19の同じ予約表へ、実試行証拠のない旧queuedをlegacy_unknownとして保守的に引継ぐ。元から初期窓を超える旧バックログは消去せず、次の実試行または期限確定で減る。過去のunknownを実試行成功と推測しない。Actor Deleteのreceiptと予約解放を同じSQLite commitへ拘束する予約用triggerも追加した。HTTP成功やFinishの取消障壁は変更していない。
 
 統合後のWindows通常全体は成功（store 25.435秒、relay 13.499秒）、Linux実Redis対象回帰は成功（mkqadapter 32.429秒、store 10.274秒、relay 8.639秒）。この結果を受け、serveのworker開始前に投入窓を有効化する。初回移行時の旧バックログを新しい窓内件数だったと報告しない。
+
+## R9-05 有界取消と実Runner
+
+終端履歴5000行の後にある対象pending配送が最初の旧ページで取消されないREDと、旧SQLがpending recipient/Follow索引を使わないEXPLAINのREDを確認した。宛先ページはrecipient/Followの部分索引から最大1000配送を選び、送信元ページはsource Actor/Followのmessage索引とpending message索引で再開する。messageとUndo候補は各128までとし、同じTx内で複数messageを進める。旧global cursorは対象索引の先頭から再開し、既cancelled行は再計上しない。凍結上限・新Follow・Delete/Undo原本の保護を維持する。
+
+候補のSELECTだけを索引化した初回測定では、UPDATEがstate索引へ戻り全pendingを再走査した。EXPLAINのREDで確認し、選択済みrowidだけをNOT INDEXEDで更新する実行計画へ固定した。初回の100万APIは98.219秒、100万Runnerは途中停止であり修正後の証拠ではない。修正後EXPLAINはINTEGER PRIMARY KEYのrowid一致を確認した。
+
+周期は1秒、最大8反復/250ms開始予算を維持する。空のActor/参加解除は読み取り専用のready probeでwriter Txを開かず、通知・取消の再認可は各Tx内で行う。容量再集計と原本保守は別途必要なまま残す。
+
+測定はLinux Go 1.27.5の合成SQLite台帳。複数messageへ分散するが、同じ公開object/参照bodyを複製した構造試験であり、署名検証済みの百万投稿や本番SLOではない。100万未完了配送は通常受付上限を超える人工負荷。連続APIと実RunMaintenanceを分ける。修正後の途中結果は1万API 295.038ms/Runner 2266.360ms、10万API 3461.822ms/Runner 14003.682ms、100万API 34384.825msで各残存0。100万Runnerは測定中。
+
+修正後の受信側測定は全6条件成功。100万Runnerも133105.969msで完了し、残存0、取消100万件。1万/10万/100万の受付はAPI条件0.382/0.417/0.361ms、Runner条件0.484/0.411/0.430ms。連続API反復は14/104/1004回。Runner周期を外した数値を実Runner完了時間へ読み替えない。テスト全体251.026秒にはfixture準備も含まれる。
+
+送信元の実Runner測定も全4条件成功。1万原本26155.720ms・参照41282.243ms、10万原本257123.299ms・参照560326.927ms。受付は順に0.547/0.376/0.473/0.580ms。残存原本bodyは0、生成Undoは原本条件0・参照条件で各1万/10万。これは合成messageの取消/展開とSQL完了sinkの測定であり、HTTP成功の実測ではない。参照条件では別SQL writerのsinkとの併用中にgenericな保守延期警告を観測した。未計測の原因をmkq/Redis障害や本番の単一writer性能へ読み替えない。全体890.644秒にはfixture準備を含む。
+
+HTTP E2E比較は、実Redis/Outbox/WorkerとTLS sinkを使い、配送署名/Digestをsinkで検証する。入力側はHTTP署名付き要求をInbox handlerへ通し、取得用のActor/Noteは試験transportで供給する。外部Fediverse/proxy/IP秘匿の証拠ではない。初回は試験証明書の名前が宛先と一致せずTLS接続で失敗したため中止。試験内で20個の予約ドメインをSANに持つ証明書を生成し、検証無効化やURL/Host/SNIの書換えをせずに修正した。送信エラーを早期検出する検査も追加して再実行中。
+
+1万配送/20宛先のHTTP E2E比較は両条件成功。窓なし153148.946ms・65.296配送/秒、窓あり59030.481ms・169.404配送/秒。受付p95/p99は23.864/45.926msと44.700/58.775ms、配送p95/p99は132879.841/138615.703msと22646.341/25546.594ms。20件の制御Undoのp95/p99は898.645/898.645msと225.372/225.372ms。Redisコマンドは409701と422570。受付遅延とRedisコストは増えており、全指標が改善したとは扱わない。HTTP署名/Digest失敗0、各通常1万とUndo20がsentへ確定した。小標本・単発であり本番SLOではない。
+
+長期の投入判定で終端予約を毎回走査しないよう、予約だけの整理を追加した。64配送を終端化しても予約64行が残るREDを確認。終端または配送世代変更ではticketを同じTxで削除し、遅延ackはticket不在と配送state/世代CASで無効化する。再試行/順序待ちの非終端ticketは再予約tokenのため保持する。HTTP試行/成功の証拠は別台帳のまま保持し、遅延ack後もsent64件・HTTP成功証拠64件が残るGREENを確認した。新しい表・索引は追加していない。
+
+接続枠が埋まっていると先行配送待ちの判定より先にDelayへ進み、Updateが投入枠を保持するREDを確認した。先行配送の再検査を接続枠取得より前へ移し、最終認可は引き続きBeginAttemptで行う。単一の失敗Createと同版系列のUpdate 4件、複数Createの再試行、lineage待ちで枠が解放され、別投稿とDeleteが配送できる試験が成功。接続待ち・遮断待ちは枠を保持し、16停止宛先があっても健全な宛先へ配送できる。変更後のLinux store/relay関連回帰は10.326秒/9.009秒で成功した。
+
+READMEは所有者の追加指示により導入・起動・認証/承認・バックアップと設定資料へのリンクだけへ整理した。レビュー履歴、内部構成、開発用検証手順はREADMEから除外し、既存資料と本書に保持する。READMEローカルリンクの欠落0、末尾空白修正後のdiff検査は成功した。
+
+## 報告のみ: R9-02 / R9-03 / 同期Undo経路
+
+### R9-02 遅延結果と取消
+
+コード上の事実: `Store.Finish`は既存Actor Delete障壁に該当すると要求されたsentをcancelledへ変更し、その後の`state == sent`によるHTTP成功証拠の記録を通らない。`recordVersion`/Question証拠の成功更新もpending/queued行を前提とする。既存`TestActorDeleteStagedLateFinish`等は取消状態を保つが、実HTTP 2xxを別の結果証拠として保存する保証ではない。一般参加解除へ同じ障壁を追加していない。
+
+一般解除commit後のAddBulk ackやReconcileは現在状態/世代のCASを守る一方、物理取消前の行はqueued/pending/deadへ遷移し得る。配送直前の参加/版認可は残るため、この状態表示だけを配送可能性と解釈しない。取消や原本期限処理が先に終端化した場合の遅延HTTP成功証拠の扱いは未解決。新Follow・Actor Delete・原本清掃の組合せを含む完全なHTTP競合matrixを修正済みとは扱わない。
+
+所有者指定により報告のみ。解決案は「取消の論理状態と実HTTP結果を分離し、結果を試行identityへ拘束する」ことだが、v19の承認範囲を超える永続証拠や契約変更を実装していない。今回のプロセス内guardはR9-04の新しい配送寿命保守だけに使い、既存取消契約を変更しない。
+
+### R9-03 同期/段階経路
+
+コード上の事実: 分岐は対象Actorの件数ではなく、deliveries/messages/activity_sourcesのどれかが全体65行に達したかで決まる。同期`terminateTx`はfollow空指定を使い、過去世代のsource/recipientや旧形式Objectのwithdrawへ範囲が広がる。段階経路は対象Followと凍結上限に拘束する。Delete/Undo保護、過去宛先への参照Undo、再参加との関係に差がある。R9-05は段階経路の走査方法だけを変更し、この差を解消済みとはしない。
+
+小規模fixtureにより同期経路を通る既存試験の例:
+
+1. `TestOutboxLifecycle`
+2. `TestInstanceBlockUndoRequiresNewFollow`
+3. `TestReview3BlockedFollowRequiresExplicitUnblock`
+4. `TestReview3SameVersionReachesReenrolledUnattemptedPeer`
+5. `TestInboxGoneLifecycleScopeAndRestore`
+
+これはfixtureと呼出しの静的確認であり、全testの分岐coverage実測ではない。同期経路を廃止する場合、即時の物理取消/確定件数を期待する試験は「即時資格禁止・未完了指示」と「後続完了」へ分ける必要がある。旧形式/過去世代/第三者著者を同期側の広い条件へ合わせず、証拠付き所有権とFollow世代を基準に別途契約を決める。廃止は所有者承認前に行わない。
+
+### optOutTx / withdrawTx / referenceUndosTx
+
+コード上の事実: 非参加ユーザーのBlockから`optOutTx`へ進むと、著者の全公開Objectを収集し、同一Txで`withdrawTx`とsource取消を繰り返す。`withdrawTx`と`referenceUndosTx`は各対象の全宛先を展開し、新しい段階Undo枠/未展開台帳を経由しない。通常容量からUndoを分離したため、この急増だけで通常投稿・参加承認を拒否しないが、同期Tx時間、DB容量、Undoの総量はなお上限外となり得る。総11万は拒否条件ではない。
+
+案のみ: 本人の不可逆な非公開化/遮断・取消指示を先にcommitし、所有権・source/recipient世代・既存の原本権限を凍結した有界workerへ物理取消と参照Undoを移す。退会と異なる著者単位の指示・監査・再開契約が必要になるため、既存の本人取消を容量で拒否したり、広い述語を段階タスクへそのまま移したりしない。今回この契約変更は実装しない。
+
+R9-07は所有者指定により見送り。pending抽出SQLに論理取消の条件を追加していない。

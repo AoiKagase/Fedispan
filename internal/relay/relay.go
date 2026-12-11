@@ -240,10 +240,6 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 	if d.SourceActor != "" && !a.Allowed[federation.Host(d.SourceActor)] {
 		return terminal("cancelled", "source not invited")
 	}
-	if !a.acquire(host) {
-		return jobqueue.Outcome{Delay: 2 * time.Second}
-	}
-	defer a.release(host)
 	ok, e := a.Store.Eligible(ctx, d)
 	if e != nil {
 		return retry(e)
@@ -261,6 +257,10 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 		}
 		return jobqueue.Outcome{Delay: time.Second}
 	}
+	if !a.acquire(host) {
+		return jobqueue.Outcome{Delay: 2 * time.Second}
+	}
+	defer a.release(host)
 	r, e := http.NewRequestWithContext(ctx, "POST", d.Inbox, bytes.NewReader(d.Body))
 	if e != nil {
 		return terminal("dead", "invalid destination")
