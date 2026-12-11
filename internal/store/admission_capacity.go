@@ -7,14 +7,16 @@ import (
 )
 
 // RecountCapacity runs outside request admission. Between successful samples,
-// admission only adds estimates; rollback and completion never lower the cache.
-// The existing single SQLite writer serializes sampling with those additions.
+// admission only adds estimates. Failed transactions invalidate lower samples
+// before the next transaction can use them. The transaction gate fences failures
+// that release SQLite's single connection before returning.
 func (s *Store) RecountCapacity(ctx context.Context) error {
 	return s.tx(OutboxContext(ctx), func(t *sql.Tx) error {
 		ordinary, err := countCapacity(ctx, t)
 		if err != nil {
 			return err
 		}
+		s.capacitySampled = true
 		s.capacityMu.Lock()
 		s.ordinaryCapacity = ordinary
 		s.capacityActual = ordinary
@@ -37,6 +39,7 @@ func (s *Store) capacity(ctx context.Context, t *sql.Tx, n int) error {
 			if err != nil {
 				return err
 			}
+			s.capacitySampled = true
 			s.capacityActual = actual
 			s.capacityChecked = time.Now()
 		}

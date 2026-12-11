@@ -43,6 +43,9 @@ CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,
 `
 
 type Store struct {
+	txOnce                sync.Once
+	txGate                chan struct{}
+	capacitySampled       bool // accessed only while the transaction gate is held
 	enqueueMu             sync.Mutex
 	enqueueAfter          string
 	enqueueControlChecked time.Time
@@ -388,11 +391,39 @@ PRAGMA user_version=7;`)
 }
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
+	// Keep cache publication/rollback serialized even when Commit or context
+	// cancellation releases SQLite's only connection before returning to us.
+	s.txOnce.Do(func() { s.txGate = make(chan struct{}, 1) })
+	select {
+	case s.txGate <- struct{}{}:
+		defer func() { <-s.txGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.capacitySampled = false
+	s.capacityMu.Lock()
+	priorEstimate, priorActual := s.ordinaryCapacity, s.capacityActual
+	s.capacityMu.Unlock()
 	t, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
 	}
-	defer t.Rollback()
+	committed := false
+	defer func() {
+		if !committed && s.capacitySampled {
+			s.capacityMu.Lock()
+			if s.ordinaryCapacity < priorEstimate || s.capacityActual < priorActual {
+				// Never publish a count containing rolled-back cancellations.
+				// Force the next admission to count again under its own Tx.
+				s.ordinaryCapacity = max(MaxOutstanding, priorEstimate, s.ordinaryCapacity)
+				s.capacityActual = s.ordinaryCapacity
+				s.capacityChecked = time.Time{}
+				s.capacityRecounted = time.Time{}
+			}
+			s.capacityMu.Unlock()
+		}
+		_ = t.Rollback()
+	}()
 	watch := s.windows.Load() && ctx.Value(quietOutboxKey{}) != true
 	observe := watch && ctx.Value(observeOutboxKey{}) == true
 	var before, after int64
@@ -409,7 +440,9 @@ func (s *Store) tx(ctx context.Context, f func(*sql.Tx) error) error {
 			return e
 		}
 	}
-	if e = t.Commit(); e == nil && watch && (!observe || after > before) {
+	e = t.Commit()
+	committed = e == nil
+	if committed && watch && (!observe || after > before) {
 		s.wakeOutbox()
 	}
 	return e
