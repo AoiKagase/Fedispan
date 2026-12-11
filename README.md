@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.svg" alt="FediSpan logo" width="210">
+  <img src="logo.png" alt="FediSpan logo" width="210">
 </p>
 
 # FediSpan
