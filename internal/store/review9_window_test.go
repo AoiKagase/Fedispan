@@ -99,3 +99,21 @@ func TestReview9LateAdmissionAckCannotRestoreReservation(t *testing.T) {
 		t.Fatal("terminal delivery retained slot", held, err)
 	}
 }
+
+func TestReview9ActorDeletionReleasesReservationsAtCommit(t *testing.T) {
+	s, c := stagedActorFixture(t)
+	ctx := context.Background()
+	jobs, err := s.Batch(ctx, "pending", now(), 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal("fixture queued work", len(jobs), err)
+	}
+	s.EnableEnqueueWindows()
+	if _, ok, err := s.ReserveEnqueue(ctx, jobs[0]); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	stagedDelete(t, s, c)
+	var held int
+	if err := s.db.QueryRow("SELECT count(*) FROM enqueue_reservations WHERE state='held'").Scan(&held); err != nil || held != 0 {
+		t.Fatal("logical Actor Delete retained reservation", held, err)
+	}
+}

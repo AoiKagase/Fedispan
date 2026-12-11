@@ -227,7 +227,7 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 		}
 		return jobqueue.Outcome{}
 	}
-	if time.Now().Unix()-d.Created > int64((7*24*time.Hour)/time.Second) {
+	if time.Now().Unix()-d.Created >= int64(store.DeliveryLifetime/time.Second) {
 		return terminal("dead", "delivery expired")
 	}
 	if d.Mode == "original" && (len(d.Body) == 0 || d.OriginalExpires <= time.Now().Unix()) {
@@ -288,11 +288,15 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 	defer a.releaseCircuitProbe(host, circuitLease)
 	allowed, e := a.Store.BeginAttempt(ctx, j)
 	if e != nil {
+		if errors.Is(e, store.ErrDeliveryExpired) {
+			return terminal("dead", "delivery expired")
+		}
 		return retry(e)
 	}
 	if !allowed {
 		return terminal("cancelled", "delivery no longer eligible")
 	}
+	defer a.Store.EndAttempt(j)
 	client := a.DeliveryHTTP
 	if client == nil {
 		client = a.HTTP

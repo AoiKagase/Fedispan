@@ -8,7 +8,7 @@
 1. R9-01: 修正・保存層回帰成功。Note/Question、送信元再参加/別参加者転送の両経路を検証。
 2. 遮断probe: 修正・relay回帰成功。leaseで取得/解放/結果を拘束。
 3. R9-06/Undo: 実装・Windows通常全体回帰成功。投入窓はR9-04との統合検証まで有効化しない。
-4. R9-04/R9-05/R9-08: 未着手。
+4. R9-04: 実装・Windows全体/Linux実Redis統合成功。R9-05/R9-08は未着手。
 5. R9-02/R9-03/同期Undo迂回は報告のみ。R9-07と第8次以前の残課題は対象外。
 
 最新の所有者条件を優先する。予約解放は初回BeginAttempt成功Tx、終端/取消/世代変更、または順序/lineage待ち。接続枠/遮断/proxy待ちは保持する。宛先通常4・制御2を初期値とし、全体窓・probe候補巡回は導入しない。全体11万件は監視値のみで拒否に使わない。
@@ -41,3 +41,19 @@ R9-06の途中検証では、旧版fixtureにv19構造が残る移行失敗、�
 
 R9-06の新規証拠: 10候補を容量2で処理すると旧実装はUndo10配送を生成するRED。修正後は2配送と8候補を保持し、snapshot復元後に欠落/重複なく10配送へ展開できた。Actor Delete候補表の削除後も3候補のFollow/Inboxを保存し、再参加後の別Follow/Inboxへ転用しない。接続枠/遮断のDelayで通常4予約を保持し、16停止宛先があっても健全宛先の8投稿が配送された。これらのHTTPは試験transportであり、実サーバー相互接続ではない。
 CLIの旧バックアップfixtureもv19構造を除外して修正し、Windows `go test -count=1 ./...` は全package成功（store 27.585秒、relay 12.393秒）。Linux実Redis検証は別に実行中であり、このWindows成功へ含めない。
+
+R9-06のLinux実Redis対象回帰は成功（mkqadapter 32.354秒、store 10.055秒、relay 8.234秒）。専用Redis 8.0.2とLinux Go 1.27.5、既存govulncheck v1.10.0を確認した。環境の実パスや接続設定は本書へ保存しない。
+
+## R9-04 配送最大寿命
+
+BeginAttemptが7日超過を許可するREDを確認し、現在世代のcreatedをTx内で再検査する。新規HTTP開始は7日で禁止、保守によるdead化は7日+60秒以降とし、原本期限は延長しない。既存state/updated/id索引を最大1000行ずつ走査し、metadataの永続cursorで再開する。1分保守の最大8反復/250ms開始予算/2秒contextで実施し、年齢からRedis孤立や再投入を判断しない。
+
+60秒猶予だけの実装で、HTTP進行中に保守時計を期限より先へ進めると成功証拠が0件になるREDを確認した。必要性が再現されたため、BeginAttemptのcommit前からHTTP結果確定まで世代別のプロセス内guardを保持する。期限保守だけがguardを参照し、配送認可へ流用しない。commit失敗・HTTP終了で解放する。プロセス喪失後の結果不明は成功として補完しない。
+
+修正後のstore/relay通常試験は成功（24.062秒/11.652秒）。過去のReject資格fixtureがcreated=1だったため、期限ではなく資格を検証する現在時刻へ修正した。新規期限fixtureの複文バインド誤りも分割して修正。実Redis5状態試験はSQLite driverの試験側import不足で初回失敗し、明示import後に再実行中。
+
+実Redisのwaiting/orphan HASH/paused/delayed/初回試行前activeの5状態は成功（0.187秒）。HASH再投入が所属を直さないことと、SQLite期限保守だけでdead・予約解放が確定すること、遅延workerが送信を始めないこと、明示Retryの新created/世代を許可することを確認した。猶予がHTTP開始期間を延ばさず、cursor確定失敗でdead化と予約解放がrollbackされる試験も成功した。
+
+有効化前の統合で、旧v18のqueued行が予約0件になるRED、段階Actor Deleteのcommit後に予約1件が残るREDを追加確認した。v19の同じ予約表へ、実試行証拠のない旧queuedをlegacy_unknownとして保守的に引継ぐ。元から初期窓を超える旧バックログは消去せず、次の実試行または期限確定で減る。過去のunknownを実試行成功と推測しない。Actor Deleteのreceiptと予約解放を同じSQLite commitへ拘束する予約用triggerも追加した。HTTP成功やFinishの取消障壁は変更していない。
+
+統合後のWindows通常全体は成功（store 25.435秒、relay 13.499秒）、Linux実Redis対象回帰は成功（mkqadapter 32.429秒、store 10.274秒、relay 8.639秒）。この結果を受け、serveのworker開始前に投入窓を有効化する。初回移行時の旧バックログを新しい窓内件数だったと報告しない。

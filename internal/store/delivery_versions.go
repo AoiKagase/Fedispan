@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"example.com/fedispan/internal/jobqueue"
+	"time"
 )
 
 func recordVersion(ctx context.Context, t *sql.Tx, j jobqueue.Job, success bool) error {
@@ -29,14 +30,19 @@ func recordVersion(ctx context.Context, t *sql.Tx, j jobqueue.Job, success bool)
 // A crash after this commit conservatively prevents older versions being retried.
 func (s *Store) BeginAttempt(ctx context.Context, j jobqueue.Job) (bool, error) {
 	allowed := false
+	registered := false
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var actor, author string
-		err := t.QueryRowContext(ctx, `SELECT `+partyColumnsSQL+` FROM deliveries JOIN messages m ON m.id=deliveries.message_id LEFT JOIN activity_sources a ON a.id=m.source_activity LEFT JOIN objects o ON o.id=m.object_ref WHERE deliveries.id=? AND deliveries.generation=? AND deliveries.state IN ('pending','queued') AND `+deliveryPolicySQL, j.DeliveryID, j.Generation).Scan(&actor, &author)
+		var created int64
+		err := t.QueryRowContext(ctx, `SELECT `+partyColumnsSQL+`,deliveries.created FROM deliveries JOIN messages m ON m.id=deliveries.message_id LEFT JOIN activity_sources a ON a.id=m.source_activity LEFT JOIN objects o ON o.id=m.object_ref WHERE deliveries.id=? AND deliveries.generation=? AND deliveries.state IN ('pending','queued') AND `+deliveryPolicySQL, j.DeliveryID, j.Generation).Scan(&actor, &author, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if created <= now()-int64(DeliveryLifetime/time.Second) {
+			return ErrDeliveryExpired
 		}
 		allowed, err = partiesAllowed(ctx, t, actor, author)
 		if err != nil || !allowed {
@@ -45,7 +51,17 @@ func (s *Store) BeginAttempt(ctx context.Context, j jobqueue.Job) (bool, error) 
 		if err := recordVersion(ctx, t, j, false); err != nil {
 			return err
 		}
-		return releaseEnqueueTx(ctx, t, j, "attempt")
+		if err := releaseEnqueueTx(ctx, t, j, "attempt"); err != nil {
+			return err
+		}
+		// Register before commit releases the SQLite connection, so expiry
+		// cannot slip between the commit and process-local registration.
+		s.holdAttempt(j)
+		registered = true
+		return nil
 	})
+	if err != nil && registered {
+		s.EndAttempt(j)
+	}
 	return allowed, err
 }

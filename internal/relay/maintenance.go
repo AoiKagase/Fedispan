@@ -12,6 +12,20 @@ import (
 
 // Diagnostics and mandatory retention have separate cancellation budgets.
 func retentionCycle(ctx context.Context, s *store.Store, terminalDays, receiptDays int) error {
+	expiry, expiryCancel := context.WithTimeout(ctx, 2*time.Second)
+	startExpiry := time.Now()
+	var expiryErr error
+	for n := 0; n < 8 && time.Since(startExpiry) < 250*time.Millisecond; n++ {
+		more, err := s.CleanupExpiredDeliveriesBatch(expiry, time.Now(), 1000)
+		if err != nil {
+			expiryErr = err
+			break
+		}
+		if !more {
+			break
+		}
+	}
+	expiryCancel()
 	start := time.Now()
 	sample, cancel := context.WithTimeout(ctx, 2*time.Second)
 	sampleErr := s.SampleQueue(sample, time.Now())
@@ -22,7 +36,7 @@ func retentionCycle(ctx context.Context, s *store.Store, terminalDays, receiptDa
 	defer cancel()
 	err := s.Cleanup(cleanup, time.Now(), terminalDays, receiptDays, 1000)
 	telemetry.ObserveMaintenance(telemetry.MaintenanceRetention, time.Since(start), err)
-	return errors.Join(sampleErr, err)
+	return errors.Join(expiryErr, sampleErr, err)
 }
 
 func localMaintenanceCycle(ctx context.Context, s *store.Store) error {

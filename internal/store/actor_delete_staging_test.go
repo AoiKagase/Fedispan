@@ -602,7 +602,7 @@ func TestActorDeleteStagedRejectBlocked(t *testing.T) {
 	ctx := context.Background()
 	// A legitimate previously queued Reject uses a left recipient. The Delete
 	// receipt must bar it immediately, without waiting for the cleanup cursor.
-	if _, err := s.db.Exec("UPDATE members SET state='left' WHERE host='destination.example'; INSERT INTO messages(id,kind,body,created) VALUES('fixture-reject','Reject',x'7b7d',1); INSERT INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated) VALUES('fixture-reject-delivery','fixture-reject','https://destination.example/actor','https://destination.example/follow','https://destination.example/inbox',1,1)"); err != nil {
+	if _, err := s.db.Exec("UPDATE members SET state='left' WHERE host='destination.example'; INSERT INTO messages(id,kind,body,created) VALUES('fixture-reject','Reject',x'7b7d',unixepoch()); INSERT INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated) VALUES('fixture-reject-delivery','fixture-reject','https://destination.example/actor','https://destination.example/follow','https://destination.example/inbox',unixepoch(),unixepoch())"); err != nil {
 		t.Fatal(err)
 	}
 	j := jobqueue.Job{DeliveryID: "fixture-reject-delivery", Generation: 0}

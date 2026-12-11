@@ -166,7 +166,7 @@ func TestLegacyBackupFixtureSchema(t *testing.T) {
 }
 
 func buildV1BackupFixture(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `DROP TRIGGER enqueue_reservation_delivery; DROP TRIGGER enqueue_reservation_member; DROP TRIGGER enqueue_reservation_source;
+	if _, err := db.ExecContext(ctx, `DROP TRIGGER enqueue_reservation_delivery; DROP TRIGGER enqueue_reservation_member; DROP TRIGGER enqueue_reservation_source; DROP TRIGGER enqueue_reservation_actor;
 DROP INDEX deliveries_pending_recipient; DROP INDEX deliveries_pending_message; DROP TABLE enqueue_reservations; DROP TABLE deferred_undos;`); err != nil {
 		return err
 	}

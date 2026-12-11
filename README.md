@@ -8,9 +8,11 @@
 
 Go製の招待制ActivityPubリレーです。mkqとRedisを配送キューに使い、SQLiteの配送台帳を正本として受信・配送・取消を管理します。Linux / FreeBSDでのネイティブ稼働を目指しています。
 
-**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v18、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
+**開発中：正式公開・公開リレー運用は保留です。** 現行スキーマはSQLite v19、mkqはv1.7.0（公式`AddBulk`）、アプリ側の投入契約は`EnqueueBatch`です。実サーバー相互接続・外部プロキシのIP秘匿・FreeBSD実機・長時間負荷は未検証です。残る条件は[公開ゲート](docs/RELEASE-GATES.md)を参照してください。
 
 [第8次レビュー](docs/REVIEW8-REPORT.md)では、監視障害とRedisから独立したローカル保守、保存Job破損の隔離、Actor Delete候補の重複保持抑止、承認済みの大規模参加解除の段階処理を追加しました。解除直後から旧Followの配送を禁止し、物理取消と最終件数は後続で確定します。
+
+[第9次レビュー対応](docs/REVIEW9-REPORT.md)では同版Updateの旧送信元世代を分離し、宛先ごとの投入予約と未展開Undo台帳を追加しました。投入窓と7日配送期限のSQLite保守は一体で運用します。同期Undo経路の容量制限迂回など、報告のみの課題と検証中の項目は同報告を参照してください。
 
 バージョンは`0.1.0-dev`。正本は`internal/version/version.go`、モジュール名は所有者確定まで`example.com/fedispan`です。
 
@@ -88,7 +90,7 @@ fedispan -config config.json backup <BACKUP_DIRECTORY>
 fedispan -config restore.json restore <BACKUP_DIRECTORY>
 ```
 
-復元は新規ディレクトリへ行い、空の専用Redis / prefixでSQLiteからの再投入を確認します。base_urlと鍵は維持し、バックアップ原本を上書きしません。v17 DBを旧バイナリで開かず、rollbackは停止時の旧バックアップから復元してください。
+復元は新規ディレクトリへ行い、空の専用Redis / prefixでSQLiteからの再投入を確認します。base_urlと鍵は維持し、バックアップ原本を上書きしません。v19 DBを旧バイナリで開かず、rollbackは停止時の旧バックアップから復元してください。
 
 `audit-ownership`は旧DBも移行しない読み取り専用集計です。未検証の旧所有権は隔離し、自動修復・再割当て・隔離解除は行いません。削除Actor URIの自動復活も未対応です。
 

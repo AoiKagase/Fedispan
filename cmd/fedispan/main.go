@@ -356,6 +356,9 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	if e != nil {
 		return e
 	}
+	// Admission windows and SQLite expiry are deployed together. The public
+	// job identity and mkq retry policy remain unchanged.
+	s.EnableEnqueueWindows()
 	worker, e := adapter.Start(c.Workers, a.Deliver)
 	if e != nil {
 		return e
