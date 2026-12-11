@@ -509,3 +509,25 @@ Pythonの生成物検査回帰と、Linux/FreeBSD amd64の未署名候補・二�
 承認済みの契約により、Actor Deleteだけはreceipt・恒久遮断・対象世代と宛先を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行は後続のbounded Txで展開する。通常Activityの202条件とHTTP410の原子性は維持する。詳細は[段階処理の契約と制限](ACTOR-DELETE-STAGING.md)を参照。実測・レビューが完了するまでは公開前ゲートを達成済みとしない。
 
 追加証拠：[v15レビュー報告](ACTOR-DELETE-STAGING-REVIEW.md)、[100万件の受付/整理](ACTOR-DELETE-STAGING-RESULTS.json)、[Linux/FreeBSD候補](ACTOR-DELETE-RELEASE-CANDIDATES.json)。Linux全unit/race各417成功・skip0。性能値は保守APIの連続実行であり、全HTTP、通常Outbox周期、遠隔反映の実測ではない。
+
+## 2026-12-11：第6次レビュー最終検証（SQLite v16）
+
+今回のソース指紋と初回失敗を含む履歴は[REVIEW6-TEST-RESULTS.json](REVIEW6-TEST-RESULTS.json)。過去の成功を今回へ流用しない。
+
+| 検証 | 今回の結果 |
+| --- | --- |
+| gofmt / tidy / tidy-diff / verify / vet | 全て成功。go.mod/go.sum変更なし |
+| Linux Go1.27.4 通常 / race、実Redis8.0.2 | 各536成功・失敗0・skip0。通常16.825秒、race228.474秒 |
+| 実プロセス・SQLite・復元 | Redis停止/再起動/データ消失、mkq/FediSpanクラッシュ、HTTP commit/410、SQLite FULL、段階Actor Delete/期限切れ/移行、backup復元の回帰を含む |
+| Python tools | Linux9成功・失敗0・skip0。Windows6成功・失敗0・skip3 |
+| govulncheck v1.10.0 | Go1.27.5でNo vulnerabilities found。依存更新なし |
+| Linux/FreeBSD amd64 CGO=0 | 両クロスビルド成功。FreeBSD実機ではない |
+| 未署名RC / SBOM / checksum | Go1.27.5で両OS二重ビルド一致、公式CycloneDX1.6 schema、バイナリ依存21/23件一致、7checksum成功。source_dirty=true、正式公開未承認 |
+| 独立レビュー | 11重点回帰成功。IR6-01/02修正再確認、新規Critical/Important未解決なし。既存fixtureコメントの完全v1表現は軽微な限界として記録 |
+| Actions | 基準SHAのrun48683333975は全4job成功。今回未pushの差分のCI成功ではない |
+
+初回Linux通常/raceは各534成功・1失敗・skip0。旧backup fixtureのv16 trigger残存を修正し、共通回帰を追加後に上記全体再実行。初回Python3件失敗は検証コピーのGit metadata欠落で、変更していないテストを実checkoutで再実行して9件成功。Windows raceはコンパイラーDLLエラーで実行前失敗、WSL/ネット接続の初回失敗もJSONへ残した。
+
+監視SQL単体は1万/10万/100万で0.119/1.272/13.156秒（各1回）。合計56.919秒、CPU53.865秒はfixture/driver込み。RSS1587056KiBは先行race/buildも含むため常駐RSSではない。DB/WAL/SHMとEXPLAINは[性能JSON](REVIEW6-PERFORMANCE.json)。500ms contextの中断は100万件で566ms実測。全HTTP・通常配送影響・長時間運転の合格には拡張しない。
+
+管理表示はHTTP回帰で確認し、ブラウザ実画面は今回未検証。実proxy IP秘匿、六実装実通信/上流署名fixture、FreeBSD実機、長時間E2E、期限優先/一般取消段階化/鍵cache/所有権修復/容量集約は残る。正式公開と公開リレー運用はいずれも保留。[第6次報告](REVIEW6-REPORT.md)を参照。

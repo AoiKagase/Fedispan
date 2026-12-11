@@ -141,3 +141,10 @@ SQLite remains authoritative. Acknowledgement follows commit. mkq v1.6.0 stays p
 ## Questionの限定対応（SQLite v14）
 
 公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。
+## 第6次レビュー追記（SQLite v16）
+
+プロキシの原因不明CONNECT応答を`connect_response`として共有breakerから分離する。
+検証済みの次の数値IPを試し、直接fallbackは行わない。
+Actor Deleteの通知指示には期限切れ未展開recipient・展開数・状態別会計を追加し、配送行GC後も保持する。
+管理overview/metricsは単一の5秒cacheと合計500msのquery予算を共有する。配送判断は常にSQLiteで再検証する。
+詳細・移行前の証拠欠損・未実装事項は[第6次設計](REVIEW6-DESIGN.md)と[報告](REVIEW6-REPORT.md)。

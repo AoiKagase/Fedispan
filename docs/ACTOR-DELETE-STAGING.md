@@ -1,5 +1,13 @@
 # Actor Deleteの永続的な段階処理
 
+## 第6次の現行追加（v16）
+
+通知候補ごとに現参加tupleを照合し、期限切れで未展開となったrecipientを重複排除して永続記録する。
+展開配送数とpending/queued/sent/dead/cancelledも配送行GC後まで保持する。候補確認完了はHTTP成功でも
+相手側削除成功でもない。v15以前の未記録欠落・GC済み結果は復元不能。原本期限延長や参照への降格はしない。
+期限優先は未実装で、touched順/5秒backoffと広いGC pinを維持する。詳細は
+[第6次staging報告](REVIEW6-STAGING-NOTES.md)。以下のv15記録と計測値は履歴として保持する。
+
 SQLite v15。2026-12-10に承認されたActor Delete限定の202例外を実装する。
 受理Txでreceipt・恒久Actor遮断・削除対象の実際のFollow世代・後続取消指示・通知候補のActor/Follow/Inboxを確定する。
 通常Activityのreceiptと配送行を同時commitする条件、worker POSTのHTTP410の原子的な参加解除は変更しない。

@@ -162,3 +162,11 @@ Before migration, stop the service and use the existing protected DB/key/manifes
 ## Actor Delete限定の202例外（v15）
 
 承認済みの契約により、Actor Deleteだけはreceipt・恒久遮断・対象世代と宛先を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行は後続のbounded Txで展開する。通常Activityの202条件とHTTP410の原子性は維持する。詳細は[段階処理の契約と制限](ACTOR-DELETE-STAGING.md)を参照。実測・レビューが完了するまでは公開前ゲートを達成済みとしない。
+## 第6次レビュー：通知状態と試行の補足（v16）
+
+段階Actor Deleteは、凍結したActor/Follow/Inboxが現在もapprovedで歴史的宛先である場合にだけ、
+原本期限切れの未展開recipientを1回計上する。通知候補確認完了、配送行展開、pending/queued、
+HTTP成功sent、dead、cancelled、期限切れ未展開を区別する。旧完了指示の失われた結果は推測しない。
+ローカル取消完了を相手側削除完了と表示しない。通常Activityの202とHTTP410確定条件は変更しない。
+BeginAttempt後のプロキシ失敗でも版/Question障壁を取り消さない。通信段階と可用性の制約は
+[REVIEW6-DESIGN](REVIEW6-DESIGN.md)、回帰は[REVIEW6-REPORT](REVIEW6-REPORT.md)。

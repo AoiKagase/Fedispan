@@ -1,0 +1,143 @@
+{
+  "date": "2026-12-11",
+  "all_sixth_review_items_investigated": true,
+  "all_items_resolved": false,
+  "software_release": "保留",
+  "public_open_relay_operation": "保留",
+  "release_approved": false,
+  "deployment_performed": false,
+  "schema": 16,
+  "items": [
+    {
+      "id": "R6-01",
+      "priority": "P1",
+      "status": "修正済み・実環境未検証",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "external proxy and separate fetch/delivery reservation validation"
+    },
+    {
+      "id": "R6-02",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "deadline priority, bounded notification latency and authenticated selective renotification"
+    },
+    {
+      "id": "R6-03",
+      "priority": "P1",
+      "status": "調査の結果、修正不要",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "conservative barrier availability limitation retained; no send-stage rollback"
+    },
+    {
+      "id": "R6-04",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "general staged cancellation requires a separately approved atomicity contract"
+    },
+    {
+      "id": "R6-05",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "targeted GC evidence pinning, sustained fairness and backlog estimates"
+    },
+    {
+      "id": "R6-06",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "pre/post-auth separation, slow body occupancy and CPU scheduling"
+    },
+    {
+      "id": "R6-07",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "safe cache, invalidation, rotation and post-deletion verification"
+    },
+    {
+      "id": "R6-08",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "approved proof-based repair CLI and incomplete Follow-history recovery policy"
+    },
+    {
+      "id": "R6-09",
+      "priority": "P2",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "safe aggregation and long-duration physical capacity model"
+    },
+    {
+      "id": "R6-10",
+      "priority": "P2",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "raw SQL acceleration and concurrent delivery impact at scale"
+    },
+    {
+      "id": "R6-11",
+      "priority": "P1",
+      "status": "環境不足による未検証",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "independent HTTP/HTTPS/SOCKS egress IP and firewall runtime validation"
+    },
+    {
+      "id": "R6-12",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "Pleroma authoritative source, six-server lifecycle effects and upstream-generated fixtures"
+    },
+    {
+      "id": "R6-13",
+      "priority": "P2",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "additional actor/types/signatures/delegation/loop controls, Valkey and SharedWaiter"
+    },
+    {
+      "id": "R6-14",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "10k/100k/1m HTTP E2E, combined failures and sustained load"
+    },
+    {
+      "id": "R6-15",
+      "priority": "P1",
+      "status": "環境不足による未検証",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "FreeBSD physical/VM runtime service, storage, network and recovery validation"
+    },
+    {
+      "id": "R6-16",
+      "priority": "P1",
+      "status": "部分対応",
+      "evidence": "REVIEW6-REPORT.md",
+      "remaining": "current-diff remote CI, legal distribution review and owner decisions"
+    }
+  ],
+  "status_counts": {
+    "修正済み・実環境未検証": 1,
+    "部分対応": 12,
+    "調査の結果、修正不要": 1,
+    "環境不足による未検証": 2
+  },
+  "prior_gates_carried_forward": true,
+  "owner_decisions": {
+    "status": "所有者判断待ち",
+    "items": [
+      "product license and upstream distribution obligations",
+      "official Go module name",
+      "vulnerability reporting contact",
+      "signing key and formal publication/deployment approval"
+    ]
+  },
+  "new_independent_critical_important_open": 0,
+  "test_results": "REVIEW6-TEST-RESULTS.json",
+  "performance_results": "REVIEW6-PERFORMANCE.json"
+}

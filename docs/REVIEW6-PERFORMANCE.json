@@ -1,0 +1,89 @@
+{
+  "date": "2026-12-11",
+  "runtime_source_sha256": "dc47d774f30f06e2477cf9482555e99d65b35bd89c8698ca445c8af8389b3ede",
+  "scope": "synthetic verified public ledger; real eligibility predicate and EXPLAIN; excludes HTTP/signatures/Redis/proxy/remote delivery",
+  "environment": {
+    "os": "Debian GNU/Linux 13 (trixie), Linux amd64 WSL2",
+    "kernel": "5.15.133.1-microsoft-standard-WSL2",
+    "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+    "logical_cpus": 16,
+    "go": "1.27.4",
+    "storage": "temporary Linux filesystem, SQLite WAL; no production data",
+    "ram_capacity": "not recorded"
+  },
+  "samples": [
+    {
+      "rows": 10000,
+      "iterations": 1,
+      "query_seconds": 0.118661957,
+      "bounded_query_ms": 110.0,
+      "db_bytes": 18628608,
+      "wal_bytes": 19256912,
+      "shm_bytes": 65536,
+      "bytes_per_op": 832,
+      "allocations_per_op": 21
+    },
+    {
+      "rows": 100000,
+      "iterations": 1,
+      "query_seconds": 1.272238321,
+      "bounded_query_ms": 508.0,
+      "db_bytes": 185782272,
+      "wal_bytes": 187389992,
+      "shm_bytes": 393216,
+      "bytes_per_op": 832,
+      "allocations_per_op": 21
+    },
+    {
+      "rows": 1000000,
+      "iterations": 1,
+      "query_seconds": 13.156424298,
+      "bounded_query_ms": 566.0,
+      "db_bytes": 1911844864,
+      "wal_bytes": 1923562112,
+      "shm_bytes": 3735552,
+      "bytes_per_op": 832,
+      "allocations_per_op": 21
+    }
+  ],
+  "query_plan": [
+    "CORRELATED SCALAR SUBQUERY 13",
+    "CORRELATED SCALAR SUBQUERY 18",
+    "CORRELATED SCALAR SUBQUERY 3",
+    "CORRELATED SCALAR SUBQUERY 6",
+    "MULTI-INDEX OR",
+    "SEARCH b USING COVERING INDEX sqlite_autoindex_communication_blocks_1 (actor=?)",
+    "SEARCH deliveries USING INDEX deliveries_state_updated (state=?)",
+    "SEARCH m USING INDEX sqlite_autoindex_messages_1 (id=?)",
+    "SEARCH q USING COVERING INDEX sqlite_autoindex_object_quarantine_1 (object_ref=?)",
+    "SEARCH x USING COVERING INDEX sqlite_autoindex_actor_deletions_1 (actor=?)"
+  ],
+  "wall_seconds_including_fixture_and_driver_build": 56.919,
+  "cpu_seconds_including_fixture_and_driver_build": 53.865,
+  "child_peak_rss_kib_including_prior_build_race_and_fixture": 1587056,
+  "monitoring": {
+    "shared_sample_ttl_seconds": 5,
+    "query_context_budget_ms": 500,
+    "failure_cached": true,
+    "failure_http_status": 503,
+    "authorization_uses_cache": false,
+    "latency_not_a_hard_wall_clock_limit": true
+  },
+  "http_e2e": {
+    "status": "unverified",
+    "p50": null,
+    "p95": null,
+    "p99": null,
+    "delivery_throughput": null,
+    "normal_control_fairness": null,
+    "soak_duration_seconds": 0
+  },
+  "verdict": "not a large-scale production performance pass",
+  "owned_temporary_data_cleaned": true,
+  "limitations": [
+    "One query sample per size; no latency percentiles or sustained-load estimate",
+    "Peak RSS includes earlier Go/race builds and fixture construction, not application steady-state RSS",
+    "Physical sizes are a synthetic snapshot; SHM/WAL and backup workspace vary independently",
+    "No E2E admission/delivery, actual Actor Delete latency, Redis memory, socket/goroutine or DB waiting measurements"
+  ]
+}

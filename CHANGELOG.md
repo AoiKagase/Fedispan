@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — sixth review
+
+- Keep ambiguous CONNECT/SOCKS target responses separate from the shared proxy
+  breaker; preserve retries across validated destination IPs and CONNECT 410 isolation.
+- SQLite v16 persists staged Actor Delete expiry omissions and delivery outcome
+  counts after terminal-row cleanup; distinguish expansion from remote effects.
+- Share a five-second bounded ledger sample between administration and metrics,
+  including failed samples, and expose its observation timestamp.
+- Preserve existing lifecycle contracts and release gates. Deadline-priority
+  scheduling, general staged membership cancellation, safe legacy ownership repair,
+  external federation, FreeBSD runtime and prolonged E2E load remain outstanding.
+
 ## Unreleased — outbound proxy
 
 - Add explicit HTTP/HTTPS CONNECT and SOCKS5 routing with all/delivery scopes.

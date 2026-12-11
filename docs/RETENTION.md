@@ -32,3 +32,10 @@ VACUUMとバックアップには追加の空き領域が必要で、稼働中�
 過去のDBやバックアップを無断で削除・初期化しない。
 
 Questionのquestion_states・question_attemptsとactivity_digestsは本文ではなく版・試行・同一ID内容の安全性台帳として保持します。tentative_objectsのQuestion証拠はハッシュ・集計値のみで、既存の7日期限に従います。
+## 第6次追記：v16通知会計と容量
+
+actor_cancellationsの期限切れ未展開recipient、展開数、配送状態別会計はterminal配送行のGC後も保持する。
+旧v15は残存配送行だけをbackfillし、過去に失われた欠落を0件成功と解釈しない。
+未完了指示のGC pinは広いままであり、原本TTL清掃と完了時の候補tuple解放を継続する。
+DB/WAL/SHM/停止バックアップ/復元・VACUUM作業域を合わせた容量評価、安全な台帳集約は未達。
+復旧時に未完了指示や安全性証拠を削除しない。詳細は[第6次設計](REVIEW6-DESIGN.md)。

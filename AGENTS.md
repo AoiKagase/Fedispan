@@ -70,3 +70,7 @@ REVIEW5-REPORT/RELEASE-GATESを参照し、相互接続・実機・長時間負�
 ## 承認済みActor Delete契約（v15）
 
 現行SQLiteはv15。Actor Deleteに限り、receipt・恒久Actor遮断・対象世代/通知候補を拘束したSQLite取消指示のcommit後に202を返す。個別Undo配送行の後続展開を認める。通常Activityの202条件とHTTP410の原子的な確定は変更しない。詳細はdocs/ACTOR-DELETE-STAGING.md。v14以前の現在表記は履歴。検証・レビューと未達ゲートの確認を省略しない。
+
+## 第6次レビューの現行指示（v16）
+
+現行SQLiteはv16。段階Actor Deleteの期限切れ未展開recipientと配送状態別の永続会計を維持する。完了は通知候補確認/ローカル整理であり、遠隔削除成功ではない。旧版で失われた欠落やGC済み結果を推測しない。原因不明のCONNECT応答は共有プロキシ障害や宛先HTTPへ変換せず、他宛先を継続する。監視cacheを配送認可へ流用しない。第6次の対応状態と未達はdocs/REVIEW6-REPORT.mdとdocs/RELEASE-GATES.mdを参照。v15以前の現在表記は履歴。

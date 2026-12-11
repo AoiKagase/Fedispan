@@ -1,0 +1,325 @@
+{
+  "date": "2026-12-11",
+  "baseline_commit": "f3aeb9724145a4d444235045041cf3e8adb4c45b",
+  "branch": "codex/review6",
+  "source_dirty": true,
+  "runtime_source_sha256": "dc47d774f30f06e2477cf9482555e99d65b35bd89c8698ca445c8af8389b3ede",
+  "runtime_sources_unchanged_during_final_run": true,
+  "environment": {
+    "linux_go": "1.27.4",
+    "windows_go": "1.27.5",
+    "os": "Linux amd64 WSL2 / Windows amd64",
+    "redis": "8.0.2 disposable loopback process",
+    "schema": 16
+  },
+  "checks": {
+    "format": {
+      "exit_code": 0,
+      "wall_seconds": 0.152,
+      "cpu_seconds_including_children": 0.2,
+      "unformatted_files": []
+    },
+    "tidy": {
+      "exit_code": 0,
+      "wall_seconds": 13.916,
+      "cpu_seconds_including_children": 3.448,
+      "dependency_files_unchanged": true
+    },
+    "tidy_diff": {
+      "exit_code": 0,
+      "wall_seconds": 2.359,
+      "cpu_seconds_including_children": 1.331
+    },
+    "verify": {
+      "exit_code": 0,
+      "wall_seconds": 35.596,
+      "cpu_seconds_including_children": 15.045
+    },
+    "vet": {
+      "exit_code": 0,
+      "wall_seconds": 13.109,
+      "cpu_seconds_including_children": 35.476
+    },
+    "unit_real_redis": {
+      "exit_code": 0,
+      "wall_seconds": 16.825,
+      "cpu_seconds_including_children": 48.008,
+      "pass": 536,
+      "fail": 0,
+      "skip": 0,
+      "failed_tests": []
+    },
+    "race_real_redis": {
+      "exit_code": 0,
+      "wall_seconds": 228.474,
+      "cpu_seconds_including_children": 416.782,
+      "pass": 536,
+      "fail": 0,
+      "skip": 0,
+      "failed_tests": []
+    },
+    "python_tools": {
+      "exit_code": 0,
+      "wall_seconds": 7.546,
+      "cpu_seconds_including_children": 0.76,
+      "tests_run": 9,
+      "skip": 0,
+      "pass": 9,
+      "fail": 0
+    },
+    "build_linux": {
+      "exit_code": 0,
+      "wall_seconds": 33.128,
+      "cpu_seconds_including_children": 155.879
+    },
+    "build_freebsd": {
+      "exit_code": 0,
+      "wall_seconds": 31.044,
+      "cpu_seconds_including_children": 125.617
+    },
+    "govulncheck": {
+      "command": "go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...",
+      "go_version": "1.27.5 windows/amd64",
+      "exit_code": 0,
+      "result": "No vulnerabilities found",
+      "scope": "application dependencies and standard library; no dependency update"
+    },
+    "independent_focus": {
+      "pass": 11,
+      "fail": 0,
+      "scope": "selected authentication/SSRF/signature/ownership/resource regressions; not a full suite"
+    }
+  },
+  "required_scenarios": {
+    "TestRedisEnqueueBatch": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestRedisBulkPayloadOptionsAndDuplicates": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestProcessCrashRecovery": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestRedisRestartRecovery": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestHTTPCommitCrashRecovery": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestInboxGoneProcessCrash": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestBackupRestoreAfterSQLiteAndRedisLoss": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorDeleteStagedSQLiteFull": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestReview5SQLiteFullRollsBackAndRecovers": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorDeleteStagedSnapshotRestore": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestRestoreSupportedOlderBackup": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestLegacyBackupFixtureSchema": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorDeleteNotificationV15Migration": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestProxyTunnelInboxGoneLedgerIntegration": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorCancellationMaintenanceSurvivesRedisOutage": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorDeleteExpiredNotificationIsDurable": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    },
+    "TestActorDeleteExpiryAccountingRollback": {
+      "unit_real_redis": "pass",
+      "race_real_redis": "pass"
+    }
+  },
+  "attempt_history": {
+    "initial_linux": {
+      "unit": {
+        "pass": 534,
+        "fail": 1,
+        "skip": 0
+      },
+      "race": {
+        "pass": 534,
+        "fail": 1,
+        "skip": 0
+      },
+      "failed_test": "TestRestoreSupportedOlderBackup",
+      "cause": "legacy test fixture retained v16 triggers while dropping their target table",
+      "resolution": "drop both notification triggers in the legacy fixture; add a platform-independent regression",
+      "python": {
+        "pass": 6,
+        "fail": 3,
+        "skip": 0,
+        "cause": "validation copy omitted Git metadata required by the process-cancellation harness",
+        "resolution": "rerun unchanged Python tests against the actual checkout"
+      },
+      "final_source_applicable": false
+    },
+    "environment_obstacles": [
+      "Windows race compiler failed before code execution with DLL relocation error; Linux race executed successfully",
+      "Initial WSL access denied; authorized Linux execution then succeeded",
+      "Sandbox module DNS lookup failed; authorized fixed-version scanner execution succeeded",
+      "Web search/open decode errors; authorized upstream public API requests succeeded for five implementations; Pleroma retrieval still failed"
+    ]
+  },
+  "windows_python": {
+    "pass": 6,
+    "fail": 0,
+    "skip": 3
+  },
+  "release_candidate": {
+    "date": "2026-12-11",
+    "manifest": {
+      "release_approved": false,
+      "source_revision": "f3aeb9724145a4d444235045041cf3e8adb4c45b",
+      "source_dirty": true,
+      "source_sha256": "2f296b3948f0c2ac2e14e9ecc44bccb8c91a2158e20959b9c38db9d4410d778c",
+      "sbom_tool": "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0",
+      "targets": [
+        {
+          "target": "freebsd/amd64",
+          "cgo_enabled": false,
+          "binary": "fedispan-freebsd-amd64",
+          "sha256": "ae8c66b728f644cb7ce51308e653e0270b9548a0bdecc38254eb086ccc146f97",
+          "repeated_build_matches": true,
+          "components": 24
+        },
+        {
+          "target": "linux/amd64",
+          "cgo_enabled": false,
+          "binary": "fedispan-linux-amd64",
+          "sha256": "e0530b41be1fecacf2560fd6804539e5a8db0f9ba39ec5d1f8cc9c6a74a5accf",
+          "repeated_build_matches": true,
+          "components": 22
+        }
+      ],
+      "bundled_contexts_and_notices": [
+        {
+          "path": "internal/federation/contexts/activitystreams.jsonld",
+          "sha256": "a27b78b82f4980963127140d0cb74f0e8f21c0e2b8efd0368232bf9823edff5a"
+        },
+        {
+          "path": "internal/federation/contexts/data-integrity-v2.jsonld",
+          "sha256": "67f21e6e33a6c14e5ccfd2fc7865f7474fb71a04af7e94136cb399dfac8ae8f4"
+        },
+        {
+          "path": "internal/federation/contexts/identity-v1.jsonld",
+          "sha256": "25a6765c237a9c59055eabb6b6809807c087b7a1bc756883f5a686e8594c4aaa"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-CC-BY-4.0.txt",
+          "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-security-vocab.txt",
+          "sha256": "cad8da6404199f732387340029f0f91d55acb98092bf45089064b4a9b8bb0295"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-SOURCES.txt",
+          "sha256": "1f31cb785cec7094a98d08dc82376866206944d803d97542d9fcdae6bb034414"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-W3C-2015.txt",
+          "sha256": "03eb182d58826b41fdf60054c4778894dee945b2d76d562f62aed3232e760361"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-W3C-2023.txt",
+          "sha256": "62b13f7cbd23e5202711b10710da770e995526061c2a2e4d294f2db80f69ace1"
+        },
+        {
+          "path": "internal/federation/contexts/security-v1.jsonld",
+          "sha256": "abaf97e107d1925503c433dcaf3ffd2831697cacc1ed2a293e1bc8030d5bcb47"
+        }
+      ],
+      "controlled_build": {
+        "GOFLAGS": "",
+        "GOWORK": "off",
+        "buildvcs": false,
+        "trimpath": true
+      },
+      "limitations": [
+        "Same-environment repeated build only; not independent reproducibility.",
+        "Detected licenses do not establish distribution compliance.",
+        "Main project license, signing and publication remain unapproved."
+      ]
+    },
+    "checksums_verified": 7,
+    "sbom_schema": "CycloneDX 1.6 official tagged schema",
+    "schema_url": "https://raw.githubusercontent.com/CycloneDX/specification/1.6/schema/bom-1.6.schema.json",
+    "targets": [
+      {
+        "target": "freebsd/amd64",
+        "schema_valid": true,
+        "binary_dependencies_match_sbom": true,
+        "runtime_dependencies": 23,
+        "noassertion_components": 1,
+        "sha256": "ae8c66b728f644cb7ce51308e653e0270b9548a0bdecc38254eb086ccc146f97"
+      },
+      {
+        "target": "linux/amd64",
+        "schema_valid": true,
+        "binary_dependencies_match_sbom": true,
+        "runtime_dependencies": 21,
+        "noassertion_components": 1,
+        "sha256": "e0530b41be1fecacf2560fd6804539e5a8db0f9ba39ec5d1f8cc9c6a74a5accf"
+      }
+    ]
+  },
+  "ci": {
+    "scope": "baseline commit only; current unpushed changes have no remote CI result",
+    "run_id": 48683333975,
+    "conclusion": "success",
+    "jobs": {
+      "security": "success",
+      "linux": "success",
+      "build (linux)": "success",
+      "build (freebsd)": "success"
+    }
+  },
+  "independent_review": {
+    "open_new_critical": 0,
+    "open_new_important": 0,
+    "addressed": [
+      "IR6-01 validated-IP failover",
+      "IR6-02 benchmark cancellation error check"
+    ],
+    "scope": "read-only source and final diff review; no independent external federation or FreeBSD runtime"
+  },
+  "owned_test_data_cleaned": true,
+  "retained_outputs": "local unsigned candidate binaries, SBOM, license evidence and checksum manifest",
+  "limitations": [
+    "No external relay interoperability, upstream-generated signature fixtures or external proxy IP privacy proof",
+    "No FreeBSD runtime or prolonged HTTP E2E load result",
+    "Candidate source is dirty; baseline revision alone does not identify modified runtime inputs",
+    "Historical missing notification counts and collected delivery outcomes are not reconstructed"
+  ]
+}

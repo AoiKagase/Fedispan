@@ -149,3 +149,8 @@ pub-relayとActivity-Relayは別relayとして同じA/B構成へ差し替え、�
 ## Questionの限定対応（SQLite v14）
 
 公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。
+## 第6次：2026-12-11の正規上流再調査
+
+[REVIEW6-UPSTREAM.md](REVIEW6-UPSTREAM.md)に、5実装の開発branchとrelease/tagの版・SHAを記録した。
+Pleromaの正規取得は再試行しても未完了。六実装の実通信・上流生成独立署名fixtureは未検証であり、
+HTTP2xxやソース調査で投稿/編集/削除反映の成功を代替しない。従来の調査記録は履歴として保持する。

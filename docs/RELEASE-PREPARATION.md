@@ -1,5 +1,15 @@
 # 公開準備の検証
 
+## 第6次の未署名候補（2026-12-11）
+
+Go1.27.5でLinux/FreeBSD amd64 CGO=0の候補生成と同一環境二重ビルド比較を実施した。
+公式CycloneDX1.6 schema、バイナリ実行時依存21/23件とSBOMの一致、7checksumの照合が成功。
+source_dirty=trueであり、基準revisionだけで今回のコードを識別しない。生成時の全入力指紋と
+今回のruntime指紋を[第6次試験JSON](REVIEW6-TEST-RESULTS.json)へ別々に保存した。
+後続の報告文書編集は候補生成時の全入力指紋に含まれない。最終runtimeコードは検証中不変。
+標準ライブラリのlicense evidenceは各OS1件NOASSERTION。検出一覧は法的配布承認ではない。
+正式Release・署名・外部配布は行っていない。以下の旧候補の値と混同しない。
+
 正式タグ・Release・本番展開の前に、公開ゲートの未達を個別に消化する。
 ここでは製品のライセンス・モジュール名・報告窓口を選定しない。
 

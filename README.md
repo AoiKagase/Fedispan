@@ -1,5 +1,15 @@
 # FediSpan
 
+## 現行：第6次レビュー（SQLite v16）
+
+原因不明のCONNECT拒否で全宛先が止まる問題を修正し、検証済み複数IPへの再試行を維持しました。
+段階Actor Deleteは期限切れ未展開・展開済み・配送状態を永続記録し、管理画面で区別します。
+管理概要とmetricsは5秒共有cache・500ms取得予算を使い、失敗時は503を返します。
+過去の未記録通知結果を復元したとは主張しません。更新前の停止バックアップが必要です。
+[第6次報告](docs/REVIEW6-REPORT.md)、[設計と未実装項目](docs/REVIEW6-DESIGN.md)、
+[公開ゲート](docs/RELEASE-GATES.md)を参照してください。正式公開・公開リレー運用は保留です。
+今回のLinux通常/raceは実Redis込みで各536成功・失敗0・skip0。FreeBSDクロスビルド成功と実機未検証を区別します。
+
 ## 外部通信プロキシ
 
 `outbound_proxy`でHTTP/HTTPS CONNECT・SOCKS5に対応。省略時は従来の直接接続、
@@ -12,7 +22,7 @@
 候補/SBOM・検証範囲は[検証記録](docs/VALIDATION.md)を参照。
 外部プロキシでの実IP確認と実機検証は未検証であり、既存の公開ゲートは維持する。
 
-## 現行：第5次レビュー修正＋Actor Delete段階処理（SQLite v15）
+## 履歴：第5次レビュー修正＋Actor Delete段階処理（SQLite v15）
 
 Actor自身のDelete、未検証の旧Object所有権の隔離、Tombstoneの検査順序、
 非公開化Updateの最小認可解析を追加・修正しました。Outboxは期限切れ後の

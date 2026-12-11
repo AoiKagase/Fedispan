@@ -1,5 +1,16 @@
 # 外部通信プロキシ
 
+## 第6次：障害分類の修正
+
+CONNECTの407は共有認証障害。403/404/410/429/502/503/504等の非成功は原因不明の
+`connect_response`として当該処理だけを待機させ、共有breakerを開かない。次の検証済み数値IPが
+あれば試す。SOCKSの明示的到達不能等は従来の宛先障害、その他のtarget応答は原因不明として扱う。
+共有TCP/DNS/外側TLS/認証/不正交渉の障害は共有breakerを開き、直接通信にfallbackしない。
+下記の旧「プロキシ側の交渉障害」は、現在は共有障害と原因不明の当該通信障害を分ける。
+固定metric `fedispan_proxy_ambiguous_connect_failures_total`と認証済み管理画面で区別する。
+管理台帳値は最大5秒のcacheを使い、500ms内に取得できなければ503。sample timestampを出す。
+回帰・実環境との境界は[第6次報告](REVIEW6-REPORT.md)、運用例は[検証手順](REVIEW6-OPERATIONS.md)。
+
 ## 設定
 
 未設定または`enabled:false`は従来の直接接続。明示的に有効化すると既定は`all`。
