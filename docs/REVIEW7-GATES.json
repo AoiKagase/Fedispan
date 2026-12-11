@@ -58,7 +58,7 @@
       "id": "R7-08",
       "priority": "P2",
       "status": "部分対応",
-      "implemented": "MIT同梱、基準/master CI照合、clean候補生成の準備",
+      "implemented": "MIT同梱、基準/master CI照合、clean実装コミットの二重ビルド/SBOM/依存/8checksum個別検証",
       "remaining": "現在ブランチremote CI、独立再現性、署名/公開承認"
     }
   ],

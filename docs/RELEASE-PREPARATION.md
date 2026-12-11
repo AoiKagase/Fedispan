@@ -76,3 +76,7 @@ SHA256SUMSの7件一致を確認した。バイナリ内のGo依存とSBOMもLin
 
 配布候補にルートLICENSEを同梱し、manifestへMITとLICENSEのSHA-256を記録します。第三者同梱物の個別ライセンスと表示/全文/ソース提供義務の確認は別途必要です。製品MITの採用を第三者条件の免除と扱いません。
 正式Release・タグ・外部配布・本番展開は行いません。cleanコミットからの候補と過去dirty候補をmanifestのsource_revision/source_dirty/source_sha256で区別します。最終コミットの外部出力manifest・SBOM・checksumを照合し、未push差分へ既存CI成功を流用しません。
+
+### 第7次clean候補の検証
+
+clean実装コミット`0f80512`はsource_dirty=false。Linux/FreeBSDの二重ビルド、CycloneDX 1.6公式schema、実行時依存一致、8checksum、MIT同一LICENSEバイト・manifest hash・SBOM rootの個別照合が成功した。証拠コミット後にも最終SHAに対応する候補を外部出力する。正式公開・署名・第三者条件・独立環境の再現性は承認/検証未完了。

@@ -151,8 +151,115 @@
     "Long-duration HTTP E2E and fairness under sustained overload"
   ],
   "release_candidate": {
-    "status": "pending final clean-commit artifact generation",
-    "formal_release_approved": false
+    "status": "verified clean implementation commit; unsigned and not published",
+    "formal_release_approved": false,
+    "date": "2026-12-11",
+    "manifest": {
+      "release_approved": false,
+      "source_revision": "0f8051293b40d506e5e3828f98b61fb1cbe13df0",
+      "source_dirty": false,
+      "product_license": "MIT",
+      "product_license_sha256": "e36be7decea8c175e86c8918f04ff71328dbd6361a323d935ad55a9835e6c953",
+      "source_sha256": "a10620f21f215d1420fdd576aa7937c271c129bc74eb908bcb0f2d8404b81799",
+      "sbom_tool": "github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0",
+      "targets": [
+        {
+          "target": "freebsd/amd64",
+          "cgo_enabled": false,
+          "binary": "fedispan-freebsd-amd64",
+          "sha256": "2ebab30c33283a8e3ae6ca2001366969786774b70a29c7a11b72aac916b1349f",
+          "repeated_build_matches": true,
+          "components": 24
+        },
+        {
+          "target": "linux/amd64",
+          "cgo_enabled": false,
+          "binary": "fedispan-linux-amd64",
+          "sha256": "28300b219df994fc5ac35d38b37a37eab277be95bac512362351c9240ca6d8d7",
+          "repeated_build_matches": true,
+          "components": 22
+        }
+      ],
+      "bundled_contexts_and_notices": [
+        {
+          "path": "internal/federation/contexts/activitystreams.jsonld",
+          "sha256": "a27b78b82f4980963127140d0cb74f0e8f21c0e2b8efd0368232bf9823edff5a"
+        },
+        {
+          "path": "internal/federation/contexts/data-integrity-v2.jsonld",
+          "sha256": "67f21e6e33a6c14e5ccfd2fc7865f7474fb71a04af7e94136cb399dfac8ae8f4"
+        },
+        {
+          "path": "internal/federation/contexts/identity-v1.jsonld",
+          "sha256": "25a6765c237a9c59055eabb6b6809807c087b7a1bc756883f5a686e8594c4aaa"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-CC-BY-4.0.txt",
+          "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-security-vocab.txt",
+          "sha256": "cad8da6404199f732387340029f0f91d55acb98092bf45089064b4a9b8bb0295"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-SOURCES.txt",
+          "sha256": "1f31cb785cec7094a98d08dc82376866206944d803d97542d9fcdae6bb034414"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-W3C-2015.txt",
+          "sha256": "03eb182d58826b41fdf60054c4778894dee945b2d76d562f62aed3232e760361"
+        },
+        {
+          "path": "internal/federation/contexts/LICENSE-W3C-2023.txt",
+          "sha256": "62b13f7cbd23e5202711b10710da770e995526061c2a2e4d294f2db80f69ace1"
+        },
+        {
+          "path": "internal/federation/contexts/security-v1.jsonld",
+          "sha256": "abaf97e107d1925503c433dcaf3ffd2831697cacc1ed2a293e1bc8030d5bcb47"
+        }
+      ],
+      "controlled_build": {
+        "GOFLAGS": "",
+        "GOWORK": "off",
+        "buildvcs": false,
+        "trimpath": true
+      },
+      "limitations": [
+        "Same-environment repeated build only; not independent reproducibility.",
+        "Detected licenses do not establish distribution compliance.",
+        "Signing and publication remain unapproved."
+      ]
+    },
+    "checksums_verified": 8,
+    "sbom_schema": "CycloneDX 1.6 official tagged schema",
+    "schema_url": "https://raw.githubusercontent.com/CycloneDX/specification/1.6/schema/bom-1.6.schema.json",
+    "targets": [
+      {
+        "target": "freebsd/amd64",
+        "schema_valid": true,
+        "binary_dependencies_match_sbom": true,
+        "runtime_dependencies": 23,
+        "noassertion_components": 1,
+        "sha256": "2ebab30c33283a8e3ae6ca2001366969786774b70a29c7a11b72aac916b1349f"
+      },
+      {
+        "target": "linux/amd64",
+        "schema_valid": true,
+        "binary_dependencies_match_sbom": true,
+        "runtime_dependencies": 21,
+        "noassertion_components": 1,
+        "sha256": "28300b219df994fc5ac35d38b37a37eab277be95bac512362351c9240ca6d8d7"
+      }
+    ],
+    "clean_revision_verified": true,
+    "raw_source_fingerprint_verified": true,
+    "product_license_verified": {
+      "id": "MIT",
+      "identical_license_bytes": true,
+      "manifest_hash_matches": true,
+      "sbom_roots_match": true,
+      "license_in_checksums": true
+    }
   },
   "runtime_source_sha256_policy": "SHA-256 of project-relative runtime input names and LF-normalized content; excludes tests/docs; full raw source fingerprint is recorded separately by artifact manifest."
 }

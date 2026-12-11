@@ -62,3 +62,7 @@ READMEに既存`logo.svg`を使用し、実装済み一覧・現行ゲート・�
 
 [報告](REVIEW7-REPORT.md)、[試験結果](REVIEW7-TEST-RESULTS.json)、[性能](REVIEW7-PERFORMANCE.json)、[独立レビュー](REVIEW7-INDEPENDENT-REVIEW.md)を参照してください。各検査の対象・成功/失敗/skipを分け、旧DB fixtureの初回失敗も保存します。
 性能試験は`FEDISPAN_REVIEW7_PERF=1 go test ./internal/store -run '^TestReview7HotPaths$' -count=1 -timeout=30m -v`で明示起動します。通常/raceでは意図的にskipします。合成台帳の分位値をHTTP E2Eや長時間運用の合格に読み替えません。
+
+## 第7次の確定結果
+
+最終runtime入力のLinux実Redis通常/raceは各549成功・失敗0・明示起動性能試験skip1。fmt/tidy/tidy-diff/verify/vet、固定govulncheck v1.10.0は成功。Linux Python9件成功。1万/10万/100万の合成測定と独立再レビューは第7次JSON/報告に保存した。clean実装コミットのLinux/FreeBSD二重ビルド、公式SBOM、依存一致、8checksum、MIT同梱/hash/rootを実測した。実機・実通信・長時間E2Eや一般解除契約の公開ゲートは保留のまま。

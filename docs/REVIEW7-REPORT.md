@@ -52,3 +52,9 @@ Actor Deleteは期限優先turnとtouched順turnを交互に使い、retry_after
 旧比較は本文清掃SQL単体であり旧Finish全体ではない。少数標本のp95/p99は安定した尾部推定ではない。100万件の期限保守p95は約0.57msだが、測定時は期限内原本が主体で、継続大量期限切れ時の消去能力を証明しない。公開混在履歴は半数をsentへ変更した後のSQL測定であり、HTTP負荷ではない。
 
 最終Linux実Redisの通常/raceは各549成功・失敗0・skip1。skipは明示起動の性能試験のみ。runtime fingerprintは相対入力名とLF正規化テキストによる比較用で、配布manifestは別途raw全source fingerprintとcleanコミットSHAを記録する。
+
+## clean候補の実測結果
+
+実装コミット`0f8051293b40d506e5e3828f98b61fb1cbe13df0`のclean状態から、Linux/FreeBSD amd64・CGO無効の候補を生成した。両OSで同一環境の二重ビルドが一致。公式CycloneDX 1.6 schema、バイナリとSBOMの依存一致（Linux21/FreeBSD23）、8件SHA-256、LICENSEの同一バイト/manifest hash/SBOM root MITを個別照合した。stdlibのNOASSERTION各1件と第三者条件の最終確認は残る。
+
+候補は未署名・未公開で、source_dirty=falseとコミットSHA/raw全source fingerprintをmanifestへ保存した。詳細は試験JSON。証拠追記後の最終コミットでも同じ生成・検証を行い、最終manifestはソースツリー外の成果物として保存する。runtimeを変えない証拠コミットと、過去dirty候補/未push CIを区別する。
