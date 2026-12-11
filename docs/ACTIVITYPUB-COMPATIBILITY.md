@@ -1,5 +1,7 @@
 # ActivityPub 上流調査と実機検証手順
 
+現行実装はSQLite v16。対応表は[LIFECYCLE](LIFECYCLE.md)、最新の記録済み上流取得は[第6次調査](REVIEW6-UPSTREAM.md)、未達の判定は[公開ゲート](RELEASE-GATES.md)を参照してください。以下の調査は日付・対象版に限る履歴です。六実装の実通信は未検証です。
+
 ## 第5次：Actor Deleteの対応範囲
 
 2026-12-10にMastodon mainのDeleteActorSerializer、DeleteAccountService、
@@ -12,13 +14,13 @@ Delete、`#delete`識別子、リレーInboxへの配送を確認した。
 Questionは末尾の限定対応を参照。Bot Announce、追加署名、双方向Follow、別ホストInboxは引き続き
 未対応。六実装とFreeBSD実機の試験手順は下記の既存手順を引き継ぐ。
 
-## 第4次：現在の互換性と未検証範囲
+## 履歴：第4次の互換性調査
 
 URI Undo Follow/Block、埋め込みNote形式Undo Announce、Update alias補完を
 ローカルInbox回帰で検証。初回Createとalias申告には正規HTTPS取得を用いる。
 Mastodonの現行NoteSerializerとDeleteのalias検索を再確認したが、六実装の
 実通信・実際の編集/削除反映を今回確認したものではない。
-Question/Bot Announce/双方向Follow/追加署名/別ホスト委任は未拡張。
+第4次時点ではQuestion等は未拡張だった。現在の限定Questionは[QUESTION-DESIGN](QUESTION-DESIGN.md)を参照。Bot Announce/双方向Follow/追加署名/別ホスト委任は未対応。
 固定contextと4 blank-node等の上限は維持する。詳細・表は
 [REVIEW4-REPORT.md](REVIEW4-REPORT.md)、残条件は [RELEASE-GATES.md](RELEASE-GATES.md)。
 
@@ -44,7 +46,7 @@ Mastodon mainの[Delete](https://github.com/mastodon/mastodon/blob/main/app/lib/
 
 14種類の合成JSON-LD形状を追加。画像4枚だけの4 blank-nodeは通る小型例があるが、画像4枚＋匿名タグは5個になり拒否される。interactionPolicyや他の匿名ノードが併存するとさらに制限へ達する。カスタム絵文字形状はASの名前付きImageに限定した合成例で、実Mastodon Emoji拡張全体の互換性を保証しない。完全な上流生成/署名fixtureの独立相互検証は未実施。未知context、重要語彙の変更、原本の意味差を許可して回避しない。
 
-mkqは[Issue #151](https://github.com/Elythia-Network/mkq/issues/151)がclosed、[v1.7.0のqueue.go](https://github.com/Elythia-Network/mkq/blob/v1.7.0/queue.go)に正式な`Queue.AddBulk(ctx, []BulkJob)`と`BulkAddError`を確認した。今回の配送修正と依存更新を分離し、v1.6.0・逐次EnqueueBatchを維持する。次回更新時は重複ID、部分成功、結果不明、公式エラー契約をadapterの実Redis試験で確認する。未公開APIではないが、今回のadapterに実装済みとはしない。
+mkqは[Issue #151](https://github.com/Elythia-Network/mkq/issues/151)がclosed、[v1.7.0のqueue.go](https://github.com/Elythia-Network/mkq/blob/v1.7.0/queue.go)に正式な`Queue.AddBulk(ctx, []BulkJob)`と`BulkAddError`を確認した。この調査時点ではv1.6.0・逐次投入を維持した。その後v1.7.0・公式AddBulkへ切替済み。現行契約は[DESIGN](DESIGN.md#バッチ投入と計測)、対象ソース別の実Redis結果は[VALIDATION](VALIDATION.md)を参照する。
 
 ## 外部レビュー修正時の再調査
 
@@ -129,7 +131,7 @@ FediSpanでは、無効または未対応の原文証明を拒否し、署名を
 
 Mastodon → Misskey → Elythia → Iceshrimp.NET → Pleroma → Akkomaの順に、各実装について以下の5段階を反復する。公開HTTPS、DNS、テスト用actorのみを使い、実在アカウント・鍵・本文を成果物へ含めない。送信元Aと受信先Bの間に直接Followがない構成とし、relay以外の配送経路による偽陽性を除く。各確認期限は通常60秒、非同期ジョブが残る場合は最大300秒とし、期限超過を失敗として記録する。
 
-1. **参加**: 両サーバーの管理画面からFediSpanを登録。Mastodonはまず`handler@relay.example`による探索、必要な画面では公開relay inbox URLを使う。他実装は管理画面のrelay登録欄に同URLを指定する。WebFinger、actor GET、Follow/Accept、必要なら相互Followを捕捉し、両管理画面とFediSpanの参加状態が有効になることを確認。ID・actor・objectの対応まで照合する。HTTP 202だけでは成功にしない。
+1. **参加**: Mastodon 5.0以降は`handler@<PUBLIC_HOST>`、旧Mastodon/Misskeyは`https://relay.example/inbox`、Pleroma/Akkoma方式は`https://relay.example/actor`を参加元の管理画面に指定する。WebFinger・Actor GET・Follow/AcceptとFediSpanの承認状態、ID・Actor・Objectの対応を記録する。双方向Followは未対応で、HTTP 202だけでは成功にしない。
 2. **公開投稿とboost**: Aで識別可能な架空本文`relay-check-v1`を公開投稿。Bの連合タイムラインとBのオブジェクト取得/APIで同一URI・作者・本文を確認。Bから検索して新規取得する前に自動到着を確認する。続けてAの別actorから公開boostし、Bでboostのactorと対象が一致し、relay actorによる偽boostが増えないこと、ループ配送が発生しないことを確認する。
 3. **編集と取消**: 同一投稿を`relay-check-v2`へ編集。受信Update、FediSpanの配送結果、Bの同一URIの本文・編集時刻を確認する。次にboostを取消し、Undo(Announce)の受信とBのboost消失を確認する。元投稿が残ることも確認。各段階でHTTP結果と実際の状態を別欄に記録する。
 4. **削除と公開範囲**: 投稿を削除し、DeleteがBで同じ対象へ適用されることを確認。別の公開投稿で、上流が公開範囲変更を提供するなら公開から限定公開へ変更し、以降のrelay配送停止と上流仕様に従った既存コピーの扱いを確認。機能がない場合は「非対応」と記録し、削除後の限定公開新規投稿で代替。初めから限定公開・directの投稿は配送されないことも確認する。

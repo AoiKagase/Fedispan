@@ -1,4 +1,6 @@
-# Actor Deleteの集合走査改善
+# Actor Deleteの集合走査改善（不採用実験の履歴）
+
+この一時表案は不採用です。Actor Delete限定の段階処理はその後v15で実装済みで、現行v16の契約は[ACTOR-DELETE-STAGING](ACTOR-DELETE-STAGING.md)を参照してください。以下の測定・比較・次段階案は実験時点の記録です。
 
 100万件合成のActor Deleteが25.159秒となり、受信全体25秒の予算を超えた。
 既存SQLは同じ所有Object・Actor sourceの集合を複数の文で繰り返し構築している。

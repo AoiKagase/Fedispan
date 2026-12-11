@@ -1,6 +1,16 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v15
+## Current contract: SQLite v16
+
+The schema is v16; version numbers below identify when a rule was introduced.
+Actor Delete alone returns 202 after committing its receipt, permanent actor
+barrier and generation/audience-bound cancellation instruction. Undo delivery
+rows may expand later. Ordinary Activity acknowledgement and atomic HTTP 410
+termination remain unchanged. Durable accounting separates expired unexpanded
+recipients, expanded work and delivery outcomes; completion never proves remote
+deletion. See [staging](ACTOR-DELETE-STAGING.md) and [release gates](RELEASE-GATES.md).
+
+## Actor deletion and ownership quarantine
 
 Authenticated self-Delete records a permanent actor barrier, withdraws verified
 owned Objects and the actor's own boosts, and preserves unrelated authors and
@@ -111,13 +121,13 @@ The cryptographic primitives use Go's RSA/Ed25519 implementations; JSON-LD uses 
 
 ## Ordering, authorization and recovery
 
-SQLite schema v9 extends v8 source/signature/tombstone/version/recipient metadata with objects.create_seen, per-activity source Actor/Follow, durable message sequence, and administrator communication blocks. Original and generated IDs remain separate. Source receipt IDs are globally deduplicated with actor/type/target consistency checks. Redis still contains delivery ID and generation only; mkq v1.6.0 and EnqueueBatch are unchanged.
+The current schema retains objects.create_seen, per-activity source Actor/Follow, durable message sequence, and administrator communication blocks. Original and generated IDs remain separate. Source receipt IDs are globally deduplicated with actor/type/target consistency checks. Redis still contains delivery ID and generation only; mkq v1.7.0 uses official AddBulk through EnqueueBatch.
 
 An unknown Delete blocks only a later object with that exact author. An unknown Undo blocks only the matching boosting actor/activity. A known object can be edited/deleted only by its recorded author; a boost can be undone only by its recorded actor. Blocking a booster cancels that actor's boosts without withdrawing other users' objects or boosts. Author opt-out still withdraws all that author's public objects.
 
 Public Updates require a valid source version to be forwarded. Missing-version Updates and Update-before-Create are recorded as metadata only, without raw body or delivery. Versions must be representable as nonnegative Unix nanoseconds; future versions beyond five minutes are rejected. Older/equal public edits cannot supersede newer versions. A private Update takes precedence even with a stale timestamp, and an unknown private Update registers an author-scoped withdrawal tombstone. Withdrawn objects never become public again from a delayed Create/Update or manual retry.
 
-Delete, privacy withdrawal and Undo cancel only pending/queued rows; same-generation sent/dead/cancelled states remain immutable. Dead jobs become ineligible for manual retry when their source/object is withdrawn, opted out, superseded, expired, or has no original bytes. Cancellation uses current approved membership for historical destination actors across re-enrollment. Control work is prioritized over ordinary admission capacity. New activities use current source enrollment, while old jobs keep their recorded source Follow. Historical owner Delete/Undo/private withdrawal may be admitted after opt-out or departure, only for known history and past recipients. Hard administrator blocks cover transport source, activity actor and author, including delegated originals, and remain effective during retry and pre-HTTP checks. Relay-generated Undo can still retract our own historical reference at an unblocked destination. Update waits on active unexpired prior author Create/Update at the same object/destination using SQLite sequence; terminal failure permits a later attempt and newer edits supersede older queued edits. mkq Delay does not spend normal attempts. Local object/destination guards serialize all lifecycle sends, with a fresh SQLite eligibility check before HTTP. In-flight requests and ambiguous process/network outcomes can still arrive out of order remotely. Delivery remains at-least-once.
+Delete, privacy withdrawal and Undo cancel only pending/queued rows; same-generation sent/dead/cancelled states remain immutable. Dead jobs become ineligible for manual retry when their source/object is withdrawn, opted out, superseded, expired, or has no original bytes. Cancellation uses current approved membership for historical destination actors across re-enrollment. Control work is prioritized over ordinary admission capacity. New activities use current source enrollment, while old jobs keep their recorded source Follow. Historical owner Delete/Undo/private withdrawal may be admitted after opt-out or departure, only for known history and past recipients. Hard administrator blocks cover transport source, activity actor and author, including delegated originals, and remain effective during retry and pre-HTTP checks. Relay-generated Undo can still retract our own historical reference at an unblocked destination. Update waits on active unexpired prior author Create/Update at the same object/destination using SQLite sequence and durable dependency waiting; terminal failure permits a later attempt and newer edits supersede older queued edits. mkq Delay does not spend normal attempts. Local object/destination guards serialize all lifecycle sends, with a fresh SQLite eligibility check before HTTP. In-flight requests and ambiguous process/network outcomes can still arrive out of order remotely. Delivery remains at-least-once.
 
 ## Retention and administration
 
@@ -137,10 +147,10 @@ Actual remote interoperability and FreeBSD runtime/rc.d operation remain release
 
 ## Logical erasure and operational limits
 
-Every connection sets secure_delete=1 and wal_autocheckpoint=1000. Minute cleanup requests a PASSIVE checkpoint; a busy reader may keep old WAL pages. No hot-path VACUUM or forced WAL truncation is performed. Deleted body bytes may remain in WAL, backups, filesystem snapshots or device remapping. Monitor authenticated DB/WAL byte gauges, use protected/encrypted backups with an explicit external retention policy, and schedule stopped-service checkpoint/TRUNCATE and VACUUM only after backup/restore verification. Neither these operations nor secure_delete guarantee physical erasure. See REVIEW-FIXES.md for tests, source evidence, conservative migration cases and remaining release gates.
+Every connection sets secure_delete=1 and wal_autocheckpoint=1000. Minute cleanup requests a PASSIVE checkpoint; a busy reader may keep old WAL pages. No hot-path VACUUM or forced WAL truncation is performed. Deleted body bytes may remain in WAL, backups, filesystem snapshots or device remapping. Monitor authenticated DB/WAL byte gauges, use protected/encrypted backups with an explicit external retention policy, and schedule stopped-service checkpoint/TRUNCATE and VACUUM only after backup/restore verification. Neither these operations nor secure_delete guarantee physical erasure. See [REVIEW-FIXES](REVIEW-FIXES.md) for historical evidence and [RELEASE-GATES](RELEASE-GATES.md) for current blockers.
 ## Inbox 410 participation termination (schema v11)
 
-This section adds to the v10 lifecycle contract below. Only a delivery worker's actual POST result of 410 may request automatic termination. The Store transaction matches the HTTP send snapshot to the still pending/queued delivery ID and job generation, exact recipient Actor, recipient_follow, exact Inbox URI and current approved membership. Shared delivery eligibility, source/author blocks, opt-out and version barriers must still permit the job. A mismatched, superseded or terminal job never changes membership. If correspondence cannot be established, only the still-live delivery is finished as a permanent HTTP failure. Response bodies/remote headers carry no membership authority.
+This section preserves the atomic termination contract introduced in v11. Only a delivery worker's actual POST result of 410 may request automatic termination. The Store transaction matches the HTTP send snapshot to the still pending/queued delivery ID and job generation, exact recipient Actor, recipient_follow, exact Inbox URI and current approved membership. Shared delivery eligibility, source/author blocks, opt-out and version barriers must still permit the job. A mismatched, superseded or terminal job never changes membership. If correspondence cannot be established, only the still-live delivery is finished as a permanent HTTP failure. Response bodies/remote headers carry no membership authority.
 
 Registered actor Inbox and explicitly registered Shared Inbox use the same exact tuple check. There is no path, Service/Application type, NodeInfo or domain-based classification. A removed user's `/users/.../inbox` or `/ap/users/.../inbox` cannot terminate another actor. An explicitly enrolled actor using such a path can terminate only its own current enrollment. Actor/key/Object/WebFinger/NodeInfo/icon GET 410 never triggers this transition. No discovery or Inbox rewrite is required after 410, and all HTTPS/SSRF/DNS rebinding/redirect restrictions remain unchanged.
 
@@ -157,7 +167,7 @@ Before migration, stop the service and use the existing protected DB/key/manifes
 
 ## Questionの限定対応（SQLite v14）
 
-公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は QUESTION-DESIGN.md（docs内）を参照してください。
+公開QuestionのCreate/Update/Announceを、既存の所有権・公開範囲・署名検証と共通の取消ポリシーで扱います。同一のsource版では選択肢と内容が同じ場合の票数増加・終了だけを別revisionで管理します。票数減少・再開・内容変更には新しいsource版が必要です。個別投票や投票者情報、非空の埋め込みコレクションは拒否し、受信原本を書き換えません。Noteとの型変更は拒否します。署名正規化上限4は維持し、未対応署名を参照方式へ降格しません。実サーバー互換性は未検証です。詳細は[QUESTION-DESIGN](QUESTION-DESIGN.md)を参照してください。
 
 ## Actor Delete限定の202例外（v15）
 

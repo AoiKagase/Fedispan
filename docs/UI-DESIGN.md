@@ -1,4 +1,6 @@
-# FediSpan WebUI proposal
+# FediSpan WebUI設計
+
+公開/管理テンプレートは実装済みです。この文書と`ui-preview.html`は合成データによる設計資料であり、実運用・ブラウザ実画面の検証結果ではありません。現行の管理監視cacheと通知会計は[IMPLEMENTATION](IMPLEMENTATION.md)、検証範囲は[VALIDATION](VALIDATION.md)を参照してください。
 
 ## Direction
 

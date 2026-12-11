@@ -1,5 +1,7 @@
 # Actor Deleteの段階処理契約（承認済み）
 
+承認時点の提案記録です。Actor Delete限定の段階処理はv15で実装済み。現行v16の仕様と通知会計は[ACTOR-DELETE-STAGING](ACTOR-DELETE-STAGING.md)、残る作業は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。
+
 100万件では一括取消に25.159秒かかり、鍵取得等を含む受信全体25秒の予算を満たせない。
 対象集合の一時表化も26.132秒で改善せず、製品へは採用していない。
 2026-12-10にActor Delete限定の202条件変更が承認された。以下の条件を実装・検証する。
