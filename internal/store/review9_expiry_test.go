@@ -35,9 +35,8 @@ func TestReview9ExpiryAllKindsBoundedAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The first page rotates pending -> queued; only two queued rows may be
-	// inspected and changed in the next page.
-	for n := 0; n < 2; n++ {
+	// Each cycle independently inspects at most two rows of each state.
+	for n := 0; n < 1; n++ {
 		if _, err := s.CleanupExpiredDeliveriesBatch(ctx, at, 2); err != nil {
 			t.Fatal(err)
 		}

@@ -198,3 +198,7 @@ member/actor triggerはともに予約表SCANと相関SCALAR SUBQUERYを使用�
 既存Undo 10,001件があると一般解除が未完了のままになるREDを再現。全体/宛先/未展開上限とUndo容量見積り、新規台帳挿入を削除した。v18同様にpending配送を直接生成し、既存128件上限・資格照合・cursorと同じTxでcommitする。表とundo_waitは残し、v19の凍結tupleを読み取って排出する。展開にCheckStorageCapacityは追加せず、SQLite FULLのrollback/再試行を維持する。
 
 停止10宛先に各1,100件超のUndoを生成する回帰で一般解除完了、健全宛先へのUndo候補選択、原本GC処理の再開を確認（6.46秒）。DB容量抑止状態でも取消は完了。v19台帳残件の再open→展開→完了、旧Follow候補の排出と新Followへの非継承、snapshot重複防止、既存Actor DeleteのFULL/rollback回帰もGREEN（対象群11.77秒）。遠隔HTTP受理の証拠とは区別する。
+
+### 4. 期限保守の独立cursor
+
+pendingのupdatedを更新し続けるとqueuedがdeadにならないREDを再現。毎周期pendingとqueuedの両方を各limit件ずつ処理するよう変更し、既存metadataへqueued専用cursorを保存した。旧単一cursorがqueuedを指していた場合も初回に引き継ぐ。表・索引・設定は追加していない。期限切れqueuedのdead化とheld枠返却、grace、snapshot再開、失敗commitのrollback、処理中HTTP成功との競合回帰がGREEN。予算は状態ごとであり、従来の合計limitとは区別する。

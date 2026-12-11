@@ -58,69 +58,85 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 	}
 	more := false
 	err := s.tx(ctx, func(t *sql.Tx) error {
-		cursor := deliveryExpiryCursor{State: "pending", Updated: -1}
-		var saved string
-		err := t.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key='delivery_expiry_cursor'").Scan(&saved)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			if err := json.Unmarshal([]byte(saved), &cursor); err != nil {
+		var legacyQueued *deliveryExpiryCursor
+		for _, state := range []string{"pending", "queued"} {
+			key := "delivery_expiry_cursor"
+			if state == "queued" {
+				key = "delivery_expiry_queued_cursor"
+			}
+			cursor := deliveryExpiryCursor{State: state, Updated: -1}
+			if state == "queued" && legacyQueued != nil {
+				cursor = *legacyQueued
+			}
+			var saved string
+			err := t.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key=?", key).Scan(&saved)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				if err := json.Unmarshal([]byte(saved), &cursor); err != nil {
+					return ErrConflict
+				}
+			}
+			if cursor.State != "pending" && cursor.State != "queued" {
 				return ErrConflict
 			}
-		}
-		if cursor.State != "pending" && cursor.State != "queued" {
-			return ErrConflict
-		}
-		rows, err := t.QueryContext(ctx, `SELECT id,generation,created,updated FROM deliveries INDEXED BY deliveries_state_updated
+			if cursor.State != state {
+				if cursor.State == "queued" {
+					old := cursor
+					legacyQueued = &old
+				}
+				cursor = deliveryExpiryCursor{State: state, Updated: -1}
+			}
+			rows, err := t.QueryContext(ctx, `SELECT id,generation,created,updated FROM deliveries INDEXED BY deliveries_state_updated
  WHERE state=? AND (updated,id)>(?,?) ORDER BY updated,id LIMIT ?`, cursor.State, cursor.Updated, cursor.ID, limit)
-		if err != nil {
-			return err
-		}
-		type candidate struct {
-			job     jobqueue.Job
-			created int64
-			updated int64
-		}
-		var page []candidate
-		for rows.Next() {
-			var c candidate
-			if err := rows.Scan(&c.job.DeliveryID, &c.job.Generation, &c.created, &c.updated); err != nil {
-				rows.Close()
+			if err != nil {
 				return err
 			}
-			page = append(page, c)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		cutoff := at.Add(-DeliveryLifetime - DeliveryExpiryGrace).Unix()
-		for _, c := range page {
-			cursor.Updated, cursor.ID = c.updated, c.job.DeliveryID
-			if c.created > cutoff || s.attemptActive(c.job) {
-				continue
+			type candidate struct {
+				job     jobqueue.Job
+				created int64
+				updated int64
 			}
-			if _, err := t.ExecContext(ctx, `UPDATE deliveries SET state='dead',updated=?,last_error='delivery expired'
+			var page []candidate
+			for rows.Next() {
+				var c candidate
+				if err := rows.Scan(&c.job.DeliveryID, &c.job.Generation, &c.created, &c.updated); err != nil {
+					rows.Close()
+					return err
+				}
+				page = append(page, c)
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			cutoff := at.Add(-DeliveryLifetime - DeliveryExpiryGrace).Unix()
+			for _, c := range page {
+				cursor.Updated, cursor.ID = c.updated, c.job.DeliveryID
+				if c.created > cutoff || s.attemptActive(c.job) {
+					continue
+				}
+				if _, err := t.ExecContext(ctx, `UPDATE deliveries SET state='dead',updated=?,last_error='delivery expired'
  WHERE id=? AND generation=? AND state IN ('pending','queued') AND created<=?`, at.Unix(), c.job.DeliveryID, c.job.Generation, cutoff); err != nil {
+					return err
+				}
+			}
+			more = more || len(page) == limit
+			if len(page) < limit {
+				cursor = deliveryExpiryCursor{State: state, Updated: -1}
+			}
+			encoded, err := json.Marshal(cursor)
+			if err != nil {
+				return err
+			}
+			_, err = t.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, string(encoded))
+			if err != nil {
 				return err
 			}
 		}
-		more = len(page) == limit || cursor.State == "pending"
-		if len(page) < limit {
-			state := "pending"
-			if cursor.State == "pending" {
-				state = "queued"
-			}
-			cursor = deliveryExpiryCursor{State: state, Updated: -1}
-		}
-		encoded, err := json.Marshal(cursor)
-		if err != nil {
-			return err
-		}
-		_, err = t.ExecContext(ctx, `INSERT INTO metadata(key,value) VALUES('delivery_expiry_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(encoded))
-		return err
+		return nil
 	})
 	return more, err
 }
