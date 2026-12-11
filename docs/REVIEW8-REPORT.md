@@ -60,6 +60,8 @@ v18の取消eventは処理途中を未確定と表示し、遅延worker/期限�
 
 最終ソースのLinux実Redis通常/raceは各571成功・失敗0・skip6。skipは明示起動する性能試験のみで、別実行の性能測定へ分離した。vet、govulncheck（検出0）、tidy、tidy-diff、module verify、gofmt、Linux/FreeBSD amd64 CGO無効ビルド、diff空白検査は成功。PythonはLinux9成功、Windows6成功/Unix専用3skip。新規9成果物のJSON構文とローカルリンク、追加内容の機密パターン検査も成功した。
 
+実装コミット`969e9ad908ed4fd318b355bb293c8a1328ce2f87`のclean状態から未署名候補を生成し、両OSの同一環境二重ビルド一致、8件SHA-256、MIT/LICENSE同一バイト、公式CycloneDX 1.6 schema、バイナリ/SBOM依存一致（Linux21、FreeBSD23）を確認した。schema配布サイトの403は公式GitHubの1.6 tagを読み取り利用して解消。正式公開や第三者配布条件の完了を意味しない。証拠追記のみの最終コミットでも候補を再生成し、最終SHAと全source fingerprintはソース外のmanifestを正本とする。
+
 一般解除段階化は実装したが、継続流入・長時間の公平性、GC pin縮小、旧not_targetedの安全な集約、監視SQL高速化は残る。認証前枠、鍵取得重複抑止/cache/rotation/失効、承認付き旧所有権修復CLI、長期安全性台帳の集約は今回実装していない。
 
 六実装相互接続、上流生成の独立署名fixture、独立proxyの送信元IP秘匿、FreeBSD実機、Valkey、長時間HTTP E2E、正式モジュール/配布条件/署名鍵は未達。単体成功・クロスビルド・未署名候補で置換しない。正式公開と公開リレー運用は独立して保留し、[公開ゲート](RELEASE-GATES.md)と[状態JSON](REVIEW8-GATES.json)を維持する。

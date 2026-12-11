@@ -166,8 +166,40 @@
     "scope": "base master only; current local branch not pushed"
   },
   "unsigned_candidate": {
-    "state": "pending_clean_commit_verification",
-    "publication": "not authorized or performed"
+    "state": "verified_clean_implementation_commit",
+    "initial_verification": {
+      "source_revision": "969e9ad908ed4fd318b355bb293c8a1328ce2f87",
+      "source_dirty": false,
+      "unsigned": true,
+      "release_approved": false,
+      "checksums_verified": 8,
+      "license": "MIT",
+      "license_bytes_match": true,
+      "targets": [
+        {
+          "target": "linux/amd64",
+          "binary_modules": 21,
+          "sbom_modules": 21,
+          "schema": "CycloneDX 1.6",
+          "schema_valid": true
+        },
+        {
+          "target": "freebsd/amd64",
+          "binary_modules": 23,
+          "sbom_modules": 23,
+          "schema": "CycloneDX 1.6",
+          "schema_valid": true
+        }
+      ],
+      "official_schema_sha256": {
+        "bom-1.6.schema.json": "5409255916685aca7931f9464d430726e043fbc290ffa1ea77f0ab4efd5abd9a",
+        "spdx.schema.json": "34ebfe231cd60a0dd685f79c33763d88b285ab58e6054470cb14187fc08c914f",
+        "jsf-0.82.schema.json": "28990ad6f0f6f2211a96414966d25edd84de1c260c399f821715626dc9bd4393"
+      },
+      "schema_source": "Official CycloneDX specification 1.6 GitHub tag; distribution host returned HTTP 403"
+    },
+    "final_head_manifest": "External <ARTIFACT_DIR>/manifest.json; regenerated after documentation-only evidence commit",
+    "publication": "Not authorized or performed; unsigned local candidate only"
   },
   "unverified": [
     "Six-server federation and upstream signature fixtures",
