@@ -32,7 +32,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 19
+const SchemaVersion = 20
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -354,6 +354,12 @@ PRAGMA user_version=7;`)
 	}
 	if version <= 18 {
 		if e = migrateReview9(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version <= 19 {
+		if e = migrateReview9Fix(ctx, db); e != nil {
 			db.Close()
 			return nil, e
 		}

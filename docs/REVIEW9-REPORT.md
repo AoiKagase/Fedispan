@@ -176,3 +176,13 @@ clean入力`bb1da9afec873ecd7aef5aae0d6fca4d95b6a934`からLinux/FreeBSD amd64�
 入力fingerprint: `46ff1b19a443245adf2647639d4e405ffa179837d5f83ef13bd6fdf7e51cf3bd`。最終manifest SHA-256: `670e6736772e2bdffa4c2acb1db952420a08d93dca15746ab22a0a76972cc1b0`。同一環境の反復一致であり、独立再現ビルド・第三者ライセンス条件の審査完了・署名・タグ・公開承認とは区別する。
 
 変更した文書のローカル参照、差分空白、追加内容のローカルパス/秘密値パターンを検査した。READMEは導入情報だけの71行を維持し、整備後の追記は0。第9次の新規文書は本書1本のみ。試験用RedisはPIDを照合して当該プロセスだけ停止した。正式公開・公開リレー運用は引き続き別々に保留し、push・Release・タグ・本番展開・上流投稿は行っていない。
+
+## 第9次追加修正（基準 b401f76）
+
+6項目を指定順に独立コミットし、最後に全体検証する。新規の表・索引・設定は追加しない。スキーマv20はsource予約triggerの差替えのみ。R9-02、R9-03、R9-07、同期Undo経路の段階化は対象外。以下は上の過去検証とは別の証拠である。
+
+### 1. source予約trigger
+
+相関副問い合わせによる予約走査をREDで検出し、v20のtuple INへ変更してGREEN。v19移行自体は変更していない。実行計画は予約主キーのSEARCH、messages_source_activity、deliveries_messageを使用し、相関なし。held/released各5万件の予約と128件のCreate取消を同一Txでcommitする試験は、v18起点4ms、v19起点15msで成功（Windows Go 1.27.5、初回測定）。保存層の通常試験は成功（27.762秒）。
+
+member/actor triggerはともに予約表SCANと相関SCALAR SUBQUERYを使用するが、内側のdelivery/message/sourceは主キーSEARCH。sourceの128回反復とは頻度が異なるため、現段階では変更していない。この単発走査の負荷は最終規模測定でも確認する。
