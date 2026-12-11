@@ -471,7 +471,7 @@ func (s *Store) advanceActorRows(ctx context.Context, t *sql.Tx, c *actorCancell
 		case "tentative":
 			_, err = t.ExecContext(ctx, "DELETE FROM tentative_objects WHERE rowid=? AND author=?", row, c.actor)
 		case "lifecycle", "activity":
-			err = expandActorAudienceRow(ctx, t, c, row)
+			err = s.expandActorAudienceRow(ctx, t, c, row)
 		}
 		if err != nil {
 			return err
@@ -488,7 +488,7 @@ func (s *Store) advanceActorRows(ctx context.Context, t *sql.Tx, c *actorCancell
 	return nil
 }
 
-func expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation, row int64) error {
+func (s *Store) expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation, row int64) error {
 	var recipient string
 	var err error
 	if c.phase == "lifecycle" {
@@ -542,6 +542,7 @@ func expandActorAudienceRow(ctx context.Context, t *sql.Tx, c *actorCancellation
 		_, err = t.ExecContext(ctx, `UPDATE actor_cancellations SET expired_recipients=expired_recipients+1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM deliveries WHERE message_id=? AND recipient=? AND recipient_follow=? AND inbox=?)`, c.id, c.notification, m.Actor, m.FollowID, m.Inbox)
 		return err
 	}
+	s.noteControlCapacity(1)
 	return insertFrozenActorDelivery(ctx, t, c.notification, m)
 }
 

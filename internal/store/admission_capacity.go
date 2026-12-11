@@ -57,6 +57,14 @@ func (s *Store) capacity(_ context.Context, _ *sql.Tx, n int) error {
 	return nil
 }
 
+// noteControlCapacity preserves the existing Delete admission bypass while
+// keeping the non-Undo estimate conservative until the next recount.
+func (s *Store) noteControlCapacity(n int) {
+	s.capacityMu.Lock()
+	s.ordinaryCapacity += n
+	s.capacityMu.Unlock()
+}
+
 func (s *Store) reserveUndoCapacity(actor string) bool {
 	s.capacityMu.Lock()
 	defer s.capacityMu.Unlock()

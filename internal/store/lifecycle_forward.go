@@ -696,6 +696,8 @@ func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, so
 		if e = s.capacity(ctx, t, len(ms)); e != nil {
 			return e
 		}
+	} else if c.Kind == "Delete" {
+		s.noteControlCapacity(len(ms))
 	}
 	id, kind, body := c.ID, c.Kind, c.Body
 	expiry := int64(0)

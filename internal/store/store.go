@@ -805,6 +805,8 @@ func (s *Store) retry(ctx context.Context, id string, generation int) error {
 			if e := s.capacity(ctx, t, 1); e != nil {
 				return e
 			}
+		} else if kind == "Delete" {
+			s.noteControlCapacity(1)
 		}
 		r, e := t.ExecContext(ctx, "UPDATE deliveries SET generation=generation+1,state='pending',created=?,updated=?,last_error='' WHERE id=? AND state='dead' AND (?<0 OR generation=?) AND EXISTS(SELECT 1 FROM messages m WHERE m.id=deliveries.message_id AND "+deliveryPolicySQL+")", now(), now(), id, generation, generation)
 		if e != nil {
