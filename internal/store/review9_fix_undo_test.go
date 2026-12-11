@@ -95,8 +95,20 @@ func TestReview9FixUndoTenStoppedDestinations(t *testing.T) {
  SELECT m.id||'-'||r.host,m.id,r.actor,r.follow_id,r.inbox,'sent',unixepoch(),unixepoch() FROM messages m CROSS JOIN members r WHERE m.id LIKE 'undo-anchor-%' AND r.actor<>'https://source.example/actor';`, j.DeliveryID); err != nil {
 		t.Fatal(err)
 	}
+	// A removable terminal row with no public-object retention barrier proves
+	// the actual delivery GC is paused and later resumes.
+	if _, err := s.db.Exec("INSERT INTO messages(id,kind,body,created) VALUES('gc-resume','Accept',x'',unixepoch()-40*86400); INSERT INTO deliveries(id,message_id,recipient,recipient_follow,inbox,state,created,updated) VALUES('gc-resume','gc-resume','https://destination.example/actor','https://destination.example/follow','https://destination.example/inbox','sent',unixepoch()-40*86400,unixepoch()-40*86400)"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Undo(ctx, "https://source.example/scale-undo", "https://source.example/actor", "https://source.example/follow", s.base+"/actor"); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Cleanup(ctx, time.Now(), 7, 7, 1000); err != nil {
+		t.Fatal(err)
+	}
+	var retained int
+	if err := s.db.QueryRow("SELECT count(*) FROM deliveries WHERE id='gc-resume'").Scan(&retained); err != nil || retained != 1 {
+		t.Fatal("GC did not stop during cancellation", retained, err)
 	}
 	for n := 0; n < 500; n++ {
 		if err := s.AdvanceMembershipCancellations(ctx); err != nil {
@@ -133,7 +145,13 @@ func TestReview9FixUndoTenStoppedDestinations(t *testing.T) {
 	if !found {
 		t.Fatal("healthy Undo not admitted")
 	}
-	if _, err := s.CleanupOriginalsBatch(ctx, time.Now()); err != nil {
+	if err := s.Cleanup(ctx, time.Now(), 7, 7, 1000); err != nil {
 		t.Fatal("GC did not resume", err)
+	}
+	if err := s.db.QueryRow("SELECT count(*) FROM deliveries WHERE id='gc-resume'").Scan(&retained); err != nil || retained != 0 {
+		t.Fatal("terminal row survived resumed GC", retained, err)
+	}
+	if err := s.db.QueryRow("SELECT count(*) FROM messages WHERE id='gc-resume'").Scan(&retained); err != nil || retained != 0 {
+		t.Fatal("orphan message survived resumed GC", retained, err)
 	}
 }
