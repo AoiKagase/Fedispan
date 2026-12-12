@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -81,14 +82,29 @@ func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) e
 	if err != nil {
 		return fmt.Errorf("invitation check unavailable")
 	}
-	if len(members) == 0 {
+	if err := s.stageInvitationExclusions(ctx, members); err != nil {
+		return fmt.Errorf("invitation exclusion could not be recorded")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT m.host FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id JOIN members m ON m.actor=c.actor WHERE c.completed=0 AND e.reason='allowed_hosts_removed' ORDER BY m.host`)
+	if err != nil {
+		return fmt.Errorf("invitation check unavailable")
+	}
+	defer rows.Close()
+	var hosts []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return fmt.Errorf("invitation check unavailable")
+		}
+		hosts = append(hosts, h)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("invitation check unavailable")
+	}
+	if len(hosts) == 0 {
 		return nil
 	}
-	hosts := make([]string, len(members))
-	for i, m := range members {
-		hosts[i] = m.Host
-	}
-	return fmt.Errorf("uninvited active memberships: count=%d hosts=%v; stop service and run exclude-uninvited", len(members), hosts)
+	return fmt.Errorf("unresolved invitation exclusions: count=%d hosts=%v; stop service and run exclude-uninvited", len(hosts), hosts)
 }
 
 // ExcludeUninvited is an offline, data-lock protected CLI operation. Each
@@ -98,6 +114,13 @@ func (s *Store) ExcludeUninvited(ctx context.Context, allowed map[string]bool) e
 	if err != nil {
 		return err
 	}
+	if err := s.stageInvitationExclusions(ctx, members); err != nil {
+		return err
+	}
+	return s.finishInvitationExclusions(ctx)
+}
+
+func (s *Store) stageInvitationExclusions(ctx context.Context, members []Member) error {
 	for _, m := range members {
 		if err := s.tx(ctx, func(t *sql.Tx) error {
 			var follow, state string
@@ -107,24 +130,40 @@ func (s *Store) ExcludeUninvited(ctx context.Context, allowed map[string]bool) e
 			if follow != m.FollowID || (state != "approved" && state != "pending") {
 				return ErrConflict
 			}
-			staged, err := stageMembershipNeeded(ctx, t)
-			if err != nil {
-				return err
-			}
-			if staged {
-				return stageMembershipTx(ctx, t, m.Actor, follow, "left", "allowed_hosts_removed")
-			}
-			before, err := cancelledCount(ctx, t)
-			if err != nil {
-				return err
-			}
-			if err = s.terminateEnrollmentTx(ctx, t, m.Actor, "left", follow); err != nil {
-				return err
-			}
-			return recordMembershipEvent(ctx, t, m.Actor, follow, "allowed_hosts_removed", before)
+			return stageMembershipTx(ctx, t, m.Actor, follow, "left", "allowed_hosts_removed")
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Use the existing bounded runner only for invitation exclusions. Lack of
+// progress (including capacity/backoff) is an error, never successful cleanup.
+func (s *Store) finishInvitationExclusions(ctx context.Context) error {
+	for {
+		var event, cursor, retry int64
+		var phase, recipient string
+		err := s.db.QueryRowContext(ctx, `SELECT c.event_id,c.phase,c.cursor,c.recipient_cursor,c.retry_after FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id WHERE c.completed=0 AND e.reason='allowed_hosts_removed' ORDER BY c.event_id LIMIT 1`).Scan(&event, &phase, &cursor, &recipient, &retry)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if retry > now() {
+			return fmt.Errorf("invitation cleanup is waiting for retry")
+		}
+		if err := s.advanceMembershipCancellation(ctx, event); err != nil {
+			return err
+		}
+		var nextPhase, nextRecipient string
+		var nextCursor, completed int64
+		if err := s.db.QueryRowContext(ctx, "SELECT phase,cursor,recipient_cursor,completed FROM membership_cancellations WHERE event_id=?", event).Scan(&nextPhase, &nextCursor, &nextRecipient, &completed); err != nil {
+			return err
+		}
+		if completed == 0 && phase == nextPhase && cursor == nextCursor && recipient == nextRecipient {
+			return fmt.Errorf("invitation cleanup made no progress; startup remains blocked")
+		}
+	}
 }

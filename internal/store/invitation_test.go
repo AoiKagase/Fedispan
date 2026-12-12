@@ -168,8 +168,8 @@ func TestInvitationStagedCancellationPreservesNewEnrollment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.ExcludeUninvited(ctx, map[string]bool{"source.example": true}); err != nil {
-		t.Fatal(err)
+	if err := s.CheckInvitations(ctx, map[string]bool{"source.example": true}); err == nil {
+		t.Fatal("startup accepted exclusion")
 	}
 	if ok, err := s.Eligible(ctx, d); err != nil || ok {
 		t.Fatal("old worker still eligible", ok, err)
@@ -188,7 +188,9 @@ func TestInvitationStagedCancellationPreservesNewEnrollment(t *testing.T) {
 	if err := s.Approve(ctx, m.Actor); err != nil {
 		t.Fatal(err)
 	}
-	drainMembershipTasks(t, s)
+	if err := s.ExcludeUninvited(ctx, map[string]bool{"source.example": true, "destination.example": true}); err != nil {
+		t.Fatal(err)
+	}
 	if ok, _ := s.ApprovedHost(ctx, m.Host); !ok {
 		t.Fatal("old cancellation ended new enrollment")
 	}

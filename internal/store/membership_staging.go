@@ -70,12 +70,24 @@ func stageMembershipTx(ctx context.Context, t *sql.Tx, actor, follow, state, rea
 // membership state/follow mismatch already denies old workers, retries and GETs.
 // Cursors, accounting and generated Undo rows commit together and resume safely.
 func (s *Store) AdvanceMembershipCancellations(ctx context.Context) error {
+	return s.advanceMembershipCancellation(ctx, 0)
+}
+
+// A nonzero event selects an existing cancellation for offline cleanup.
+func (s *Store) advanceMembershipCancellation(ctx context.Context, target int64) error {
 	ctx = observeOutboxContext(ctx)
 	var selected int64
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var event, cursor, maxDelivery, maxMessage, maxSource int64
 		var actor, follow, phase, recipientCursor string
-		err := t.QueryRowContext(ctx, `SELECT event_id,actor,follow_id,phase,cursor,max_delivery,max_message,max_source,recipient_cursor FROM membership_cancellations WHERE completed=0 AND retry_after<=unixepoch() ORDER BY touched,event_id LIMIT 1`).Scan(&event, &actor, &follow, &phase, &cursor, &maxDelivery, &maxMessage, &maxSource, &recipientCursor)
+		query := `SELECT event_id,actor,follow_id,phase,cursor,max_delivery,max_message,max_source,recipient_cursor FROM membership_cancellations WHERE completed=0 AND retry_after<=unixepoch()`
+		var args []any
+		if target != 0 {
+			query += " AND event_id=?"
+			args = append(args, target)
+		}
+		query += " ORDER BY touched,event_id LIMIT 1"
+		err := t.QueryRowContext(ctx, query, args...).Scan(&event, &actor, &follow, &phase, &cursor, &maxDelivery, &maxMessage, &maxSource, &recipientCursor)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
