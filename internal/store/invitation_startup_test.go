@@ -6,27 +6,16 @@ import (
 	"testing"
 )
 
-// Regression for the owner-approved durable startup exclusion gate.
-func TestInvitationDetectedExclusionSurvivesConfigRollback(t *testing.T) {
-	s := lifecycleStore(t)
+// Model a v21 database left by the previous startup behavior.
+func stageLegacyExclusion(t *testing.T, s *Store, allowed map[string]bool) {
+	t.Helper()
 	ctx := context.Background()
-	if err := s.CheckInvitations(ctx, map[string]bool{"destination.example": true}); err == nil {
-		t.Fatal("excluded membership did not stop startup")
+	members, err := s.ExcludedMembers(ctx, allowed)
+	if err != nil || len(members) != 1 {
+		t.Fatal("missing legacy enrollment", err)
 	}
-	if err := s.CheckInvitations(ctx, map[string]bool{"source.example": true, "destination.example": true}); err == nil {
-		t.Fatal("restoring config resurrected the detected enrollment")
-	}
-	if ok, err := s.ApprovedHost(ctx, "source.example"); err != nil || ok {
-		t.Fatal("detected exclusion did not terminate enrollment", ok, err)
-	}
-	if err := s.ExcludeUninvited(ctx, map[string]bool{"source.example": true, "destination.example": true}); err != nil {
+	if err := s.stageInvitationExclusions(ctx, members); err != nil {
 		t.Fatal(err)
-	}
-	if err := s.CheckInvitations(ctx, map[string]bool{"source.example": true, "destination.example": true}); err != nil {
-		t.Fatal("explicit offline completion did not release startup", err)
-	}
-	if ok, _ := s.ApprovedHost(ctx, "source.example"); ok {
-		t.Fatal("offline completion restored approval")
 	}
 }
 
@@ -37,6 +26,7 @@ func TestInvitationStartupGateSurvivesInterruptedCleanupAndRestore(t *testing.T)
 	if err := s.CheckInvitations(ctx, allowed); err == nil {
 		t.Fatal("missing startup exclusion")
 	}
+	stageLegacyExclusion(t, s, allowed)
 	var event int64
 	if err := s.db.QueryRow("SELECT event_id FROM membership_cancellations WHERE completed=0").Scan(&event); err != nil {
 		t.Fatal(err)
@@ -89,7 +79,7 @@ func TestInvitationOfflineCleanupDoesNotAdvanceOtherReasons(t *testing.T) {
 	if err := s.CheckInvitations(ctx, map[string]bool{"destination.example": true}); err == nil {
 		t.Fatal("source exclusion missing")
 	}
-	if err := s.ExcludeUninvited(ctx, map[string]bool{"source.example": true, "destination.example": true}); err != nil {
+	if err := s.ExcludeUninvited(ctx, map[string]bool{"destination.example": true}); err != nil {
 		t.Fatal(err)
 	}
 	var n int

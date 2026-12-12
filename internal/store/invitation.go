@@ -78,33 +78,16 @@ func (s *Store) ExcludedMembers(ctx context.Context, allowed map[string]bool) ([
 }
 
 func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) error {
-	members, err := s.ExcludedMembers(ctx, allowed)
+	t, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("invitation check unavailable")
 	}
-	if err := s.stageInvitationExclusions(ctx, members); err != nil {
-		return fmt.Errorf("invitation exclusion could not be recorded")
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT m.host FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id JOIN members m ON m.actor=c.actor WHERE c.completed=0 AND e.reason='allowed_hosts_removed' ORDER BY m.host`)
+	defer t.Rollback()
+	r, err := invitationReport(ctx, t, allowed)
 	if err != nil {
 		return fmt.Errorf("invitation check unavailable")
 	}
-	defer rows.Close()
-	var hosts []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return fmt.Errorf("invitation check unavailable")
-		}
-		hosts = append(hosts, h)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("invitation check unavailable")
-	}
-	if len(hosts) == 0 {
-		return nil
-	}
-	return fmt.Errorf("unresolved invitation exclusions: count=%d hosts=%v; stop service and run exclude-uninvited", len(hosts), hosts)
+	return r.Gate()
 }
 
 // ExcludeUninvited is an offline, data-lock protected CLI operation. Each

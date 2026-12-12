@@ -171,6 +171,7 @@ func TestInvitationStagedCancellationPreservesNewEnrollment(t *testing.T) {
 	if err := s.CheckInvitations(ctx, map[string]bool{"source.example": true}); err == nil {
 		t.Fatal("startup accepted exclusion")
 	}
+	stageLegacyExclusion(t, s, map[string]bool{"source.example": true})
 	if ok, err := s.Eligible(ctx, d); err != nil || ok {
 		t.Fatal("old worker still eligible", ok, err)
 	}
