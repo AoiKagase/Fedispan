@@ -1,6 +1,8 @@
-# 第11次・限定招待運用の準備
+# 案内公開と限定招待の運用手順
 
 [第16次の相互購読と操作手順](REVIEW16-REPORT.md)　SQLite v23専用。相互購読は明示した参加先だけに適用する。Mitraを含む実サーバーとの互換性は未確認。
+
+[公開条件](RELEASE-GATES.md) · [案内のみ](#協力依頼のために案内だけを公開する手順案) · [相互購読の解除](#相互購読先を招待から外す場合第16次追加修正1) · [通常除外](#招待ホストの除外) · [緊急停止](#osでの緊急停止)
 
 ## 運用段階
 
@@ -20,15 +22,33 @@
 
 隔離試験後、段階1の前に実施する。対象は新規DBで、参加者・過去の配送・未完了取消がない場合に限る。稼働中の参加者を止めるために招待リストを空にしない。
 
-1. 新規v23と未使用の専用Redis名前空間で、allowed_hostsを空配列、auto_approveをfalseにする。check-invitationsでready、membersで0件、statsで配送待ち0件を確認する。
+1. 新規v23と未使用の専用Redis名前空間で、allowed_hosts と mutual_peers を空配列、auto_approveをfalseにする。check-invitationsでready、membersで0件、statsで配送待ち0件を確認する。
 2. 外向きの連合通信をサーバー側でも止める。数値ループバックのlistenを設定し、通常サービスの自動起動を止めた隔離環境で `fedispan -config <CONFIG> discovery` を起動する。管理・監視・Inboxは未登録。稼働確認には正規HostのGET /actorを使う。案内と探索4経路のGET・HEAD以外は閉じる。DB検査に失敗したら既存データを保全し、設定先と鍵の組を確認する。通常serveへの切替で回避しない。
 3. 外部から正規のHTTPS名で各公開URLの応答、Actor IDと鍵、表示内容を確認する。案内に試験準備中であることと参加受付前であることを明記する。署名鍵の取得や配送通信が発生していないか外部通信記録でも確認する。
 4. 協力者に試験を依頼し、利用ソフトウェア・版・購読方式・試験時間を合意する。双方向Followが必要な場合は第16次の設定と実測条件を確認する。
 5. 段階1の条件を満たした後に、入口を閉じてdiscoveryを停止し、待受解放を確認する。合意した参加先だけを設定し、独立キューを使う通常serveと招待用入口へ切り替える。既存のSSRF防御・プロキシ契約を保って必要な通信とInboxを開き、手動承認後に相手側で購読成立を確認する。投稿・編集・取消の反映は独立して検証する。
 
+## 相互購読先を招待から外す場合（第16次追加修正1）
+
+**注意**　`mutual end` を経ずに招待除外を確定すると、逆Undoは送られず、相手側にFollowが残る可能性があります。
+
+1. 通常は設定変更前に `mutual end` で解除を開始する。停止中の `mutual status` で状態を確認する。closing なら元の allowed_hosts と mutual_peers のままサービスを動かし、逆Undoを送る。2xxまたは対象配送の410で closed となる。相手側の反映は別途確認する。
+2. 既に設定を外している場合は停止して `check-invitations` を実行する。招待外の closing が1件でもあれば起動と通常除外の全件を拒否する。未完了の除外指示は先に `exclude-uninvited --resume` で再開する。安全に戻せる場合は元の招待と相互設定を復元する。
+3. dead なら、元の設定で停止中に `mutual retry DELIVERY_ID GENERATION FOLLOW_ID REVERSE_ID` を実行し、再起動する。相手側で解除済みと確認できた場合だけ、停止中に `mutual abandon ACTOR INBOX TARGET MODE FOLLOW_ID REVERSE_ID UNDO_GENERATION` を使える。
+4. 安全上の理由で元の設定を復元できない場合だけ、停止中に下記の例外操作を使う。相手側にFollowが残り得る。管理用JSONの同一行から host、follow_id、reverse_id、undo_delivery_id、undo_generation を順に指定する。undo_state が unknown、世代が null の場合は操作せず調査する。出力とコマンド履歴は保護する。
+5. closed 確認後に停止して対象を設定から外し、`check-invitations` を再実行する。left かつ closed は対象一覧から外れる。残った通常対象だけをまとめて除外し、ready を確認して再起動する。再参加には新Followと承認が必要。
+
+```text
+fedispan -config <CONFIG> exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION
+```
+
+強制終了は招待外の指定1件に限定する。pending / queued は取消、dead は維持する。closed_reason に遠隔未確認、世代、新規取消件数を記録する。通常除外や --resume と併用できない。失敗時は再度確認し、別の世代を推測して指定しない。
+
 ## 招待ホストの除外
 
-第10次追加修正1から、設定の記載漏れだけで参加を終了しない。招待外の approved / pending または逆Undo解除中の closing があると、serve は件数と確認手順を示し、Redis・HTTPの起動前に停止する。起動検査は参加状態、監査、取消指示、配送を変更しない。通常起動ではv23と既存の鍵を確認する。
+相互購読先は先に[逆Undoの完了](#相互購読先を招待から外す場合第16次追加修正1)を確認する。招待外の closing が残っている間は通常除外を全件拒否する。
+
+第10次追加修正1から、設定の記載漏れだけで参加を終了しない。招待外の approved / pending または逆Undo解除中の closing があると、serve は確認手順を示し、Redis・HTTPの起動前に停止する。起動検査は参加状態、監査、取消指示、配送を変更しない。通常起動ではv23と既存の鍵を確認する。
 
 1. サービスを停止し、設定変更前に `./fedispan -config <LOCAL_CONFIG> check-invitations` を実行する。既存の未完了分は先に再開する。
 2. DB・鍵・設定を一組でリポジトリ外にバックアップし、設定から対象ホストを外す。
@@ -127,19 +147,3 @@ FreeBSDでは`service fedispan stop`を使う。例のdaemonは`-p`が子プロ�
 5. 協力先でActor取得に要するCPUと応答時間を観測する。
 
 ホスト別の観測は試験環境内に限る。本番metricsのラベルは増やさない。実測で不足した場合は取得上限の見直しを先に検討する。鍵キャッシュは導入せず、必要時には失効とローテーションを別途設計し承認を得る。
-
-## 相互購読先を招待から外す場合（第16次追加修正1）
-
-**注意**　`mutual end` を経ずに招待除外を確定すると、逆Undoは送られず、相手側にFollowが残る可能性があります。
-
-1. 通常は設定変更前に `mutual end` で解除を開始する。停止中の `mutual status` で状態を確認する。closing なら元の allowed_hosts と mutual_peers のままサービスを動かし、逆Undoを送る。2xxまたは対象配送の410で closed となる。相手側の反映は別途確認する。
-2. 既に設定を外している場合は停止して `check-invitations` を実行する。招待外の closing が1件でもあれば起動と通常除外の全件を拒否する。未完了の除外指示は先に `exclude-uninvited --resume` で再開する。安全に戻せる場合は元の招待と相互設定を復元する。
-3. dead なら、元の設定で停止中に `mutual retry DELIVERY_ID GENERATION FOLLOW_ID REVERSE_ID` を実行し、再起動する。相手側で解除済みと確認できた場合だけ、停止中に `mutual abandon ACTOR INBOX TARGET MODE FOLLOW_ID REVERSE_ID UNDO_GENERATION` を使える。
-4. 安全上の理由で元の設定を復元できない場合だけ、停止中に下記の例外操作を使う。相手側にFollowが残り得る。管理用JSONの同一行から host、follow_id、reverse_id、undo_delivery_id、undo_generation を順に指定する。undo_state が unknown、世代が null の場合は操作せず調査する。出力とコマンド履歴は保護する。
-5. closed 確認後に停止して対象を設定から外し、`check-invitations` を再実行する。left かつ closed は対象一覧から外れる。残った通常対象だけをまとめて除外し、ready を確認して再起動する。再参加には新Followと承認が必要。
-
-```text
-fedispan -config <CONFIG> exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION
-```
-
-強制終了は招待外の指定1件に限定する。pending / queued は取消、dead は維持する。closed_reason に遠隔未確認、世代、新規取消件数を記録する。通常除外や --resume と併用できない。失敗時は再度確認し、別の世代を推測して指定しない。

@@ -25,9 +25,13 @@
 
 ## 双方向の扱い（025〜036）
 
-現行はServiceまたはApplicationからのPublicまたは自Actor宛Followを受け、元のFollowを埋め込んだAcceptを登録Inboxへ送る。自らのFollow送信、相手のAccept・Rejectを取り込む状態機械はない。Mitraのユーザー購読を既存のホスト単位の資格に流用すると、そのユーザー以外の投稿まで扱い得る。Personを許可するだけの変更は禁止する。
+片方向が既定です。第16次で、明示した相手に対する逆Followの送信とAccept・Reject・Undoの照合を追加しました。Mitraの個人購読は指定Actorに限定し、ホスト全体の権限を与えません。相手の実装名だけで相互購読を有効にしないでください。
 
-将来の相互購読には、参加先ごとの明示設定、ユーザー単位の送受信権限、送受信別のFollow ID・Actor・Inbox・世代、同時Follow時の重複抑止、遅延Acceptの拒否、双方のUndoと再参加、拒否・期限切れの停止と管理画面が必要。別途設計し、片方向の既存登録を自動変更しない。
+[設定と実測条件](REVIEW16-REPORT.md) · [署名付き応答と解除](REVIEW16-FIX1-DESIGN.md) · [運用手順](REVIEW10-OPERATIONS.md)
+
+### 第12次時点の制約（履歴）
+
+第12次では Service または Application からの Follow を受け、登録 Inbox に Accept を返す片方向のみを扱っていました。相互購読の設計課題は、参加先ごとの明示設定、個人の権限、世代照合、同時 Follow、遅延応答、解除と再参加でした。既存の片方向登録は自動変更しません。
 
 ## 協力者との受入記録
 

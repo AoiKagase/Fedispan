@@ -1,8 +1,12 @@
 # ActivityPub lifecycle delivery
 
-## SQLite v22
+## SQLite v23
 
-New installations initialize v22 directly. Normal outbound posts require a committed
+For explicitly configured mutual peers, outbound posts also require a signed
+Accept for the current reverse Follow. See [mutual subscriptions](REVIEW16-REPORT.md)
+and [reverse Undo and invitation changes](REVIEW16-FIX1-DESIGN.md).
+
+New installations initialize v23 directly. Normal outbound posts require a committed
 HTTP success for the current Follow’s Accept at the registered Actor and Inbox.
 Posts received before that commit are omitted for this recipient. Inbound admission
 and cancellation retain their own rules. Keep the referenced Accept until the

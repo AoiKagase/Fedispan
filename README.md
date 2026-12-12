@@ -1,38 +1,28 @@
 <p align="center">
-  <img src="logo.png" alt="FediSpan logo" width="210">
+  <img src="logo.png" alt="FediSpan" width="360">
 </p>
 
 # FediSpan
 
-[第16次の相互購読と操作手順](docs/REVIEW16-REPORT.md)　SQLite v23専用。相互購読は明示した参加先だけに適用する。178項目中140件がローカル合格、38件が実機確認待ち。Mitraを含む実サーバーとの互換性は未確認。
-
-**招待を外す前に逆Undoの完了を確認してください。** 招待外に `closing` が残ると起動と通常除外を拒否します。第16次追加修正1では、fragment付き応答の受信、容量上限時の逆Undo再試行、取消件数も修正しました。[停止中の確認・復旧手順](docs/REVIEW10-OPERATIONS.md)と[検証記録](docs/VALIDATION.md)を参照してください。
-
-[第15次の案内専用起動](docs/REVIEW15-REPORT.md)では `discovery` で案内・探索だけを提供する。通常の `serve` とは別に起動方法を選ぶ。実入口・外向き遮断の確認まで案内公開は保留。[運用手順](docs/REVIEW10-OPERATIONS.md)を参照。
-
-[第14次の判定](docs/REVIEW14-REPORT.md)　通常配送の待ちを改善し、案内専用入口をローカルで検証。178項目中129件がローカル合格、12件未対応、37件実機待ち。案内公開は[実環境での受入](docs/REVIEW10-OPERATIONS.md)まで保留。
-
-[第12次の通信試験](docs/REVIEW12-TESTS.md)と[7実装の互換性](docs/REVIEW12-COMPATIBILITY.md)を参照してください。Mitraの本人限定購読は実接続未確認です。案内公開、協力者との接続試験、招待運用は[別々に判定](docs/RELEASE-GATES.md)します。
-
 **Bridging the Fediverse.**
 
-Go製の招待制ActivityPubリレーです。
+FediSpan は Go 製の招待制 ActivityPub リレーです。許可したサーバー間で公開投稿を中継します。配送状況は SQLite に記録し、Redis と mkq で配送を処理します。
 
-**開発中ソースは公開済みです。限定招待運用はP0修正とステージング受入合格が条件で、不特定多数の公開リレー運用は不可です。** [公開ゲート](docs/RELEASE-GATES.md)を確認してください。
+**開発中・一般運用は未承認です。** ソースは公開済みです。案内ページの公開、協力先との接続試験、招待運用にはそれぞれ確認条件があります。
 
-現行DBはSQLite v23、mkq v1.8.0、Go 1.27.5以上です。新規DBと専用のRedisキュー名前空間を使用してください。旧DBの自動移行と旧版バックアップの復元には対応しません。既存の署名鍵は保持してください。
+[公開条件](docs/RELEASE-GATES.md) · [運用手順](docs/REVIEW10-OPERATIONS.md) · [検証記録](docs/VALIDATION.md) · [文書一覧](docs/README.md)
 
-参加先への通常配送は、管理者承認後にAcceptのHTTP成功をSQLiteに記録した後の新着から開始します。相互購読先は逆Followへの署名付きAcceptも必要です。[第11次の検証と残課題](docs/REVIEW11-REPORT.md)と[停止・初期化手順](docs/REVIEW10-OPERATIONS.md)を参照してください。
+## 動作環境
 
-## 必要環境
+| 項目 | 要件 |
+| --- | --- |
+| OS・ビルド | Linux / FreeBSD、Go 1.27.5 以上 |
+| データ | SQLite v23 用のローカルディスク、Redis 7 以上、専用のキュー名前空間 |
+| 通信 | HTTPS リバースプロキシ。元の Host とリクエスト URI を保持 |
 
-Go 1.27.5以上、Redis 7以上、HTTPSリバースプロキシ、SQLite用のローカルディスクが必要です。対象OSはLinux / FreeBSDです。
+## 隔離環境で試す
 
-**招待設定の変更**　誤記による参加終了を防ぐため、設定変更の前後に停止中の `check-invitations` で確認します。起動時は招待外の参加者を検出すると停止します。除外は `exclude-uninvited <host> ...` で全対象を明示したときに確定します。中断時は [再開手順](docs/REVIEW10-OPERATIONS.md) を確認してください。
-
-## ビルドと起動
-
-リポジトリのルートで実行します。
+リポジトリのルートでビルドします。
 
 ```sh
 go mod download
@@ -40,24 +30,43 @@ CGO_ENABLED=0 go build -trimpath -o fedispan ./cmd/fedispan
 cp config.example.json config.json
 ```
 
-`config.json`の`base_url`、`allowed_hosts`、`redis_addr`、`data_dir`を設定します。`allowed_hosts`は初期状態で全拒否、参加承認は手動です。データ領域は所有者だけがアクセスできるようにしてください。本番用の設定・データはソース管理の対象外へ配置します。
+[設定例](config.example.json)をもとに `base_url`、`listen`、`data_dir`、`redis_addr`、`redis_prefix` を環境に合わせます。データ領域は所有者だけがアクセスできるようにします。設定と秘密情報はソース管理から除外してください。
+
+初回は新規 DB を使います。旧版 DB の移行と旧版バックアップの復元には対応していません。既存の Actor を引き継ぐ場合は、初期化前に元の署名鍵を保全し、同じ `base_url` と鍵を使ってください。
 
 ```sh
 ./fedispan -config config.json init
-./fedispan -config config.json serve
+./fedispan -config config.json check-invitations
 ```
 
-HTTPSリバースプロキシでHost・リクエストURIを保持してください。サービス設定例は[Nginx](deploy/nginx/fedispan.conf)、[systemd](deploy/systemd/fedispan.service)、[FreeBSD rc.d](deploy/freebsd/fedispan)を参照してください。
+### 起動方法を選ぶ
 
-## 認証と参加承認
+| 目的 | 起動コマンド | 動作 |
+| --- | --- | --- |
+| 案内・探索の確認 | `./fedispan -config config.json discovery` | 案内と探索用の GET / HEAD のみ。Inbox、管理画面、Redis、配送処理は起動しません。 |
+| 招待制の連合試験 | `./fedispan -config config.json serve` | 指定した参加先との受信・配送を処理します。 |
 
-Redis認証は`FEDISPAN_REDIS_PASSWORD`で供給します。複数インスタンスでは`redis_prefix`を一意にしてください。
+案内用には数値ループバックで待ち受け、`allowed_hosts` と `mutual_peers` を空、`auto_approve` を無効にします。[案内専用の入口](deploy/nginx/discovery-only.inc)と[通常用の入口](deploy/nginx/fedispan.conf)は分けてください。切り替える前に稼働中のプロセスを停止します。
+
+サービス設定例は [systemd](deploy/systemd/fedispan.service) と [FreeBSD rc.d](deploy/freebsd/fedispan) を参照してください。
+
+## 参加と配送
+
+参加先に案内するハンドルは `handler@<PUBLIC_HOST>` です。接続方式は[7実装の比較](docs/REVIEW12-COMPATIBILITY.md)と[相互購読の設定](docs/REVIEW16-REPORT.md)で確認してください。Mitra を含む実サーバーとの互換性は未確認です。
+
+- **片方向**　管理者の承認後、登録 Inbox への Accept の HTTP 成功を記録してから、新着投稿を配送します。
+- **相互購読**　`mutual_peers` で指定した相手には、逆 Follow に対する署名付き Accept も必要です。
+- **招待の解除**　相互購読先は `mutual end` で解除を開始し、逆 Undo の完了を確認してから設定を外します。招待外に `closing` が残ると起動と通常除外を拒否します。
+
+配送開始前の投稿は後から送りません。HTTP 成功後も、相手側での購読成立や投稿の反映は別途確認してください。
+
+## 管理画面と参加承認
+
+Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のインスタンスで Redis を共有する場合は、インスタンスごとに異なる `redis_prefix` を指定してください。
 
 管理画面`/admin`は`FEDISPAN_ADMIN_PASSWORD_HASH`を設定すると有効になります。秘密管理手段から`FEDISPAN_ADMIN_PASSWORD`を供給して`./fedispan hash-password`を実行し、生成したハッシュを同じ手段で保管・注入してください。秘密値をソース・コマンド引数・履歴・ログへ保存しないでください。
 
-参加元へ案内するハンドルは`handler@<PUBLIC_HOST>`です。方式別の接続先は[参加方法](docs/ACTIVITYPUB-COMPATIBILITY.md)を参照し、許可した参加元を管理画面で承認してください。
-
-CLIで管理する場合はサービスを停止してから実行します。
+片方向の参加を CLI で承認する場合はサービスを停止してから実行します。
 
 ```sh
 ./fedispan -config config.json members
@@ -66,30 +75,26 @@ CLIで管理する場合はサービスを停止してから実行します。
 
 ## 更新とバックアップ
 
-更新前にサービスを停止し、DB・Actor鍵・設定を一組で保全します。
+更新前にサービスを停止し、DB・Actor 鍵・設定を一組で保全します。以下の `BACKUP_DIR` と `RESTORE_CONFIG` にはリポジトリ外のバックアップ先と復元用設定ファイルのパスを指定してください。
 
 ```sh
-./fedispan -config config.json backup <BACKUP_DIR_OUTSIDE_REPOSITORY>
+./fedispan -config config.json backup "${BACKUP_DIR:?}"
 ```
 
 復元は`data_dir`を新しい領域にした設定で行い、空の専用Redis / prefixを使います。
 
 ```sh
-./fedispan -config <RESTORE_CONFIG_OUTSIDE_REPOSITORY> restore <BACKUP_DIR_OUTSIDE_REPOSITORY>
+./fedispan -config "${RESTORE_CONFIG:?}" restore "${BACKUP_DIR:?}"
 ```
 
 `base_url`とActor鍵を維持してください。更新後のDBを旧バイナリで開かず、旧版へ戻す場合は旧バイナリと対応する更新前のバックアップを別領域で使用します。
 
-## 詳しい設定
+## 運用資料
 
-運用段階は0: 隔離ステージング、1: 招待2〜5ホスト、2: 招待10〜100ホスト、3: 公開リレー不可です。段階1はP0修正と実サーバーの受入試験合格を条件とし、ソース公開の可否とは分けます。
+- [招待の変更・緊急停止・障害復旧](docs/REVIEW10-OPERATIONS.md)
+- [外部通信プロキシ](docs/OUTBOUND-PROXY.md)と[データの保持・容量](docs/RETENTION.md)
+- [公開前チェックリスト](docs/REVIEW12-CHECKLIST.md)と[実装状況](docs/IMPLEMENTATION.md)
 
-緊急停止は「OSでegress遮断→リバースプロキシの連合受付を503→サービス停止→停止確認→リポジトリ外へ保全→明示的な再開」の順です。`allowed_hosts: []`やRedis FLUSHALLで代替しません。[OS別手順・招待除外CLI・機能15/障害9項目の受入試験](docs/REVIEW10-OPERATIONS.md)を参照してください。
+脆弱性は公開 Issue に書かず、[非公開の報告手順](SECURITY.md)に従ってください。
 
-[設定例](config.example.json)・[外部通信プロキシ](docs/OUTBOUND-PROXY.md)・[保持と容量](docs/RETENTION.md)・[文書一覧](docs/README.md)
-
-ライセンス: [MIT](LICENSE)
-
-## 第13次 通信制御
-
-直結時はDNSと全接続候補で5秒を共有する。[全178項目のチェックリスト](docs/REVIEW12-CHECKLIST.md)と[測定条件・残作業](docs/REVIEW13-REPORT.md)を参照。Mitraを含む実接続と双方向Followの相手側の反映は未確認のため、一般公開の判定は保留する。
+[MIT ライセンス](LICENSE)
