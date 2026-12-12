@@ -135,11 +135,13 @@ func (s *Store) MutualAction(ctx context.Context, action string, m Member, mode,
 		return ErrConflict
 	})
 }
+func reverseIDs(base, actor, follow string) (string, string) {
+	seed := fmt.Sprintf("%d:%s%d:%s", len(actor), actor, len(follow), follow)
+	return base + "/activities/" + Hash("reverse-follow", seed), base + "/activities/" + Hash("reverse-undo", seed)
+}
 func (s *Store) createReverse(ctx context.Context, t *sql.Tx, m Member) error {
 	local := s.base + "/actor"
-	seed := fmt.Sprintf("%d:%s%d:%s", len(m.Actor), m.Actor, len(m.FollowID), m.FollowID)
-	r := s.base + "/activities/" + Hash("reverse-follow", seed)
-	u := s.base + "/activities/" + Hash("reverse-undo", seed)
+	r, u := reverseIDs(s.base, m.Actor, m.FollowID)
 	follow := map[string]any{"id": r, "type": "Follow", "actor": local, "object": m.Actor}
 	add := func(id, kind string, object any) error {
 		b, e := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": kind, "actor": local, "object": object, "to": []string{m.Actor}})
@@ -167,7 +169,8 @@ func (s *Store) MutualAcceptKnown(ctx context.Context, id string) (bool, error) 
 }
 
 func (s *Store) RespondMutual(ctx context.Context, id, actor, inbox, kind, ref string, expected ...string) error {
-	if id == "" || ref == "" || federation.Host(id) != federation.Host(actor) || kind != "Accept" && kind != "Reject" && kind != "UndoAccept" {
+	host := federation.ActivityHost(id)
+	if host == "" || ref == "" || host != federation.Host(actor) || kind != "Accept" && kind != "Reject" && kind != "UndoAccept" {
 		return ErrForbidden
 	}
 	return s.tx(ctx, func(t *sql.Tx) error {

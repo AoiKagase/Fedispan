@@ -71,21 +71,25 @@ func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state, reason
 	if err := t.QueryRowContext(ctx, "SELECT follow_id,state FROM members WHERE actor=?", actor).Scan(&follow, &oldState); err != nil {
 		return err
 	}
-	if err := closeReverse(ctx, t, follow, reason, reason == "remote_unfollow" || reason == "mutual_end" || reason == "reverse_timeout"); err != nil {
-		return err
-	}
 	staged, err := stageMembershipNeeded(ctx, t)
 	if err != nil {
 		return err
 	}
+	var before int64
 	if staged {
-		if oldState == state {
-			return nil
+		if oldState != state {
+			if err = stageMembershipTx(ctx, t, actor, follow, state, reason); err != nil {
+				return err
+			}
 		}
-		return stageMembershipTx(ctx, t, actor, follow, state, reason)
+	} else {
+		before, err = cancelledCount(ctx, t)
+		if err != nil {
+			return err
+		}
 	}
-	before, err := cancelledCount(ctx, t)
-	if err != nil {
+	// The staged event must exist before its first cancellation fires the trigger.
+	if err = closeReverse(ctx, t, follow, reason, reason == "remote_unfollow" || reason == "mutual_end" || reason == "reverse_timeout"); err != nil || staged {
 		return err
 	}
 	if err = s.terminateEnrollmentTx(ctx, t, actor, state, ""); err != nil {

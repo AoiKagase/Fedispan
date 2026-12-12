@@ -16,6 +16,11 @@ import (
 )
 
 func TestMutualSignedInbox(t *testing.T) {
+	for _, kind := range []string{"plain", "fragment", "reject"} {
+		t.Run(kind, func(t *testing.T) { testMutualResponse(t, kind) })
+	}
+}
+func testMutualResponse(t *testing.T, variant string) {
 	a, key := lifecycleApp(t)
 	ctx := context.Background()
 	const peer = "https://peer.example"
@@ -92,12 +97,35 @@ func TestMutualSignedInbox(t *testing.T) {
 	inbox = peer + "/changed"
 	post(actor, "accept", "Accept", quote(reverse), 403)
 	inbox = m.Inbox
-	post(actor, "accept", "Accept", follow, 202)
-	post(actor, "accept", "Accept", quote(reverse), 202)
+	if variant == "reject" {
+		post(actor, "user#rejects/follows/1", "Reject", follow, 202)
+		post(actor, "user#rejects/follows/1", "Reject", quote(reverse), 202)
+		states, err := a.Store.MutualStates(ctx)
+		if err != nil || states[actor].Phase != "closed" || states[actor].Reason != "reverse_rejected" {
+			t.Fatal("reject not recorded", err)
+		}
+		post(actor, "user#rejects/follows/2", "Reject", follow, 409)
+		return
+	}
+	acceptID, undoID := "accept", "undo"
+	if variant == "fragment" {
+		acceptID, undoID = "user#accepts/follows/1", "user#undo"
+	}
+	if variant == "fragment" {
+		body := fmt.Sprintf(`{"id":"https://other.example/user#accepts/follows/1","actor":%q,"type":"Accept","object":%q}`, actor, reverse)
+		if got := signedInbox(t, a, key, body, actor); got < 400 || got >= 500 {
+			t.Fatal("foreign response", got)
+		}
+	}
+	post(actor, acceptID, "Accept", follow, 202)
+	if variant == "fragment" {
+		post(actor, acceptID, "Reject", follow, 409)
+	}
+	post(actor, acceptID, "Accept", quote(reverse), 202)
 	post(actor, "accept2", "Accept", quote(reverse), 409)
-	accept := fmt.Sprintf(`{"id":%q,"type":"Accept","actor":%q,"object":%q}`, peer+"/accept", actor, reverse)
-	post(actor, "undo", "Undo", accept, 202)
-	post(actor, "undo", "Undo", quote(peer+"/accept"), 202)
+	accept := fmt.Sprintf(`{"id":%q,"type":"Accept","actor":%q,"object":%q}`, peer+"/"+acceptID, actor, reverse)
+	post(actor, undoID, "Undo", accept, 202)
+	post(actor, undoID, "Undo", quote(peer+"/"+acceptID), 202)
 	if approved, err := a.Store.ApprovedSource(ctx, m.Host, actor, actor); err != nil || approved {
 		t.Fatal("undo did not close membership", err)
 	}

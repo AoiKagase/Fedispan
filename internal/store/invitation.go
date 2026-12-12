@@ -23,7 +23,7 @@ func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) e
 
 // ValidateTargets is used before opening a writable database and inside the transaction.
 func (r InvitationReport) ValidateTargets(hosts []string) error {
-	if r.Pending != 0 {
+	if r.Pending != 0 || r.hasClosing() {
 		return r.Gate()
 	}
 	if len(hosts) == 0 || len(hosts) != len(r.Excluded) {
@@ -60,12 +60,13 @@ func (s *Store) stageInvitationExclusions(ctx context.Context, allowed map[strin
 			return ErrConflict
 		}
 		for _, m := range current.Excluded {
-			if err := closeReverse(ctx, t, m.follow, "allowed_hosts_removed", false); err != nil {
-				return err
-			}
 			if err := stageMembershipTx(ctx, t, m.actor, m.follow, "left", "allowed_hosts_removed"); err != nil {
 				return err
 			}
+			if err := closeReverse(ctx, t, m.follow, "allowed_hosts_removed", false); err != nil {
+				return err
+			}
+
 		}
 		return nil
 	})
@@ -99,4 +100,87 @@ func (s *Store) ResumeInvitationExclusions(ctx context.Context) error {
 			return fmt.Errorf("invitation cleanup made no progress; startup remains blocked")
 		}
 	}
+}
+
+// ReverseAbandonment names exactly one offline operation, never an exclusion set.
+type ReverseAbandonment struct {
+	Host, Follow, Reverse, Delivery string
+	Generation                      int
+}
+
+func (r InvitationReport) ForceTarget(a ReverseAbandonment) (InvitationTarget, error) {
+	if r.Pending != 0 || a.Generation < 0 || a.Follow == "" || a.Reverse == "" || a.Delivery == "" {
+		return InvitationTarget{}, ErrConflict
+	}
+	for _, m := range r.Excluded {
+		if m.Host == a.Host && m.State == "left" && m.phase == "closing" && m.follow == a.Follow && m.reverse == a.Reverse && m.undo == a.Delivery && m.generation.Valid && m.generation.Int64 == int64(a.Generation) && (m.undoState == "pending" || m.undoState == "queued" || m.undoState == "dead") {
+			return m, nil
+		}
+	}
+	return InvitationTarget{}, ErrConflict
+}
+
+// ForceAbandonReverse is called only under the offline data lock. Never create
+// another membership cancellation for the already departed generation.
+func (s *Store) ForceAbandonReverse(ctx context.Context, allowed map[string]bool, review InvitationReport, a ReverseAbandonment) error {
+	expected, err := review.ForceTarget(a)
+	if err != nil || allowed[a.Host] {
+		return ErrConflict
+	}
+	return s.tx(ctx, func(t *sql.Tx) error {
+		report, err := invitationReport(ctx, t, allowed)
+		if err != nil {
+			return err
+		}
+		m, err := report.ForceTarget(a)
+		if err != nil || m != expected {
+			return ErrConflict
+		}
+		r, u := reverseIDs(s.base, m.actor, m.follow)
+		if r != a.Reverse || Hash(u, m.actor, m.follow) != a.Delivery {
+			return ErrConflict
+		}
+		var valid bool
+		err = t.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM members m JOIN peer_contracts c USING(follow_id)
+ JOIN deliveries d ON d.recipient_follow=m.follow_id JOIN messages msg ON msg.id=d.message_id
+ WHERE m.follow_id=? AND m.host=? AND m.actor=? AND c.actor=m.actor AND c.host=m.host
+ AND c.inbox=m.inbox AND c.mode=m.mode AND c.target=m.target
+ AND d.recipient=m.actor AND d.inbox=m.inbox AND d.id=? AND msg.id=? AND msg.kind='ReverseUndo')`,
+			m.follow, m.Host, m.actor, m.undo, u).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return ErrConflict
+		}
+		at := now()
+		var cancelled int64
+		if m.undoState != "dead" {
+			result, err := t.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',updated=?,last_error='membership stopped' WHERE id=? AND generation=? AND state=?`, at, m.undo, a.Generation, m.undoState)
+			if err != nil {
+				return err
+			}
+			cancelled, err = result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if cancelled != 1 {
+				return ErrConflict
+			}
+		}
+		reason := fmt.Sprintf("admin_force_abandon_unverified_generation_%d_cancelled_%d", a.Generation, cancelled)
+		result, err := t.ExecContext(ctx, `UPDATE reverse_follows SET phase='closed',closed_reason=?,updated=? WHERE id=? AND follow_id=? AND undo_delivery_id=? AND phase='closing'`, reason, at, r, m.follow, m.undo)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
 }
