@@ -11,6 +11,8 @@ load_rc_config "$name"
 : ${fedispan_config:=/usr/local/etc/fedispan/config.json}
 pidfile="/var/run/${name}.pid"
 command="/usr/sbin/daemon"
+# -p records the child PID; rc.subr must match the child executable.
+procname="/usr/local/bin/fedispan"
 command_args="-p ${pidfile} -u ${fedispan_user} -S /usr/local/bin/fedispan -config ${fedispan_config} serve"
 # daemon(8) switches users itself; do not let rc.subr run daemon as that user.
 unset fedispan_user

@@ -414,26 +414,11 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	case <-ctx.Done():
 	case serverErr = <-errs:
 	}
-	shutdown, stop := context.WithTimeout(context.Background(), 45*time.Second)
-	defer stop()
-	if e = server.Shutdown(shutdown); e != nil {
-		_ = server.Close()
-		slog.Warn("HTTP shutdown", "error", e)
-	}
-	pumpStop()
-	<-pumpDone
-	<-maintenanceDone
-	<-metadataDone
-	if e = worker.Drain(shutdown); e != nil {
-		slog.Warn("worker drain", "error", e)
-		stopCtx, end := context.WithTimeout(context.Background(), 5*time.Second)
-		defer end()
-		_ = worker.Stop(stopCtx)
-	}
+	shutdownErr := stopRelay(server, worker, pumpStop, []<-chan struct{}{pumpDone, maintenanceDone, metadataDone}, defaultStopBudgets)
 	if errors.Is(serverErr, http.ErrServerClosed) {
-		return nil
+		serverErr = nil
 	}
-	return serverErr
+	return errors.Join(serverErr, shutdownErr)
 }
 func main() {
 	if e := run(); e != nil {
