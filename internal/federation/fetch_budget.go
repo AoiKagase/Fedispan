@@ -44,7 +44,7 @@ func WithFetchLimits(client *http.Client) *http.Client {
 	copy := *client
 	base := client.Transport
 	if base == nil {
-		base = http.DefaultTransport
+		base = NewHTTPClient().Transport
 	}
 	copy.Transport = &fetchBudgetTransport{base: base, hosts: make(map[string]fetchBucket), total: fetchBucket{tokens: fetchTotalBurst, at: time.Now()}, now: time.Now}
 	return &copy
