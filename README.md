@@ -55,13 +55,13 @@ CLIで管理する場合はサービスを停止してから実行します。
 更新前にサービスを停止し、DB・Actor鍵・設定を一組で保全します。
 
 ```sh
-./fedispan -config config.json backup ./backup
+./fedispan -config config.json backup <BACKUP_DIR_OUTSIDE_REPOSITORY>
 ```
 
 復元は`data_dir`を新しい領域にした設定で行い、空の専用Redis / prefixを使います。
 
 ```sh
-./fedispan -config restore.json restore ./backup
+./fedispan -config <RESTORE_CONFIG_OUTSIDE_REPOSITORY> restore <BACKUP_DIR_OUTSIDE_REPOSITORY>
 ```
 
 `base_url`とActor鍵を維持してください。更新後のDBを旧バイナリで開かず、旧版へ戻す場合は更新前のバックアップから復元します。

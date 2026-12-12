@@ -8,3 +8,9 @@
 *.sqlite3*
 *.pem
 .env
+/backup/
+/backups/
+/restore.json
+/test-results/
+.env.*
+!.env.example
