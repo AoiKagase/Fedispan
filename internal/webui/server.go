@@ -35,13 +35,15 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
-	ManualApproval bool
-	Mutual         map[string]store.MutualState
-	MutualForm     mutualForm
-	LedgerObserved time.Time
-	LedgerStale    bool
-	Proxy          federation.ProxySnapshot
-	ProxyWaiting   int
+	DeliveryState                  string
+	PendingRequests, TotalReceived int
+	ManualApproval                 bool
+	Mutual                         map[string]store.MutualState
+	MutualForm                     mutualForm
+	LedgerObserved                 time.Time
+	LedgerStale                    bool
+	Proxy                          federation.ProxySnapshot
+	ProxyWaiting                   int
 	PublicData
 	Base, Handle, CSRF, View, Error, Action, Argument, Generation        string
 	Admin, Login, Confirm, Enabled                                       bool
@@ -311,6 +313,7 @@ func (v *server) public(w http.ResponseWriter, r *http.Request) {
 	p.LatencyScale = 1
 	for i, h := range data.History {
 		received[i] = h.Accepted
+		p.TotalReceived += h.Accepted
 		p.ReceiveScale = max(p.ReceiveScale, h.Accepted)
 		if h.Pending != nil {
 			value := float64(*h.Pending)
@@ -390,6 +393,11 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	switch p.View {
 	case "members":
 		p.Members, err = v.s.Members(ctx)
+		for _, member := range p.Members {
+			if member.State == "pending" {
+				p.PendingRequests++
+			}
+		}
 		if err == nil {
 			p.Mutual, err = v.s.MutualStates(ctx)
 		}
@@ -419,6 +427,7 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		switch state {
 		case "pending", "queued", "sent", "dead", "cancelled":
+			p.DeliveryState = state
 			p.Deliveries, err = v.s.Deliveries(ctx, state, 100)
 		default:
 			http.Error(w, "invalid state", 400)

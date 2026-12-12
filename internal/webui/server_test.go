@@ -83,3 +83,51 @@ func TestReadinessQueueFailure(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestStatusAndConsolePresentation(t *testing.T) {
+	ctx := context.Background()
+	const base = "https://relay.example"
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "presentation.sqlite3"), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	m := store.Member{Host: "peer.example", Actor: "https://peer.example/actor", Inbox: "https://peer.example/inbox", FollowID: "https://peer.example/follow", Target: base + "/actor"}
+	if err := s.Subscribe(ctx, m, false); err != nil {
+		t.Fatal(err)
+	}
+	var v *server
+	_, err = New(s, base, map[string]bool{m.Host: true}, func(context.Context) error { return nil }, "", http.NotFoundHandler(), func(x *server) { v = x })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{"時間別の集計", "リレーの稼働状況", `aria-labelledby="tab-delivery"`}},
+		{"/admin?view=members", []string{"承認待ち 1 件", "<details><summary>参加解除履歴", `href="/admin?view=members" aria-current="page"`}},
+		{"/admin?view=deliveries", []string{`state=dead" aria-current="page"`}},
+		{"/admin?view=deliveries&state=sent", []string{`state=sent" aria-current="page"`}},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", base+tc.path, nil)
+		if tc.path == "/" {
+			v.public(w, r)
+		} else {
+			v.admin(w, r)
+		}
+		for _, want := range tc.want {
+			if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s: missing %q", tc.path, want)
+			}
+		}
+	}
+	w := httptest.NewRecorder()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	v.public(w, httptest.NewRequest("GET", base+"/", nil).WithContext(cancelled))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "時間別の集計") || strings.Contains(w.Body.String(), "0001-01-01") {
+		t.Fatal("unavailable status displayed as observed data")
+	}
+}
