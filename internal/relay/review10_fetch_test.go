@@ -60,6 +60,18 @@ func TestReview10ForgedKeyFetchRate(t *testing.T) {
 	a.HTTP.Transport = inboxTransport(func(r *http.Request) (*http.Response, error) { gets++; return base.RoundTrip(r) })
 	a.HTTP = federation.WithFetchLimits(a.HTTP)
 	body := selfDeleteBody("https://source.example/actor")
+	for i := 0; i < 10; i++ {
+		r := httptest.NewRequest("POST", "https://relay.example/inbox", bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", federation.MediaType)
+		w := httptest.NewRecorder()
+		a.Routes().ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Fatalf("unsigned request status: %d", w.Code)
+		}
+	}
+	if gets != 0 {
+		t.Fatal("unsigned requests caused outbound fetches", gets)
+	}
 	for i := 0; i < 6; i++ {
 		w := httptest.NewRecorder()
 		a.Routes().ServeHTTP(w, keyBudgetRequest(t, wrong, context.Background(), "https://source.example/actor", body))
