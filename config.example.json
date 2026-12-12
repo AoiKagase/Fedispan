@@ -6,6 +6,7 @@
   "redis_prefix": "fedispan",
   "workers": 16,
   "batch_size": 64,
+  "participation_policy": "invite_only",
   "allowed_hosts": [],
   "auto_approve": false,
   "signature_format": "legacy",

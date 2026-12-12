@@ -30,7 +30,7 @@ func lifecycleKind(kind string) bool {
 
 // authenticateTransport deliberately verifies the HTTP sender independently of
 // the activity author. Only a valid embedded author proof permits delegation.
-func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body []byte, localHost string) (federation.RemoteActor, *rsa.PublicKey, string, error) {
+func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body []byte, localHost string, act federation.Activity) (federation.RemoteActor, *rsa.PublicKey, string, error) {
 	keyID, err := federation.Preflight(r, body, time.Now())
 	if err != nil {
 		return federation.RemoteActor{}, nil, "", err
@@ -40,9 +40,33 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
 	host := federation.Host(parts[0])
-	if host == localHost || !a.Allowed[host] {
+	if host == localHost {
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
+	if !a.Allowed[host] {
+		if !a.Store.ManualApproval() {
+			return federation.RemoteActor{}, nil, "", store.ErrForbidden
+		}
+		if act.Type == "Follow" {
+			target, e := act.FollowTarget()
+			if e != nil || (target != a.actor() && target != federation.Public) || parts[0] != act.Actor {
+				return federation.RemoteActor{}, nil, "", store.ErrForbidden
+			}
+			if !a.acquireApplication() {
+				return federation.RemoteActor{}, nil, "", errTransportBusy
+			}
+			defer a.releaseApplication()
+		} else {
+			ok, e := a.Store.ManualSender(ctx, host, parts[0], act.Type)
+			if e != nil {
+				return federation.RemoteActor{}, nil, "", errTransportUnavailable
+			}
+			if !ok {
+				return federation.RemoteActor{}, nil, "", store.ErrForbidden
+			}
+		}
+	}
+
 	if allowed, e := a.Store.CommunicationAllowed(ctx, host); e != nil {
 		return federation.RemoteActor{}, nil, "", errTransportUnavailable
 	} else if !allowed {
@@ -97,7 +121,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		http.Error(w, "source communication blocked", 403)
 		return
 	}
-	remote, _, host, err := a.authenticateTransport(ctx, r, body, localHost)
+	remote, _, host, err := a.authenticateTransport(ctx, r, body, localHost, act)
 	if err != nil {
 		code := 401
 		if errors.Is(err, store.ErrForbidden) {
@@ -180,6 +204,9 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		case errors.Is(err, federation.ErrFetchLimited):
 			w.Header().Set("Retry-After", "5")
 			http.Error(w, "outbound fetch busy", 429)
+		case errors.Is(err, store.ErrApplicationLimit):
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "membership application limit reached", 429)
 		case errors.Is(err, store.ErrForbidden):
 			http.Error(w, "activity not authorized or public", 403)
 		case errors.Is(err, store.ErrConflict):
@@ -199,6 +226,25 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 var errInvalidActivity = errors.New("invalid activity")
 var errTransportUnavailable = errors.New("transport actor unavailable")
 var errTransportBusy = errors.New("transport key retrieval busy")
+
+// Reserve fetch capacity for established members. Unauthenticated applicants
+// share a fixed budget without allocating per-host state.
+func (a *App) acquireApplication() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if now.Sub(a.applicationWindow) >= 10*time.Second {
+		a.applicationWindow = now
+		a.applicationCount = 0
+	}
+	if a.applicationCount >= 4 || a.applicationFetches >= 2 {
+		return false
+	}
+	a.applicationCount++
+	a.applicationFetches++
+	return true
+}
+func (a *App) releaseApplication() { a.mu.Lock(); a.applicationFetches--; a.mu.Unlock() }
 
 func (a *App) acquireKeyFetch(host string) bool {
 	a.mu.Lock()

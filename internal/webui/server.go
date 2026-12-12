@@ -35,6 +35,7 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
+	ManualApproval bool
 	Mutual         map[string]store.MutualState
 	MutualForm     mutualForm
 	LedgerObserved time.Time
@@ -261,6 +262,7 @@ func (v *server) snapshot(ctx context.Context) (PublicData, error) {
 	return data, nil
 }
 func (v *server) render(w http.ResponseWriter, status int, p page) {
+	p.ManualApproval = v.s != nil && v.s.ManualApproval()
 	if p.Login || p.Admin {
 		// no-referrer can turn the Origin of a same-origin form POST into null.
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -469,7 +471,15 @@ func (v *server) validateAction(r *http.Request) (string, string, error) {
 	switch op {
 	case "approve", "reject", "suspend", "unblock", "listing-show", "listing-hide", "mutual-approve", "mutual-reject", "mutual-end", "mutual-abandon":
 		host := federation.Host(arg)
-		if host == "" || (!v.allowed[host] && op != "suspend" && op != "listing-hide") {
+		permitted := v.allowed[host]
+		if !permitted && v.s != nil && !strings.HasPrefix(op, "mutual-") {
+			var err error
+			permitted, err = v.s.HostPermitted(r.Context(), v.allowed, host)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		if host == "" || (!permitted && op != "suspend" && op != "listing-hide") {
 			return "", "", fmt.Errorf("not invited")
 		}
 	case "retry", "mutual-retry":

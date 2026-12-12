@@ -43,6 +43,7 @@ type Config struct {
 	RedisPrefix            string                 `json:"redis_prefix"`
 	Workers                int                    `json:"workers"`
 	BatchSize              int                    `json:"batch_size"`
+	ParticipationPolicy    string                 `json:"participation_policy"`
 	AllowedHosts           []string               `json:"allowed_hosts"`
 	MutualPeers            []config.MutualPeer    `json:"mutual_peers"`
 	AutoApprove            bool                   `json:"auto_approve"`
@@ -52,8 +53,10 @@ type Config struct {
 	OriginalRetentionHours int                    `json:"original_retention_hours"`
 }
 
+func (c Config) manualApproval() bool { return c.ParticipationPolicy == "manual_approval" }
+
 func load(path string) (Config, error) {
-	c := Config{Listen: "127.0.0.1:8080", DataDir: "./data", RedisAddr: "127.0.0.1:6379", RedisPrefix: "fedispan", Workers: 16, BatchSize: 64, TerminalRetentionDays: 30, ReceiptRetentionDays: 90, OriginalRetentionHours: 24}
+	c := Config{ParticipationPolicy: "invite_only", Listen: "127.0.0.1:8080", DataDir: "./data", RedisAddr: "127.0.0.1:6379", RedisPrefix: "fedispan", Workers: 16, BatchSize: 64, TerminalRetentionDays: 30, ReceiptRetentionDays: 90, OriginalRetentionHours: 24}
 	f, e := os.Open(path)
 	if e != nil {
 		return c, e
@@ -97,6 +100,9 @@ func load(path string) (Config, error) {
 	}
 	if c.OriginalRetentionHours < 1 || c.OriginalRetentionHours > 168 {
 		return c, fmt.Errorf("invalid original_retention_hours")
+	}
+	if c.ParticipationPolicy != "invite_only" && !c.manualApproval() {
+		return c, fmt.Errorf("participation_policy must be invite_only or manual_approval")
 	}
 	if c.AutoApprove {
 		return c, fmt.Errorf("administrator approval is required; auto_approve must be false")
@@ -237,6 +243,9 @@ func run() error {
 		if check && len(args) != 1 {
 			return fmt.Errorf("check-invitations takes no arguments")
 		}
+		if !check && !resume && c.manualApproval() {
+			return fmt.Errorf("new invitation exclusions require invite_only; use suspend to block a participant")
+		}
 		if !check && !resume {
 			force, e = parseReverseAbandonment(args[1:])
 			if e != nil {
@@ -312,6 +321,9 @@ func run() error {
 		return e
 	}
 	defer s.Close()
+	if c.manualApproval() {
+		s.EnableManualApproval()
+	}
 	s.ConfigureStorage(store.StorageLimits{MinFreeBytes: uint64(c.DiskMinFreeMB) << 20, WarnFreeBytes: uint64(c.DiskWarnFreeMB) << 20, MaxDatabaseBytes: uint64(c.DatabaseMaxMB) << 20})
 	if e := bindKey(ctx, s, keyPath); e != nil {
 		return e
@@ -371,11 +383,9 @@ func run() error {
 		}
 		switch args[0] {
 		case "approve":
-			allowed := false
-			for _, h := range c.AllowedHosts {
-				if h == federation.Host(args[1]) {
-					allowed = true
-				}
+			allowed, err := s.HostPermitted(ctx, invitedHosts(c), federation.Host(args[1]))
+			if err != nil {
+				return err
 			}
 			if !allowed {
 				return fmt.Errorf("host not invited")

@@ -9,6 +9,23 @@ import (
 // stores neither proxy configuration nor a second queue. Call only while the
 // shared proxy breaker is holding delivery work.
 func (s *Store) CountEligibleOutstanding(ctx context.Context, allowed []string) (int, error) {
+	if s.manualApproval {
+		rows, err := s.db.QueryContext(ctx, "SELECT host FROM members WHERE mode='one_way'")
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var host string
+			if err := rows.Scan(&host); err != nil {
+				return 0, err
+			}
+			allowed = append(allowed, host)
+		}
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+	}
 	encoded, err := json.Marshal(allowed)
 	if err != nil {
 		return 0, err

@@ -25,7 +25,7 @@ func inspectInvitations(ctx context.Context, c Config, dbPath, keyPath string) (
 		return store.InvitationReport{}, fmt.Errorf("invitation check unavailable: actor key unreadable")
 	}
 	sum := sha256.Sum256([]byte(federation.PublicPEM(key)))
-	return store.AuditInvitations(ctx, dbPath, c.BaseURL, hex.EncodeToString(sum[:]), invitedHosts(c))
+	return store.AuditInvitationsWithPolicy(ctx, dbPath, c.BaseURL, hex.EncodeToString(sum[:]), invitedHosts(c), c.manualApproval())
 }
 
 func validateExclusionArgs(hosts []string) error {

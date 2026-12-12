@@ -25,28 +25,31 @@ import (
 )
 
 type App struct {
-	Store             *store.Store
-	Base              string
-	Key               *rsa.PrivateKey
-	Allowed           map[string]bool
-	MutualPeers       []config.MutualPeer
-	AutoApprove       bool
-	HTTP              *http.Client
-	DeliveryHTTP      *http.Client
-	Outbound          *federation.OutboundClients
-	incoming          chan struct{}
-	incomingHosts     map[string]int
-	incomingActors    map[string]int
-	keyFetchHosts     map[string]int
-	mu                sync.Mutex
-	busy              map[string]int
-	circuits          map[string]*circuit
-	circuitSequence   uint64
-	ambiguousProxy    map[string]*ambiguousProxyCircuit
-	ambiguousSequence uint64
-	SignatureFormat   string
-	OriginalRetention time.Duration
-	lineages          map[string]bool
+	Store              *store.Store
+	Base               string
+	Key                *rsa.PrivateKey
+	Allowed            map[string]bool
+	MutualPeers        []config.MutualPeer
+	AutoApprove        bool
+	HTTP               *http.Client
+	DeliveryHTTP       *http.Client
+	Outbound           *federation.OutboundClients
+	incoming           chan struct{}
+	incomingHosts      map[string]int
+	incomingActors     map[string]int
+	applicationFetches int
+	applicationWindow  time.Time
+	applicationCount   int
+	keyFetchHosts      map[string]int
+	mu                 sync.Mutex
+	busy               map[string]int
+	circuits           map[string]*circuit
+	circuitSequence    uint64
+	ambiguousProxy     map[string]*ambiguousProxyCircuit
+	ambiguousSequence  uint64
+	SignatureFormat    string
+	OriginalRetention  time.Duration
+	lineages           map[string]bool
 }
 
 func New(s *store.Store, base string, key *rsa.PrivateKey, allowed map[string]bool, auto bool) *App {
@@ -232,10 +235,20 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 		return terminal("dead", "original expired or unavailable")
 	}
 	host := federation.Host(d.Inbox)
-	if host == "" || !a.Allowed[host] {
+	permitted, e := a.Store.HostPermitted(ctx, a.Allowed, host)
+	if e != nil {
+		return retry(e)
+	}
+	if !permitted {
 		return terminal("cancelled", "destination not invited")
 	}
-	if d.SourceActor != "" && !a.Allowed[federation.Host(d.SourceActor)] {
+	if d.SourceActor != "" {
+		permitted, e = a.Store.HostPermitted(ctx, a.Allowed, federation.Host(d.SourceActor))
+		if e != nil {
+			return retry(e)
+		}
+	}
+	if !permitted {
 		return terminal("cancelled", "source not invited")
 	}
 	ok, e := a.Store.Eligible(ctx, d)

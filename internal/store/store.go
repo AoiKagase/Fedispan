@@ -34,6 +34,7 @@ func (e RetryRefusal) Unwrap() error { return ErrConflict }
 const MaxOutstanding = 100000
 
 type Store struct {
+	manualApproval        bool
 	txOnce                sync.Once
 	txGate                chan struct{}
 	capacitySampled       bool // accessed only while the transaction gate is held
@@ -292,6 +293,16 @@ func (s *Store) subscribe(ctx context.Context, m Member, auto bool, mode string)
 		}
 		if e == nil && (old.Actor != m.Actor || old.State == "approved" || old.State == "pending") {
 			return ErrConflict
+		}
+		if s.manualApproval {
+			var pending, active int
+			if e = t.QueryRowContext(ctx, "SELECT count(*) FILTER (WHERE state='pending'),count(*) FROM members WHERE state IN ('pending','approved')").Scan(&pending, &active); e != nil {
+				return e
+			}
+			if pending >= 25 || active >= 100 {
+				return ErrApplicationLimit
+			}
+			auto = false
 		}
 		if _, e = t.ExecContext(ctx, "INSERT INTO members(actor,host,inbox,follow_id,target,state,mode) VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(actor) DO UPDATE SET mode=excluded.mode,inbox=excluded.inbox,follow_id=excluded.follow_id,target=excluded.target,accept_delivery_id='',state='pending'", m.Actor, m.Host, m.Inbox, m.FollowID, m.Target, mode); e != nil {
 			return e
@@ -738,7 +749,11 @@ func (s *Store) Announcement(ctx context.Context, id string, allowed ...map[stri
 		// Invitation is a policy on the participating source. A third-party
 		// object author is not required to join the relay; its block/opt-out
 		// policy is still checked independently below and in messagePolicySQL.
-		if !allowed[0][federation.Host(source)] {
+		ok, err := s.HostPermitted(ctx, allowed[0], federation.Host(source))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			return nil, sql.ErrNoRows
 		}
 	}

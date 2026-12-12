@@ -33,7 +33,7 @@ func publicHostPolicy(allowed []map[string]bool) any {
 
 func (s *Store) PublicMembers(ctx context.Context, allowed ...map[string]bool) ([]PublicMember, error) {
 	policy := publicHostPolicy(allowed)
-	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND m.mode<>'mutual_account' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))) ORDER BY m.host`, policy, policy)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND m.mode<>'mutual_account' AND p.consented=1 AND ((? AND m.mode='one_way') OR ? IS NULL OR m.host IN (SELECT value FROM json_each(?))) ORDER BY m.host`, s.manualApproval, policy, policy)
 	if err != nil {
 		return nil, err
 	}

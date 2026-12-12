@@ -6,7 +6,7 @@
 
 **Bridging the Fediverse.**
 
-FediSpan は Go 製の招待制 ActivityPub リレーです。許可したサーバー間で公開投稿を中継します。配送状況は SQLite に記録し、Redis と mkq で配送を処理します。
+FediSpan は Go 製の手動承認制 ActivityPub リレーです。許可したサーバー間で公開投稿を中継します。配送状況は SQLite に記録し、Redis と mkq で配送を処理します。
 
 **開発中・一般運用は未承認です。** ソースは公開済みです。案内公開後、合意した協力先ごとに[ActivityPubの接続・配送・取消](docs/OPERATIONS.md#限定接続試験)を確認します。性能試験は継続課題です。
 
@@ -53,6 +53,8 @@ cp config.example.json config.json
 ## 参加と配送
 
 参加先に案内するハンドルは `handler@<PUBLIC_HOST>` です。接続方式は[7実装の比較](docs/ACTIVITYPUB-COMPATIBILITY.md)と[相互購読の設定](docs/MUTUAL-FOLLOW.md)で確認してください。Mitra を含む実サーバーとの互換性は未確認です。
+
+既定の `participation_policy` は `invite_only` です。事前登録なしで参加申請を受け、管理画面で個別に承認・却下するには [手動承認の設定](docs/OPERATIONS.md#事前招待なしで参加申請を受ける) に従って `manual_approval` に切り替えます。どちらも自動承認はできません。
 
 - **片方向**　管理者の承認後、登録 Inbox への Accept の HTTP 成功を記録してから、新着投稿を配送します。
 - **相互購読**　`mutual_peers` で指定した相手には、逆 Follow に対する署名付き Accept も必要です。

@@ -15,7 +15,11 @@ func (a *App) RefreshMetadata(ctx context.Context) error {
 		return err
 	}
 	for _, m := range members {
-		if !a.Allowed[m.Host] {
+		permitted, err := a.Store.HostPermitted(ctx, a.Allowed, m.Host)
+		if err != nil {
+			return err
+		}
+		if !permitted {
 			continue
 		}
 		request, cancel := context.WithTimeout(ctx, 25*time.Second)

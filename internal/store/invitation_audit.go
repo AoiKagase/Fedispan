@@ -68,11 +68,14 @@ func (r InvitationReport) Gate() error {
 
 // Read both sets from one snapshot, including pending work after a config rollback.
 func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (InvitationReport, error) {
+	return invitationReportWithPolicy(ctx, t, allowed, false)
+}
+func invitationReportWithPolicy(ctx context.Context, t *sql.Tx, allowed map[string]bool, manual bool) (InvitationReport, error) {
 	r := InvitationReport{Excluded: []InvitationTarget{}, Result: "ready"}
 	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id WHERE c.completed=0 AND e.reason='allowed_hosts_removed'").Scan(&r.Pending); err != nil {
 		return r, err
 	}
-	rows, err := t.QueryContext(ctx, `SELECT m.host,m.state,m.actor,m.follow_id,coalesce(x.phase,''),coalesce(x.id,''),coalesce(x.undo_delivery_id,''),coalesce(d.state,'unknown'),d.generation
+	rows, err := t.QueryContext(ctx, `SELECT m.mode,m.host,m.state,m.actor,m.follow_id,coalesce(x.phase,''),coalesce(x.id,''),coalesce(x.undo_delivery_id,''),coalesce(d.state,'unknown'),d.generation
  FROM members m LEFT JOIN reverse_follows x ON x.follow_id=m.follow_id
  LEFT JOIN deliveries d ON d.id=x.undo_delivery_id AND x.phase='closing'
  WHERE m.state IN ('approved','pending') OR x.phase='closing' ORDER BY m.host`)
@@ -82,10 +85,11 @@ func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (
 	defer rows.Close()
 	for rows.Next() {
 		var m InvitationTarget
-		if err := rows.Scan(&m.Host, &m.State, &m.actor, &m.follow, &m.phase, &m.reverse, &m.undo, &m.undoState, &m.generation); err != nil {
+		var mode string
+		if err := rows.Scan(&mode, &m.Host, &m.State, &m.actor, &m.follow, &m.phase, &m.reverse, &m.undo, &m.undoState, &m.generation); err != nil {
 			return r, err
 		}
-		if !allowed[m.Host] {
+		if !allowed[m.Host] && !(manual && mode == "one_way" && m.phase != "closing") {
 			r.Excluded = append(r.Excluded, m)
 		}
 	}
@@ -101,6 +105,9 @@ func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (
 // AuditInvitations requires the offline data lock. Avoid creating an empty
 // WAL on a clean shutdown. Never ignore existing WAL or recovery data.
 func AuditInvitations(ctx context.Context, path, base, fingerprint string, allowed map[string]bool) (InvitationReport, error) {
+	return AuditInvitationsWithPolicy(ctx, path, base, fingerprint, allowed, false)
+}
+func AuditInvitationsWithPolicy(ctx context.Context, path, base, fingerprint string, allowed map[string]bool, manual bool) (InvitationReport, error) {
 	var empty InvitationReport
 	unavailable := fmt.Errorf("invitation check unavailable")
 	immutable := true
@@ -124,7 +131,7 @@ func AuditInvitations(ctx context.Context, path, base, fingerprint string, allow
 	if err := verifyAuditIdentity(ctx, t, base, fingerprint); err != nil {
 		return empty, err
 	}
-	report, err := invitationReport(ctx, t, allowed)
+	report, err := invitationReportWithPolicy(ctx, t, allowed, manual)
 	if err != nil {
 		return empty, unavailable
 	}

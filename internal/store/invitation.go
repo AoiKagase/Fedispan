@@ -14,7 +14,7 @@ func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) e
 		return fmt.Errorf("invitation check unavailable")
 	}
 	defer t.Rollback()
-	r, err := invitationReport(ctx, t, allowed)
+	r, err := invitationReportWithPolicy(ctx, t, allowed, s.manualApproval)
 	if err != nil {
 		return fmt.Errorf("invitation check unavailable")
 	}
