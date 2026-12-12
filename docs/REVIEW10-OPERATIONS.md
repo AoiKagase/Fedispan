@@ -130,6 +130,8 @@ FreeBSDでは`service fedispan stop`を使う。例のdaemonは`-p`が子プロ�
 
 ## 相互購読先を招待から外す場合（第16次追加修正1）
 
+**注意**　`mutual end` を経ずに招待除外を確定すると、逆Undoは送られず、相手側にFollowが残る可能性があります。
+
 1. 通常は設定変更前に `mutual end` で解除を開始する。停止中の `mutual status` で状態を確認する。closing なら元の allowed_hosts と mutual_peers のままサービスを動かし、逆Undoを送る。2xxまたは対象配送の410で closed となる。相手側の反映は別途確認する。
 2. 既に設定を外している場合は停止して `check-invitations` を実行する。招待外の closing が1件でもあれば起動と通常除外の全件を拒否する。未完了の除外指示は先に `exclude-uninvited --resume` で再開する。安全に戻せる場合は元の招待と相互設定を復元する。
 3. dead なら、元の設定で停止中に `mutual retry DELIVERY_ID GENERATION FOLLOW_ID REVERSE_ID` を実行し、再起動する。相手側で解除済みと確認できた場合だけ、停止中に `mutual abandon ACTOR INBOX TARGET MODE FOLLOW_ID REVERSE_ID UNDO_GENERATION` を使える。

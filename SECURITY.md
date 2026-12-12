@@ -27,10 +27,13 @@ have bounded admission; known public-history retractions retain priority.
 Pre-authentication key-fetch fairness and independent signature fixtures remain
 release gates; authenticated-source limits alone do not solve that load stage.
 
-The project owner must configure and publish a private security-reporting
-channel before release. A reporting address and response commitment have not
-been selected in this repository. Do not post credentials, private keys, private
-activities or sensitive instance details in a public issue.
+## Reporting a vulnerability
+
+Open this repository’s **Security** tab and select **Report a vulnerability**
+to submit a private report through GitHub Private Vulnerability Reporting (PVR).
+Do not report vulnerabilities in public issues. Omit credentials, private keys,
+private activities and sensitive instance details from your report.
+We have no fixed timeframe for an initial response.
 
 Do not relax HTTPS, signature/Digest, key ownership, SSRF, JSON-LD resource bounds,
 enrollment generations, durable version/tombstone barriers or administrator
@@ -38,4 +41,4 @@ authentication to work around compatibility failures.
 
 ## Review 7 boundary
 
-SQLite v17 keeps notification results and permanent deletion barriers independently of disposable payloads. Cleanup scheduling and monitoring caches never authorize federation delivery. Ambiguous tunnel failures retain fail-closed behavior and cannot trigger Inbox Gone membership removal. The MIT product license does not settle the official vulnerability reporting contact, signing key, upstream distribution obligations or formal publication approval. Those owner decisions remain open.
+SQLite v17 keeps notification results and permanent deletion barriers independently of disposable payloads. Cleanup scheduling and monitoring caches never authorize federation delivery. Ambiguous tunnel failures retain fail-closed behavior and cannot trigger Inbox Gone membership removal. The MIT product license does not settle the signing key, upstream distribution obligations or formal publication approval. Those owner decisions remain open.
