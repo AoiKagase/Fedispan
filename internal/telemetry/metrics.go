@@ -50,6 +50,9 @@ var DeliveryDuration Histogram
 var EnqueueErrors atomic.Uint64
 
 func Write(w io.Writer) {
+	fmt.Fprintf(w, "# TYPE fedispan_fetch_requests_total counter\nfedispan_fetch_requests_total %d\n", FetchRequests.Load())
+	fmt.Fprintf(w, "# TYPE fedispan_fetch_limited_total counter\nfedispan_fetch_limited_total %d\n", FetchLimited.Load())
+	fmt.Fprintf(w, "# TYPE fedispan_fetch_failures_total counter\nfedispan_fetch_failures_total %d\n", FetchFailures.Load())
 	writeMaintenance(w)
 	EnqueueDuration.Write(w, "fedispan_enqueue_batch_seconds")
 	EnqueueBatches.Write(w)

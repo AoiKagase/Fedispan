@@ -422,6 +422,9 @@ func (v OriginalVerifier) originalKey(ctx context.Context, actor, keyID string, 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrFetchLimited) {
+			return nil, ErrFetchLimited
+		}
 		return nil, ErrOriginalUnavailable
 	}
 	defer resp.Body.Close()

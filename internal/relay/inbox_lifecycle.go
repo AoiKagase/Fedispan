@@ -58,6 +58,9 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	defer cancel()
 	remote, key, err := federation.FetchActorWithFormat(fetchCtx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
 	if err != nil {
+		if errors.Is(err, federation.ErrFetchLimited) {
+			return remote, nil, "", federation.ErrFetchLimited
+		}
 		return remote, nil, "", errTransportUnavailable
 	}
 	if err = federation.Verify(r, body, keyID, key, time.Now()); err != nil {
@@ -104,7 +107,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 			code = 503
 			w.Header().Set("Retry-After", "5")
 		}
-		if errors.Is(err, errTransportBusy) {
+		if errors.Is(err, errTransportBusy) || errors.Is(err, federation.ErrFetchLimited) {
 			code = 429
 			w.Header().Set("Retry-After", "5")
 		}
@@ -119,8 +122,29 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		return
 	}
 	defer a.releaseIncoming(host, remote.ID)
+	ordinary := act.Type == "Create" || act.Type == "Announce"
+	if act.Type == "Update" {
+		_, public, parseErr := act.ChangedNote()
+		ordinary = parseErr == nil && public
+	}
+	if ordinary {
+		approved, err := a.Store.ApprovedHost(ctx, host)
+		if err != nil {
+			http.Error(w, "authorization unavailable", 503)
+			return
+		}
+		if !approved {
+			http.Error(w, "source not approved", 403)
+			return
+		}
+	}
 	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: a.keyID(), Key: a.Key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
 	if err != nil {
+		if errors.Is(err, federation.ErrFetchLimited) {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "outbound fetch busy", 429)
+			return
+		}
 		if errors.Is(err, federation.ErrOriginalRDFLimit) {
 			telemetry.NormalizationLimited.Add(1)
 		}
@@ -153,6 +177,9 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, federation.ErrFetchLimited):
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "outbound fetch busy", 429)
 		case errors.Is(err, store.ErrForbidden):
 			http.Error(w, "activity not authorized or public", 403)
 		case errors.Is(err, store.ErrConflict):
@@ -262,6 +289,9 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		}
 		n, err = federation.FetchPublicNote(ctx, a.HTTP, id, a.keyID(), a.Key, a.SignatureFormat)
 		if err != nil {
+			if errors.Is(err, federation.ErrFetchLimited) {
+				return err
+			}
 			if errors.Is(err, federation.ErrFetchTemporary) {
 				telemetry.FetchTemporary.Add(1)
 				return err
@@ -346,6 +376,9 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		if known == "" || c.AtomURI != "" {
 			canonical, err := federation.FetchPublicNote(ctx, a.HTTP, c.Object, a.keyID(), a.Key, a.SignatureFormat)
 			if err != nil {
+				if errors.Is(err, federation.ErrFetchLimited) {
+					return err
+				}
 				if errors.Is(err, federation.ErrFetchTemporary) {
 					return err
 				}

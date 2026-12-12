@@ -347,7 +347,7 @@ func serve(c Config, s *store.Store, keyPath string) error {
 		return e
 	}
 	defer outbound.CloseIdleConnections()
-	a.HTTP = outbound.Fetch
+	a.HTTP = federation.WithFetchLimits(outbound.Fetch)
 	a.DeliveryHTTP = outbound.Delivery
 	a.Outbound = outbound
 	a.SignatureFormat = c.SignatureFormat

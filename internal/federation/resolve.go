@@ -22,6 +22,9 @@ var (
 )
 
 func fetchTransportError(err error) error {
+	if errors.Is(err, ErrFetchLimited) {
+		return ErrFetchLimited
+	}
 	if errors.Is(err, ErrUnsafeDestination) {
 		return ErrFetchPermanent
 	}
