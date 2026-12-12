@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Store) MetadataCandidates(ctx context.Context, at time.Time, limit int) ([]Member, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT m.actor,m.host,m.inbox,m.follow_id,m.target,m.state FROM members m LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND (n.updated IS NULL OR n.updated<?) ORDER BY coalesce(n.updated,0),m.actor LIMIT ?`, at.Add(-24*time.Hour).Unix(), limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.actor,m.host,m.inbox,m.follow_id,m.target,m.state FROM members m LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND m.mode<>'mutual_account' AND (n.updated IS NULL OR n.updated<?) ORDER BY coalesce(n.updated,0),m.actor LIMIT ?`, at.Add(-24*time.Hour).Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +29,7 @@ func (s *Store) MetadataCandidates(ctx context.Context, at time.Time, limit int)
 func (s *Store) SaveMetadata(ctx context.Context, m Member, data federation.ServerMetadata) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
 		var eligible int
-		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=? AND follow_id=? AND state='approved'", m.Actor, m.FollowID).Scan(&eligible); err != nil {
+		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE actor=? AND follow_id=? AND state='approved' AND mode<>'mutual_account'", m.Actor, m.FollowID).Scan(&eligible); err != nil {
 			return err
 		}
 		if eligible != 1 {
@@ -50,6 +50,6 @@ func (s *Store) SaveMetadata(ctx context.Context, m Member, data federation.Serv
 func (s *Store) PublicIcon(ctx context.Context, hash string, allowed ...map[string]bool) ([]byte, error) {
 	var body []byte
 	policy := publicHostPolicy(allowed)
-	err := s.db.QueryRowContext(ctx, `SELECT i.body FROM icons i WHERE i.hash=? AND EXISTS(SELECT 1 FROM server_metadata n JOIN members m ON m.actor=n.actor AND m.follow_id=n.follow_id JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id WHERE n.icon_hash=i.hash AND m.state='approved' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))))`, hash, policy, policy).Scan(&body)
+	err := s.db.QueryRowContext(ctx, `SELECT i.body FROM icons i WHERE i.hash=? AND EXISTS(SELECT 1 FROM server_metadata n JOIN members m ON m.actor=n.actor AND m.follow_id=n.follow_id JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id WHERE n.icon_hash=i.hash AND m.state='approved' AND m.mode<>'mutual_account' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))))`, hash, policy, policy).Scan(&body)
 	return body, err
 }

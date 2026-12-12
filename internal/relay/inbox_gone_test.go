@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/store"
 )
 
 // Removing the worker's Gone transition must leave this test red, even though
 // generic permanent HTTP failure still records a dead delivery.
 func TestInboxGoneWorker(t *testing.T) {
-	for _, code := range []int{202, 400, 401, 403, 404, 408, 410, 429, 500, 503, 0} {
+	for _, code := range []int{200, 201, 202, 204, 301, 302, 307, 308, 400, 401, 403, 404, 408, 409, 410, 413, 415, 422, 429, 500, 502, 503, 504, 0} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			a, _ := lifecycleApp(t)
 			ctx := context.Background()
@@ -36,16 +37,26 @@ func TestInboxGoneWorker(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			a.HTTP = federation.NewHTTPClient()
+			calls := 0
 			a.HTTP.Transport = inboxTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
 				if r.Method != "POST" || r.URL.String() != "https://destination.example/inbox" {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 				}
 				if code == 0 {
 					return nil, context.DeadlineExceeded
 				}
-				return &http.Response{StatusCode: code, Header: http.Header{"Retry-After": []string{"60"}}, Body: io.NopCloser(strings.NewReader(`{"actor":"https://source.example/actor"}`))}, nil
+				headers := http.Header{"Retry-After": []string{"60"}}
+				if code >= 300 && code < 400 {
+					headers.Set("Location", "https://other.example/inbox")
+				}
+				return &http.Response{StatusCode: code, Header: headers, Body: io.NopCloser(strings.NewReader(`{"actor":"https://source.example/actor"}`))}, nil
 			})
 			out := a.Deliver(ctx, jobs[0])
+			if calls != 1 {
+				t.Fatal("unexpected HTTP requests", calls)
+			}
 			ms, err := a.Store.Members(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -64,7 +75,7 @@ func TestInboxGoneWorker(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := "dead"
-			if code == 202 {
+			if code >= 200 && code < 300 {
 				want = "sent"
 			}
 			if code == 0 || code == 408 || code == 429 || code >= 500 {

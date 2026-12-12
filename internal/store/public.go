@@ -33,7 +33,7 @@ func publicHostPolicy(allowed []map[string]bool) any {
 
 func (s *Store) PublicMembers(ctx context.Context, allowed ...map[string]bool) ([]PublicMember, error) {
 	policy := publicHostPolicy(allowed)
-	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))) ORDER BY m.host`, policy, policy)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND m.mode<>'mutual_account' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))) ORDER BY m.host`, policy, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (s *Store) PublicMembers(ctx context.Context, allowed ...map[string]bool) (
 // An administrator must obtain consent before setting this flag. Follow alone
 // never implies consent. A new Follow generation requires renewed consent.
 func (s *Store) SetPublicListing(ctx context.Context, actor string, consented bool) error {
-	r, err := s.db.ExecContext(ctx, `INSERT INTO public_listing(actor,follow_id,consented) SELECT actor,follow_id,? FROM members WHERE actor=? AND state='approved' ON CONFLICT(actor) DO UPDATE SET follow_id=excluded.follow_id,consented=excluded.consented`, consented, actor)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO public_listing(actor,follow_id,consented) SELECT actor,follow_id,? FROM members WHERE actor=? AND state='approved' AND mode<>'mutual_account' ON CONFLICT(actor) DO UPDATE SET follow_id=excluded.follow_id,consented=excluded.consented`, consented, actor)
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func (s *Store) SampleQueue(ctx context.Context, at time.Time) error {
 }
 func (s *Store) OldestOutstanding(ctx context.Context) (int64, error) {
 	var age int64
-	err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(?-created),0) FROM deliveries WHERE state IN ('pending','queued')", now()).Scan(&age)
+	err := s.db.QueryRowContext(ctx, "SELECT coalesce(max(?-created),0) FROM deliveries WHERE state IN ('pending','queued') AND NOT EXISTS(SELECT 1 FROM reverse_follows x WHERE x.undo_delivery_id=deliveries.id AND x.phase<>'closing')", now()).Scan(&age)
 	return max(age, 0), err
 }
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
@@ -156,6 +156,9 @@ func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receiptDays, limit int) error {
 	if terminalDays < 7 || receiptDays < terminalDays || limit < 1 || limit > 1000 {
 		return fmt.Errorf("invalid retention limits")
+	}
+	if err := s.expireMutual(ctx, at.Unix()); err != nil {
+		return err
 	}
 	if err := s.CleanupOriginals(ctx, at); err != nil {
 		return err
@@ -187,7 +190,7 @@ func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receipt
 	if _, err := s.db.ExecContext(ctx, "DELETE FROM icons WHERE hash IN (SELECT hash FROM icons i WHERE NOT EXISTS(SELECT 1 FROM server_metadata n WHERE n.icon_hash=i.hash) LIMIT ?)", limit); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM deliveries WHERE id IN (SELECT d.id FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE NOT EXISTS(SELECT 1 FROM membership_cancellations c WHERE c.completed=0) AND NOT EXISTS(SELECT 1 FROM actor_cancellations c WHERE c.completed=0) AND d.state IN ('sent','dead','cancelled') AND d.updated<? AND (m.object_ref='' OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='withdrawn') OR (m.kind='Delete' AND EXISTS(SELECT 1 FROM actor_deletions x JOIN activity_sources a ON a.actor=x.actor WHERE x.actor=m.object_ref AND a.id=m.source_activity AND a.kind='Delete' AND a.object_ref=x.actor))) ORDER BY d.updated LIMIT ?)`, at.Add(-time.Duration(terminalDays)*24*time.Hour).Unix(), limit)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM deliveries WHERE id IN (SELECT d.id FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE NOT EXISTS(SELECT 1 FROM reverse_follows x WHERE x.follow_id=d.recipient_follow AND x.phase<>'closed' AND d.id IN (x.follow_delivery_id,x.undo_delivery_id)) AND NOT (m.kind='Accept' AND EXISTS(SELECT 1 FROM members r WHERE r.actor=d.recipient AND r.state='approved' AND r.accept_delivery_id=d.id)) AND NOT EXISTS(SELECT 1 FROM membership_cancellations c WHERE c.completed=0) AND NOT EXISTS(SELECT 1 FROM actor_cancellations c WHERE c.completed=0) AND d.state IN ('sent','dead','cancelled') AND d.updated<? AND (m.object_ref='' OR EXISTS(SELECT 1 FROM objects o WHERE o.id=m.object_ref AND o.state='withdrawn') OR (m.kind='Delete' AND EXISTS(SELECT 1 FROM actor_deletions x JOIN activity_sources a ON a.actor=x.actor WHERE x.actor=m.object_ref AND a.id=m.source_activity AND a.kind='Delete' AND a.object_ref=x.actor))) ORDER BY d.updated LIMIT ?)`, at.Add(-time.Duration(terminalDays)*24*time.Hour).Unix(), limit)
 	if err != nil {
 		return err
 	}
@@ -195,7 +198,7 @@ func (s *Store) Cleanup(ctx context.Context, at time.Time, terminalDays, receipt
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, "DELETE FROM receipts WHERE id IN (SELECT id FROM receipts WHERE created<? ORDER BY created LIMIT ?)", at.Add(-time.Duration(receiptDays)*24*time.Hour).Unix(), limit)
+	_, err = s.db.ExecContext(ctx, "DELETE FROM receipts WHERE id IN (SELECT id FROM receipts WHERE created<? AND NOT EXISTS(SELECT 1 FROM reverse_responses rr WHERE rr.id=receipts.id) ORDER BY created LIMIT ?)", at.Add(-time.Duration(receiptDays)*24*time.Hour).Unix(), limit)
 	if err != nil {
 		return err
 	}

@@ -294,53 +294,6 @@ func TestQuestionCannotBecomeNote(t *testing.T) {
 	}
 }
 
-func TestQuestionV13MigrationPreservesExistingNoteDelivery(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	ctx := context.Background()
-	note := incoming("v13-note", "Create")
-	if err := s.Ingest(ctx, note); err != nil {
-		t.Fatal(err)
-	}
-	jobs, err := s.Batch(ctx, "pending", now(), 20)
-	if err != nil || len(jobs) != 1 {
-		t.Fatal(len(jobs), err)
-	}
-	for _, query := range []string{
-		"DROP TABLE question_attempts", "DROP TABLE question_states", "DROP TABLE activity_digests",
-		"ALTER TABLE objects DROP COLUMN object_type", "ALTER TABLE messages DROP COLUMN question_revision",
-		"ALTER TABLE tentative_objects DROP COLUMN object_type", "ALTER TABLE tentative_objects DROP COLUMN question_evidence",
-		"PRAGMA user_version=13",
-	} {
-		if _, err := s.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(ctx, path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	var objectType string
-	if err := restored.db.QueryRow("SELECT object_type FROM objects WHERE id=?", note.Object).Scan(&objectType); err != nil || objectType != "Note" {
-		t.Fatal("legacy Note type was not preserved", objectType, err)
-	}
-	delivery, err := restored.Delivery(ctx, jobs[0])
-	if err != nil {
-		t.Fatal("existing delivery lost during v13 migration", err)
-	}
-	if ok, err := restored.Eligible(ctx, delivery); err != nil || !ok {
-		t.Fatal("migration suppressed verified legacy Note delivery", ok, err)
-	}
-	if ok, err := restored.BeginAttempt(ctx, jobs[0]); err != nil || !ok {
-		t.Fatal("migrated Note could not begin HTTP", ok, err)
-	}
-}
-
 func TestQuestionNewRevisionSurvivesExhaustedFailedOpportunities(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()

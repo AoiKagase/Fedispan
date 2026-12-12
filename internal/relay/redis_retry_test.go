@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,12 @@ import (
 )
 
 func TestRedisTerminalRetryGeneration(t *testing.T) {
+	testRedisTerminalRetry(t, true)
+}
+func TestRedisExhaustRetryGeneration(t *testing.T) {
+	testRedisTerminalRetry(t, false)
+}
+func testRedisTerminalRetry(t *testing.T, permanent bool) {
 	addr := os.Getenv("FEDISPAN_TEST_REDIS_ADDR")
 	if addr == "" {
 		t.Skip("set FEDISPAN_TEST_REDIS_ADDR for real Redis")
@@ -42,8 +49,13 @@ func TestRedisTerminalRetryGeneration(t *testing.T) {
 		t.Fatal("queued delivery missing", err)
 	}
 	old := jobs[0]
+	var attempts atomic.Int32
 	w, err := a.Start(1, func(ctx context.Context, j jobqueue.Job) jobqueue.Outcome {
 		if j.Generation == 0 {
+			attempts.Add(1)
+			if !permanent {
+				return jobqueue.Outcome{RetryAfter: 100 * time.Millisecond, Err: errors.New("temporary failure")}
+			}
 			return jobqueue.Outcome{Permanent: true, Err: errors.New("test terminal failure")}
 		}
 		return jobqueue.Outcome{Err: s.Finish(ctx, j, "sent", "")}
@@ -69,6 +81,13 @@ func TestRedisTerminalRetryGeneration(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
+	}
+	want := int32(12)
+	if permanent {
+		want = 1
+	}
+	if attempts.Load() != want {
+		t.Fatalf("attempts=%d want %d", attempts.Load(), want)
 	}
 	if err := reconcileBefore(ctx, s, a, 10, time.Now().Unix()); err != nil {
 		t.Fatal(err)

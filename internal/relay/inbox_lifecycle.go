@@ -76,7 +76,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		return
 	}
 	switch act.Type {
-	case "Follow", "Block", "Create", "Announce", "Update", "Delete", "Undo":
+	case "Follow", "Block", "Create", "Announce", "Update", "Delete", "Undo", "Accept", "Reject":
 	default:
 		http.Error(w, "activity unsupported", 422)
 		return
@@ -128,7 +128,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		ordinary = parseErr == nil && public
 	}
 	if ordinary {
-		approved, err := a.Store.ApprovedHost(ctx, host)
+		approved, err := a.Store.ApprovedSource(ctx, host, remote.ID, act.Actor)
 		if err != nil {
 			http.Error(w, "authorization unavailable", 503)
 			return
@@ -641,6 +641,15 @@ func safeAtomURI(s string) bool {
 
 func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
 	switch act.Type {
+	case "Accept", "Reject":
+		ref, err := act.ReverseReference(a.actor())
+		if err != nil {
+			return errInvalidActivity
+		}
+		if remote.ID != act.Actor {
+			return store.ErrForbidden
+		}
+		return a.Store.RespondMutual(ctx, act.ID, act.Actor, remote.Inbox, act.Type, ref)
 	case "Follow", "Block":
 		target, err := act.FollowTarget()
 		if err != nil {
@@ -655,14 +664,51 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		if target != a.actor() && target != federation.Public {
 			return errInvalidActivity
 		}
+		member := store.Member{Actor: act.Actor, Host: host, Inbox: remote.Inbox, FollowID: act.ID, Target: target}
+		for _, p := range a.MutualPeers {
+			if federation.Host(p.Actor) != host {
+				continue
+			}
+			server := p.Mode == "mutual_server" && (remote.Type == "Service" || remote.Type == "Application")
+			account := p.Mode == "mutual_account" && (remote.Type == "Person" || remote.Type == "Service")
+			if remote.ID != p.Actor || act.Actor != p.Actor || !server && !account ||
+				!(p.IncomingTarget == "actor" && target == a.actor() || server && p.IncomingTarget == "public" && target == federation.Public) {
+				return store.ErrForbidden
+			}
+			return a.Store.SubscribeMutual(ctx, member, p.Mode)
+		}
 		if remote.Type != "Service" && remote.Type != "Application" {
 			return errInvalidActivity
 		}
-		return a.Store.Subscribe(ctx, store.Member{Actor: act.Actor, Host: host, Inbox: remote.Inbox, FollowID: act.ID, Target: target}, a.AutoApprove)
+		return a.Store.Subscribe(ctx, member, a.AutoApprove)
 	case "Undo":
 		id, target, err := act.UndoReference()
 		if err != nil {
 			return errInvalidActivity
+		}
+		undoAccept := target != nil && target.Type == "Accept"
+		if target == nil {
+			undoAccept, err = a.Store.MutualAcceptKnown(ctx, id)
+			if err != nil {
+				return err
+			}
+		}
+		if undoAccept {
+			if remote.ID != act.Actor {
+				return store.ErrForbidden
+			}
+			if act.To != nil && !act.To.Has(a.actor()) {
+				return errInvalidActivity
+			}
+			var expected []string
+			if target != nil {
+				ref, err := target.ReverseReference(a.actor())
+				if err != nil {
+					return errInvalidActivity
+				}
+				expected = []string{ref}
+			}
+			return a.Store.RespondMutual(ctx, act.ID, act.Actor, remote.Inbox, "UndoAccept", id, expected...)
 		}
 		if target == nil {
 			kind, object, e := a.Store.ControlReference(ctx, id, act.Actor)

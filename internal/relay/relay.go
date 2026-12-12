@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"example.com/fedispan/internal/config"
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/jobqueue"
 	"example.com/fedispan/internal/store"
@@ -18,6 +19,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -27,6 +29,7 @@ type App struct {
 	Base              string
 	Key               *rsa.PrivateKey
 	Allowed           map[string]bool
+	MutualPeers       []config.MutualPeer
 	AutoApprove       bool
 	HTTP              *http.Client
 	DeliveryHTTP      *http.Client
@@ -62,15 +65,8 @@ func (a *App) Routes() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "FediSpan\nBridging the Fediverse.\nActor: %s\nInbox: %s/inbox\nInvitation only; no production guarantee.\n", a.actor(), a.Base)
 	})
-	m.HandleFunc("GET /actor", a.actorDoc)
+	a.registerDiscovery(m)
 	m.HandleFunc("POST /inbox", a.inbox)
-	m.HandleFunc("GET /.well-known/webfinger", a.webfinger)
-	m.HandleFunc("GET /.well-known/nodeinfo", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, "application/json", map[string]any{"links": []any{map[string]string{"rel": "http://nodeinfo.diaspora.software/ns/schema/2.1", "href": a.Base + "/nodeinfo/2.1"}}})
-	})
-	m.HandleFunc("GET /nodeinfo/2.1", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, "application/json", map[string]any{"version": "2.1", "software": map[string]string{"name": version.Name, "version": version.Version}, "protocols": []string{"activitypub"}, "services": map[string][]string{"inbound": {}, "outbound": {}}, "openRegistrations": false, "usage": map[string]any{"users": map[string]int{"total": 0}, "localPosts": 0}, "metadata": map[string]any{}})
-	})
 	for _, p := range []string{"/inbox", "/outbox", "/followers", "/following"} {
 		path := p
 		m.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +92,9 @@ func (a *App) Routes() http.Handler {
 		_, _ = w.Write(b)
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if _, e := a.Store.Stats(r.Context()); e != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if e := a.Store.Ping(ctx); e != nil {
 			http.Error(w, "database unavailable", 503)
 			return
 		}
@@ -241,6 +239,9 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 		return terminal("cancelled", "source not invited")
 	}
 	ok, e := a.Store.Eligible(ctx, d)
+	if errors.Is(e, store.ErrReverseBusy) {
+		return jobqueue.Outcome{Delay: time.Second}
+	}
 	if e != nil {
 		return retry(e)
 	}
@@ -287,6 +288,9 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 	}
 	defer a.releaseCircuitProbe(host, circuitLease)
 	allowed, e := a.Store.BeginAttempt(ctx, j)
+	if errors.Is(e, store.ErrReverseBusy) {
+		return jobqueue.Outcome{Delay: time.Second}
+	}
 	if e != nil {
 		if errors.Is(e, store.ErrDeliveryExpired) {
 			return terminal("dead", "delivery expired")
@@ -336,15 +340,61 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 	return terminal("dead", reason)
 }
 func retryAfter(s string, now time.Time) time.Duration {
-	var seconds int64
-	if n, e := fmt.Sscanf(s, "%d", &seconds); n == 1 && e == nil && seconds >= 0 {
-		if seconds > 28800 {
-			seconds = 28800
+	const limit = 8 * time.Hour
+	s = strings.Trim(s, " \t")
+	if s == "" {
+		return 0
+	}
+	// Accept only a complete delay-seconds value. Saturate while parsing
+	// so an oversized decimal cannot overflow or hide a malformed suffix.
+	var seconds time.Duration
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			if t, e := http.ParseTime(s); e == nil && t.After(now) {
+				return min(t.Sub(now), limit)
+			}
+			return 0
 		}
-		return max(time.Duration(seconds)*time.Second, time.Second)
+		seconds = min(seconds*10+time.Duration(s[i]-'0'), limit/time.Second)
 	}
-	if t, e := http.ParseTime(s); e == nil && t.After(now) {
-		return min(t.Sub(now), 8*time.Hour)
-	}
-	return 0
+	return max(seconds*time.Second, time.Second)
+}
+
+func (a *App) registerDiscovery(m *http.ServeMux) {
+	m.HandleFunc("GET /actor", a.actorDoc)
+	m.HandleFunc("GET /.well-known/webfinger", a.webfinger)
+	m.HandleFunc("GET /.well-known/nodeinfo", func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(w, 200, "application/json", map[string]any{"links": []any{map[string]string{"rel": "http://nodeinfo.diaspora.software/ns/schema/2.1", "href": a.Base + "/nodeinfo/2.1"}}})
+	})
+	m.HandleFunc("GET /nodeinfo/2.1", func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(w, 200, "application/json", map[string]any{"version": "2.1", "software": map[string]string{"name": version.Name, "version": version.Version}, "protocols": []string{"activitypub"}, "services": map[string][]string{"inbound": {}, "outbound": {}}, "openRegistrations": false, "usage": map[string]any{"users": map[string]int{"total": 0}, "localPosts": 0}, "metadata": map[string]any{}})
+	})
+}
+
+// DiscoveryOnly deliberately omits the general router and all background work.
+func DiscoveryOnly(base string, key *rsa.PrivateKey) http.Handler {
+	a := &App{Base: base, Key: key}
+	m := http.NewServeMux()
+	a.registerDiscovery(m)
+	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, "FediSpan — 連携試験準備中。参加受付前です。")
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if "https://"+r.Host != base {
+			http.Error(w, "invalid host", 400)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		switch r.URL.EscapedPath() {
+		case "/", "/actor", "/.well-known/webfinger", "/.well-known/nodeinfo", "/nodeinfo/2.1":
+			m.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
 }

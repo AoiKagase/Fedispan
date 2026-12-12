@@ -1,5 +1,7 @@
 # ActivityPub 上流調査と実機検証手順
 
+最新の調査は[第12次の7実装比較](REVIEW12-COMPATIBILITY.md)。Pleromaを公式Gitで確認し、Mitraを追加した。以下の六実装の記録は調査時点のもの。
+
 現行実装はSQLite v16。対応表は[LIFECYCLE](LIFECYCLE.md)、最新の記録済み上流取得は[第6次調査](REVIEW6-UPSTREAM.md)、未達の判定は[公開ゲート](RELEASE-GATES.md)を参照してください。以下の調査は日付・対象版に限る履歴です。六実装の実通信は未検証です。
 
 ## 第5次：Actor Deleteの対応範囲

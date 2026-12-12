@@ -369,6 +369,9 @@ func (p *proxyTransport) tunnel(ctx context.Context, network, target string) (re
 	}()
 	conn := raw
 	if err = stageDeadline(ctx, conn); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, &ProxyError{Category: "connection"}
 	}
 	if p.endpoint.Scheme == "https" {
@@ -382,6 +385,9 @@ func (p *proxyTransport) tunnel(ctx context.Context, network, target string) (re
 		conn = secure
 	}
 	if err = stageDeadline(ctx, conn); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, &ProxyError{Category: "connection"}
 	}
 	if p.endpoint.Scheme == "socks5" {

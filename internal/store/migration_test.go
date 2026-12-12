@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -49,30 +52,54 @@ func TestConnectionPragmasSurviveReopen(t *testing.T) {
 		}
 	}
 }
+func TestRejectOldDatabaseWithoutMutation(t *testing.T) {
+	for _, v := range []int{0, 1, 20, 21, 22, 24} {
+		path := filepath.Join(t.TempDir(), "prior.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(fmt.Sprintf("CREATE TABLE fixture(id INTEGER);PRAGMA user_version=%d", v)); err != nil {
+			t.Fatal(err)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Open(context.Background(), path, "https://relay.example"); err == nil {
+			s.Close()
+			t.Fatal("opened", v)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("mutated", v, err)
+		}
+	}
+}
 
-func TestWrongIdentityDoesNotMigrateLegacyDatabase(t *testing.T) {
+func TestV23Schema(t *testing.T) {
+	s := lifecycleStore(t)
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "legacy.sqlite3")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
+	for kind, want := range map[string]int{"table": 42, "index": 42, "trigger": 17} {
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type=? AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'", kind).Scan(&n); err != nil || n != want {
+			t.Fatal(kind, n, err)
+		}
+	}
+	if err := checkCatalog(ctx, s.db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, schema+`;INSERT INTO metadata VALUES('base_url','https://original.example');PRAGMA user_version=1;`); err != nil {
+	if _, err := s.db.Exec("DROP TRIGGER delivery_terminal_event"); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
-	s, err := Open(ctx, path, "https://wrong.example")
-	if err == nil {
-		s.Close()
-		t.Fatal("wrong identity accepted")
-	}
-	db, err = sql.Open("sqlite", path)
-	if err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
-		t.Fatalf("invalid configuration migrated original database: %d %v", version, err)
+	if other, err := Open(ctx, s.path, s.base); err == nil {
+		other.Close()
+		t.Fatal("missing trigger accepted")
 	}
 }

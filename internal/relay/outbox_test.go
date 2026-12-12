@@ -86,6 +86,15 @@ func TestActorCancellationMaintenanceSurvivesRedisOutage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	jobs, jobErr := s.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if jobErr != nil || len(jobs) == 0 {
+		t.Fatal("accept fixture", jobErr)
+	}
+	for _, job := range jobs {
+		if err := s.Finish(ctx, job, "sent", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i := 0; i < 70; i++ {
 		c := store.IncomingActivity{CanonicalVerified: true, ID: fmt.Sprintf("https://source.example/create/%d", i), Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: "Create", Object: fmt.Sprintf("https://source.example/note/%d", i), Mode: "reference", Public: true, Version: time.Now()}
 		if err = s.Ingest(ctx, c); err != nil {
@@ -139,6 +148,15 @@ func TestActorCancellationFailureDoesNotStopOutbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	jobs, jobErr := s.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if jobErr != nil || len(jobs) == 0 {
+		t.Fatal("accept fixture", jobErr)
+	}
+	for _, job := range jobs {
+		if err := s.Finish(ctx, job, "sent", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i := 0; i < 65; i++ {
 		if err = s.Ingest(ctx, store.IncomingActivity{CanonicalVerified: true, ID: fmt.Sprintf("https://source.example/create/%d", i), Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: "Create", Object: fmt.Sprintf("https://source.example/n/%d", i), Mode: "reference", Public: true, Version: time.Now()}); err != nil {
 			t.Fatal(err)
@@ -146,6 +164,9 @@ func TestActorCancellationFailureDoesNotStopOutbox(t *testing.T) {
 	}
 	d := store.IncomingActivity{ID: "https://source.example/delete", Actor: "https://source.example/alice", Author: "https://source.example/alice", Object: "https://source.example/alice", Host: "source.example", Kind: "Delete", Mode: "reference"}
 	if err = s.Ingest(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Publish(ctx, "https://source.example/other-create", "https://source.example/bob", "source.example", "https://source.example/other-note"); err != nil {
 		t.Fatal(err)
 	}
 	fixture, err := sql.Open("sqlite", path)

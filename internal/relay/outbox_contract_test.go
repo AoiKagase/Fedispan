@@ -39,8 +39,11 @@ func TestReview4FailedHeadDoesNotBlockLaterJobs(t *testing.T) {
 	if err := Pump(ctx, s, failed, 3); err == nil {
 		t.Fatal("failure lost")
 	}
-	if err := s.Publish(ctx, "https://a.example/new-create", "https://a.example/alice", "a.example", "https://a.example/n"); err != nil {
-		t.Fatal(err)
+	for _, host := range []string{"d.example", "e.example"} {
+		u := "https://" + host
+		if err := s.Subscribe(ctx, store.Member{Actor: u + "/actor", Host: host, Inbox: u + "/inbox", FollowID: u + "/follow", Target: "https://relay.example/actor"}, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	good := resultProducer(func(jobs []jobqueue.Job) []jobqueue.Result {
 		out := make([]jobqueue.Result, len(jobs))

@@ -14,29 +14,36 @@ type ObjectChange struct {
 
 func (s *Store) Reject(ctx context.Context, actor string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
-		m, err := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE actor=?", actor))
-		if err != nil {
+		if err := legacyAction(ctx, t, actor); err != nil {
 			return err
 		}
-		if m.State != "pending" {
-			return ErrConflict
-		}
-		if err := s.capacity(ctx, t, 1); err != nil {
-			return err
-		}
-		id := s.base + "/activities/" + Hash("reject", m.FollowID)
-		body, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": "Reject", "actor": s.base + "/actor", "to": []string{actor}, "object": map[string]any{"id": m.FollowID, "type": "Follow", "actor": actor, "object": m.Target}})
-		if err != nil {
-			return err
-		}
-		if _, err := t.ExecContext(ctx, "UPDATE members SET state='left' WHERE actor=?", actor); err != nil {
-			return err
-		}
-		if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,created) VALUES(?,'Reject',?,?)", id, body, now()); err != nil {
-			return err
-		}
-		return insertDelivery(ctx, t, id, m)
+		return s.rejectTx(ctx, t, actor)
 	})
+}
+func (s *Store) rejectTx(ctx context.Context, t *sql.Tx, actor string) error {
+	m, err := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE actor=?", actor))
+	if err != nil {
+		return err
+	}
+	if m.State != "pending" {
+		return ErrConflict
+	}
+	if err := s.capacity(ctx, t, 1); err != nil {
+		return err
+	}
+	id := s.base + "/activities/" + Hash("reject", m.FollowID)
+	body, err := json.Marshal(map[string]any{"@context": "https://www.w3.org/ns/activitystreams", "id": id, "type": "Reject", "actor": s.base + "/actor", "to": []string{actor}, "object": map[string]any{"id": m.FollowID, "type": "Follow", "actor": actor, "object": m.Target}})
+	if err != nil {
+		return err
+	}
+	if _, err := t.ExecContext(ctx, "UPDATE members SET state='left' WHERE actor=?", actor); err != nil {
+		return err
+	}
+	if _, err := t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,created) VALUES(?,'Reject',?,?)", id, body, now()); err != nil {
+		return err
+	}
+	return insertDelivery(ctx, t, id, m)
+
 }
 
 func (s *Store) Block(ctx context.Context, id, actor string) error {
@@ -62,6 +69,9 @@ func (s *Store) Block(ctx context.Context, id, actor string) error {
 func (s *Store) terminateTx(ctx context.Context, t *sql.Tx, actor, state, reason string) error {
 	var follow, oldState string
 	if err := t.QueryRowContext(ctx, "SELECT follow_id,state FROM members WHERE actor=?", actor).Scan(&follow, &oldState); err != nil {
+		return err
+	}
+	if err := closeReverse(ctx, t, follow, reason, reason == "remote_unfollow" || reason == "mutual_end" || reason == "reverse_timeout"); err != nil {
 		return err
 	}
 	staged, err := stageMembershipNeeded(ctx, t)
@@ -137,7 +147,7 @@ func (s *Store) terminateEnrollmentTx(ctx context.Context, t *sql.Tx, actor, sta
 	if err = s.cancelSourceSetTx(ctx, t, "source_actor=? AND (?='' OR source_follow=?) AND kind IN ('Create','Announce','Update') AND state='active'", actor, follow, follow); err != nil {
 		return err
 	}
-	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND (?='' OR recipient_follow=?) AND state IN ('pending','queued')", now(), actor, follow, follow); err != nil {
+	if _, err := t.ExecContext(ctx, "UPDATE deliveries SET state='cancelled',last_error='membership changed',updated=? WHERE recipient=? AND (?='' OR recipient_follow=?) AND state IN ('pending','queued')"+preserveClosingUndoSQL, now(), actor, follow, follow); err != nil {
 		return err
 	}
 	return nil
@@ -194,7 +204,7 @@ func (s *Store) ChangeObject(ctx context.Context, c ObjectChange) error {
 		}
 		// A public edit causes a new reference announcement; the object body is
 		// fetched from its authenticated origin by receiving servers.
-		rows, err := t.QueryContext(ctx, "SELECT DISTINCT "+"m.actor,m.host,m.inbox,m.follow_id,m.target,m.state"+" FROM members m JOIN deliveries d ON d.recipient=m.actor JOIN messages x ON x.id=d.message_id WHERE x.object_ref=? AND x.kind='Announce' AND m.state='approved' ORDER BY m.actor", c.Object)
+		rows, err := t.QueryContext(ctx, "SELECT DISTINCT "+"m.actor,m.host,m.inbox,m.follow_id,m.target,m.state"+" FROM members m JOIN deliveries d ON d.recipient=m.actor JOIN messages x ON x.id=d.message_id WHERE x.object_ref=? AND x.kind='Announce' AND EXISTS(SELECT 1 FROM members r WHERE r.actor=m.actor AND "+readyRecipientSQL+") ORDER BY m.actor", c.Object)
 		if err != nil {
 			return err
 		}

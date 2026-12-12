@@ -5,35 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strconv"
+
 	"time"
 )
-
-func migrateMembershipStaging(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	_, err = t.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS membership_cancellations(
- event_id INTEGER PRIMARY KEY,actor TEXT NOT NULL,follow_id TEXT NOT NULL,
- phase TEXT NOT NULL,cursor INTEGER NOT NULL DEFAULT 0,recipient_cursor TEXT NOT NULL DEFAULT '',
- max_delivery INTEGER NOT NULL,max_message INTEGER NOT NULL,max_source INTEGER NOT NULL,
- touched INTEGER NOT NULL DEFAULT 0,completed INTEGER NOT NULL DEFAULT 0,retry_after INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0);
- CREATE INDEX IF NOT EXISTS membership_cancellation_progress ON membership_cancellations(completed,touched,event_id);
- CREATE INDEX IF NOT EXISTS membership_cancellation_touched ON membership_cancellations(touched);
- CREATE INDEX IF NOT EXISTS messages_member_enrollment ON messages(source_actor,source_follow);
- CREATE TRIGGER IF NOT EXISTS membership_cancellation_count AFTER UPDATE OF state ON deliveries
- WHEN NEW.state='cancelled' AND OLD.state IN ('pending','queued') BEGIN
- UPDATE membership_events SET cancelled=cancelled+1 WHERE id IN
- (SELECT c.event_id FROM membership_cancellations c WHERE c.completed=0 AND NEW.rowid<=c.max_delivery AND
- ((NEW.recipient=c.actor AND NEW.recipient_follow=c.follow_id) OR EXISTS(SELECT 1 FROM messages m WHERE m.id=NEW.message_id AND m.rowid<=c.max_message AND m.source_actor=c.actor AND m.source_follow=c.follow_id AND m.kind IN ('Create','Update','Announce')))); END;
- PRAGMA user_version=18;`)
-	if err != nil {
-		return err
-	}
-	return t.Commit()
-}
 
 // A bounded existence probe chooses the staged path without counting the ledger.
 func stageMembershipNeeded(ctx context.Context, t *sql.Tx) (bool, error) {
@@ -129,7 +103,7 @@ func (s *Store) advanceMembershipCancellation(ctx context.Context, target int64)
 			}
 		case "messages":
 			var done bool
-			end, recipientCursor, done, err = s.advanceMembershipMessagesTx(ctx, t, strconv.FormatInt(event, 10), actor, follow, cursor, maxMessage, recipientCursor)
+			end, recipientCursor, done, err = s.advanceMembershipMessagesTx(ctx, t, actor, follow, cursor, maxMessage, recipientCursor)
 			if err != nil {
 				return err
 			}
@@ -168,26 +142,8 @@ func (s *Store) advanceMembershipCancellation(ctx context.Context, target int64)
 			if count < 128 {
 				phase, end = "done", 0
 			}
-		case "undo_wait":
-			var pending bool
-			recipientCursor, pending, err = s.advanceDeferredUndoTx(ctx, t, "membership", strconv.FormatInt(event, 10), recipientCursor)
-			if err != nil {
-				return err
-			}
-			if !pending {
-				phase, end = "done", 0
-			}
 		default:
 			return ErrConflict
-		}
-		if phase == "done" {
-			pending, err := deferredUndoPending(ctx, t, "membership", strconv.FormatInt(event, 10))
-			if err != nil {
-				return err
-			}
-			if pending {
-				phase, recipientCursor = "undo_wait", ""
-			}
 		}
 		_, err = t.ExecContext(ctx, `UPDATE membership_cancellations SET phase=?,cursor=?,recipient_cursor=?,retry_after=0,failures=0,touched=(SELECT coalesce(max(touched),0)+1 FROM membership_cancellations),completed=CASE WHEN ?='done' THEN unixepoch() ELSE 0 END WHERE event_id=?`, phase, end, recipientCursor, phase, event)
 		return err
@@ -200,7 +156,7 @@ func (s *Store) advanceMembershipCancellation(ctx context.Context, target int64)
 	return err
 }
 
-func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, task, id, after string, limit int) (string, bool, int, error) {
+func (s *Store) membershipReferenceUndoTx(ctx context.Context, t *sql.Tx, id, after string, limit int) (string, bool, int, error) {
 	var reference bool
 	err := t.QueryRowContext(ctx, "SELECT mode='reference' AND kind='Announce' FROM messages WHERE id=?", id).Scan(&reference)
 	if errors.Is(err, sql.ErrNoRows) {

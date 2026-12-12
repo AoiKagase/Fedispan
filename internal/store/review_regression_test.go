@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -27,72 +26,6 @@ func TestReviewAnnounceBeforeCreate(t *testing.T) {
 	var count int
 	if err := s.db.QueryRow("SELECT count(*) FROM messages WHERE source_activity=?", create.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("real Create suppressed: %d %v", count, err)
-	}
-}
-
-func TestReviewV8SuppressedCreateCanBeReplayedAfterMigration(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "v8.db")
-	s, err := Open(ctx, path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dropReview9FixtureSchema(t, s)
-	// The fixture below constructs a pre-v15 schema, including its trigger set.
-	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count; DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; DROP INDEX messages_member_enrollment"); err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range []string{"source.example", "destination.example"} {
-		if err = s.Subscribe(ctx, Member{Actor: "https://" + h + "/actor", Host: h, Inbox: "https://" + h + "/inbox", FollowID: "https://" + h + "/follow", Target: "https://relay.example/actor"}, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	boost := incoming("boost-first", "Announce")
-	boost.Actor = "https://destination.example/booster"
-	boost.Host = "destination.example"
-	if err = s.Ingest(ctx, boost); err != nil {
-		t.Fatal(err)
-	}
-	c := incoming("create-suppressed-by-v8", "Create")
-	// Model the precise v8 failure: accepted Create metadata, no Create message,
-	// object source remains B. Remove all v9 schema objects before reopening.
-	if _, err = s.db.Exec("INSERT INTO receipts VALUES(?,?,?,1)", c.ID, c.Actor, c.Kind); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec("INSERT INTO activity_sources(id,actor,kind,object_ref,author,target,mode,signature,state,version,created) VALUES(?,?,'Create',?,?,'','reference','','active',0,1)", c.ID, c.Actor, c.Object, c.Author); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.db.Exec(`
- ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX IF EXISTS objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events;
- UPDATE objects SET source_actor='https://destination.example/actor',source_follow='https://destination.example/follow';
- DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence; DROP TABLE communication_blocks;
- DROP INDEX activity_sources_member; ALTER TABLE activity_sources DROP COLUMN source_actor; ALTER TABLE activity_sources DROP COLUMN source_follow; ALTER TABLE objects DROP COLUMN create_seen; PRAGMA user_version=8;`)
-	s.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err = Open(ctx, path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var seen int
-	var source string
-	if err = s.db.QueryRow("SELECT create_seen,source_actor FROM objects WHERE id=?", c.Object).Scan(&seen, &source); err != nil || seen != 0 || source != "" {
-		t.Fatalf("suppressed v8 Create treated as admitted: %d %q %v", seen, source, err)
-	}
-	if err = s.Ingest(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	if err = s.db.QueryRow("SELECT count(*) FROM messages WHERE source_activity=?", c.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("v8 lost Create not recovered on authenticated replay: %d %v", count, err)
-	}
-	if err = s.Ingest(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.db.QueryRow("SELECT count(*) FROM messages WHERE source_activity=?", c.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatal("replay duplicated Create", count, err)
 	}
 }
 
@@ -415,6 +348,7 @@ func TestReviewHardBlockedAuthorCannotUseForwarder(t *testing.T) {
 	if err := s.Subscribe(ctx, Member{Actor: "https://receiver.example/actor", Host: "receiver.example", Inbox: "https://receiver.example/inbox", FollowID: "https://receiver.example/follow", Target: s.base + "/actor"}, true); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	c := incoming("delegated", "Create")
 	c.Actor = "https://destination.example/alice"
 	c.Author = c.Actor

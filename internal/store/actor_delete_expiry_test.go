@@ -140,44 +140,6 @@ func TestActorDeleteNotificationDeliveryStatesSurviveGC(t *testing.T) {
 	}
 }
 
-func TestActorDeleteNotificationV15Migration(t *testing.T) {
-	s, d := stagedOriginalDelete(t)
-	drainActorDeletions(t, s)
-	dropReview9FixtureSchema(t, s)
-	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_insert; DROP TRIGGER actor_notification_state;
-ALTER TABLE actor_cancellation_members DROP COLUMN notification_checked;
-ALTER TABLE actor_cancellations DROP COLUMN expired_recipients;
-ALTER TABLE actor_cancellations DROP COLUMN expanded_recipients;
-ALTER TABLE actor_cancellations DROP COLUMN notification_pending;
-ALTER TABLE actor_cancellations DROP COLUMN notification_queued;
-ALTER TABLE actor_cancellations DROP COLUMN notification_sent;
-ALTER TABLE actor_cancellations DROP COLUMN notification_dead;
-ALTER TABLE actor_cancellations DROP COLUMN notification_cancelled;
-PRAGMA user_version=15;`); err != nil {
-		t.Fatal(err)
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(context.Background(), path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	stats, err := restored.AggregateLifecycle(context.Background())
-	if err != nil || stats["actor_notification_expanded_recipients"] != 1 || stats["actor_notification_pending_deliveries"] != 1 {
-		t.Fatal("existing v15 delivery not backfilled", stats, err)
-	}
-	if _, err := restored.db.Exec("UPDATE deliveries SET state='sent' WHERE message_id=?", d.ID); err != nil {
-		t.Fatal(err)
-	}
-	stats, err = restored.AggregateLifecycle(context.Background())
-	if err != nil || stats["actor_notification_sent_deliveries"] != 1 || stats["actor_notification_pending_deliveries"] != 0 {
-		t.Fatal("migrated state trigger missing", stats, err)
-	}
-}
-
 func TestActorDeleteExpiryAccountingRollback(t *testing.T) {
 	s, d := stagedOriginalDelete(t)
 	if _, err := s.db.Exec("UPDATE messages SET original_expires=1 WHERE id=?", d.ID); err != nil {

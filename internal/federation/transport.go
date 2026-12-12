@@ -69,34 +69,49 @@ func newHTTPClient(dial func(context.Context, string, string) (net.Conn, error))
 	d := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	t := &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConns: 128, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 8, IdleConnTimeout: 60 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableCompression: true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, e := net.SplitHostPort(addr)
-			if e != nil || port != "443" {
-				return nil, ErrUnsafeDestination
-			}
-			ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-			if e != nil {
-				return nil, e
-			}
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("no addresses")
-			}
-			for _, ip := range ips {
-				if !publicIP(ip) {
-					return nil, ErrUnsafeDestination
-				}
-			}
-			var last error
-			for _, ip := range ips {
-				c, e := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-				if e == nil {
-					return c, nil
-				}
-				last = e
-			}
-			return nil, last
+			return dialDirect(ctx, network, addr, net.DefaultResolver.LookupNetIP, d.DialContext)
 		}}
 	if dial != nil {
 		t.DialContext = dial
 	}
 	return &http.Client{Transport: t, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func dialDirect(ctx context.Context, network, addr string, lookup func(context.Context, string, string) ([]netip.Addr, error), connect func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	host, port, e := net.SplitHostPort(addr)
+	if e != nil || port != "443" {
+		return nil, ErrUnsafeDestination
+	}
+	// A pooled transport may keep dialing after the initiating request ends.
+	// Bound DNS and all numeric attempts together.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ips, e := lookup(ctx, "ip", host)
+	if e != nil {
+		return nil, e
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no addresses")
+	}
+	for _, ip := range ips {
+		if !publicIP(ip) {
+			return nil, ErrUnsafeDestination
+		}
+	}
+	var last error
+	deadline, _ := ctx.Deadline()
+	for i, ip := range ips {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Leave time for fallback when the first address family is unreachable.
+		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(ips)-i))
+		c, e := connect(attempt, network, net.JoinHostPort(ip.String(), port))
+		stop()
+		if e == nil {
+			return c, nil
+		}
+		last = e
+	}
+	return nil, last
 }

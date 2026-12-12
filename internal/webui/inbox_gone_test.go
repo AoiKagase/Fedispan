@@ -78,14 +78,50 @@ func TestInboxGoneAdminHistoryIsPrivateAndSurvivesRejoin(t *testing.T) {
 	if w := get("/admin/metrics", true); w.Code != 200 || !strings.Contains(w.Body.String(), "fedispan_lifecycle_inbox_gone_total 1") || strings.Contains(w.Body.String(), "peer.example") {
 		t.Fatal("unsafe or missing cumulative metric", w.Code, w.Body.String())
 	}
+	assertLabel := func(label string) {
+		t.Helper()
+		w := get("/admin?view=members", true)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), label) {
+			t.Fatal("missing member status", label, w.Code)
+		}
+	}
+	assertLabel("配送停止")
 	m.FollowID += "/new"
 	if err = s.Subscribe(ctx, m, true); err != nil {
 		t.Fatal(err)
 	}
+	assertLabel("参加申請中")
 	if err = s.Approve(ctx, m.Actor); err != nil {
 		t.Fatal(err)
 	}
 	if w := get("/admin?view=members", true); w.Code != 200 || !strings.Contains(w.Body.String(), "inbox_gone") {
 		t.Fatal("rejoin erased history", w.Code)
 	}
+	assertLabel("Accept配送中")
+	pending, err := s.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatal(err, len(pending))
+	}
+	j := pending[0]
+	if err = s.Transition(ctx, j, "pending", "queued", ""); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel("Accept配送中")
+	if err = s.Finish(ctx, j, "dead", "test failure"); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel("Accept配送失敗")
+	if err = s.RetryGeneration(ctx, j.DeliveryID, j.Generation); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel("Accept配送中")
+	j.Generation++
+	if err = s.Finish(ctx, j, "sent", ""); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel("配送可能（Accept HTTP成功）")
+	if err = s.Suspend(ctx, m.Actor); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel("配送停止")
 }

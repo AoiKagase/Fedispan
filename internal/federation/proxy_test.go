@@ -459,3 +459,26 @@ func TestHTTPConnectIPv6Authority(t *testing.T) {
 		})
 	}
 }
+
+type cancelOnDeadline struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c cancelOnDeadline) SetDeadline(time.Time) error {
+	c.cancel()
+	return net.ErrClosed
+}
+
+func TestProxyCancellationDuringDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client, server := net.Pipe()
+	defer server.Close()
+	p := &proxyTransport{endpoint: mustProxyURL(t, "http://proxy.example:3128"), deps: proxyDependencies{dial: func(context.Context, string, string) (net.Conn, error) {
+		return cancelOnDeadline{client, cancel}, nil
+	}}}
+	if _, err := p.tunnel(ctx, "tcp", "192.0.2.1:443"); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation misreported as proxy outage", err)
+	}
+}

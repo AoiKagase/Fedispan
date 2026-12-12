@@ -25,6 +25,15 @@ func TestActorCancellationProgressRequiresAuthentication(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	jobs, jobErr := s.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if jobErr != nil || len(jobs) == 0 {
+		t.Fatal("accept fixture", jobErr)
+	}
+	for _, job := range jobs {
+		if err := s.Finish(ctx, job, "sent", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i := 0; i < 65; i++ {
 		c := store.IncomingActivity{CanonicalVerified: true, ID: fmt.Sprintf("https://source.example/create/%d", i), Actor: "https://source.example/alice", Author: "https://source.example/alice", Host: "source.example", Kind: "Create", Object: fmt.Sprintf("https://source.example/note/%d", i), Mode: "reference", Public: true, Version: time.Now()}
 		if err = s.Ingest(ctx, c); err != nil {

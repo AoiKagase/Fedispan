@@ -36,7 +36,7 @@ func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (
 	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id WHERE c.completed=0 AND e.reason='allowed_hosts_removed'").Scan(&r.Pending); err != nil {
 		return r, err
 	}
-	rows, err := t.QueryContext(ctx, "SELECT host,state,actor,follow_id FROM members WHERE state IN ('approved','pending') ORDER BY host")
+	rows, err := t.QueryContext(ctx, "SELECT host,state,actor,follow_id FROM members WHERE state IN ('approved','pending') OR EXISTS(SELECT 1 FROM reverse_follows x WHERE x.follow_id=members.follow_id AND x.phase='closing') ORDER BY host")
 	if err != nil {
 		return r, err
 	}
@@ -72,18 +72,25 @@ func AuditInvitations(ctx context.Context, path, base, fingerprint string, allow
 		return empty, unavailable
 	}
 	defer t.Rollback()
-	var version int
-	if err := t.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
-		return empty, fmt.Errorf("unsupported invitation schema; expected v%d", SchemaVersion)
-	}
-	var saved, key string
-	if err := t.QueryRowContext(ctx, "SELECT (SELECT value FROM metadata WHERE key='base_url'),(SELECT value FROM metadata WHERE key='actor_key_sha256')").Scan(&saved, &key); err != nil || saved != base || key != fingerprint || key == "" {
-		return empty, fmt.Errorf("invitation database identity mismatch")
+	if err := verifyAuditIdentity(ctx, t, base, fingerprint); err != nil {
+		return empty, err
 	}
 	report, err := invitationReport(ctx, t, allowed)
 	if err != nil {
 		return empty, unavailable
 	}
-	report.Schema, report.Base = version, saved
+	report.Schema, report.Base = SchemaVersion, base
 	return report, nil
+}
+
+func verifyAuditIdentity(ctx context.Context, t *sql.Tx, base, fingerprint string) error {
+	var version int
+	if err := t.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
+		return fmt.Errorf("unsupported invitation schema; expected v%d", SchemaVersion)
+	}
+	var saved, key string
+	if err := t.QueryRowContext(ctx, "SELECT (SELECT value FROM metadata WHERE key='base_url'),(SELECT value FROM metadata WHERE key='actor_key_sha256')").Scan(&saved, &key); err != nil || saved != base || key != fingerprint || key == "" {
+		return fmt.Errorf("invitation database identity mismatch")
+	}
+	return nil
 }

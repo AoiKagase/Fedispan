@@ -65,3 +65,21 @@ func TestPublicStatusPrivacyAndDisabledAdmin(t *testing.T) {
 		t.Fatal("failed readiness leaked details or appeared healthy")
 	}
 }
+
+func TestReadinessQueueFailure(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "ready.db"), "https://relay.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h, err := New(s, "https://relay.example", nil, func(context.Context) error { return errors.New("fixture queue failure") }, "", http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "https://relay.example/readyz", nil))
+	if w.Code != 503 || strings.Contains(w.Body.String(), "fixture") {
+		t.Fatal(w.Code)
+	}
+}

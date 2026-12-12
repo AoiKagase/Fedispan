@@ -1,15 +1,18 @@
 # ActivityPub lifecycle delivery
 
-## Current contract: SQLite v20
+## SQLite v22
+
+New installations initialize v22 directly. Normal outbound posts require a committed
+HTTP success for the current Follow’s Accept at the registered Actor and Inbox.
+Posts received before that commit are omitted for this recipient. Inbound admission
+and cancellation retain their own rules. Keep the referenced Accept until the
+approval ends. See [review 11](REVIEW11-REPORT.md).
 
 The v19 admission window holds per-host normal/control reservations until the
 first successful BeginAttempt transaction, with explicit ordering/lineage wait
 exceptions. Each cycle selects available destinations and reserves under one
 writer transaction. New reference Undo notifications expand directly into pending
-deliveries in bounded transactions without outstanding-count limits. Historical
-v19 deferred recipients retain their frozen Follow and Inbox until drained through
-undo_wait. The v20 migration only replaces the source reservation trigger; no
-new tables, indexes or configuration are introduced. A seven-day delivery
+deliveries in bounded transactions without outstanding-count limits. A seven-day delivery
 lifetime forbids new HTTP attempts; bounded maintenance adds a sixty-second
 terminalization grace, independent pending/queued cursors, and process-local active
 attempt protection. These changes

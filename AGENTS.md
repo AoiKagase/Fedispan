@@ -98,3 +98,12 @@ exclude-uninvitedは招待外のapproved/pendingの全ホストを明示し、�
 確定前の設定差戻しは旧承認を維持し、確定後は新Followと承認を必須とする。
 未完了中は起動・新規除外を拒否し、--resumeで確定済みの招待除外だけを進める。
 取得予算・停止予算と既存配送契約を維持。現行手順はdocs/REVIEW10-OPERATIONS.mdを参照する。
+
+## 第11次の現行契約（v22）
+
+SQLite v22専用。v21以前の現在表記と移行・旧Undo待機排出の指示は履歴。新規DBは埋め込みschema.sqlから直接生成する。旧DB・署名鍵を自動削除せず、旧版の移行・履歴補完は行わない。第10次の招待・鍵取得予算・停止条件は維持する。
+通常配送先には現在のActor・Follow・Inboxに一致するAcceptのsent確定を必須とし、その後の新着だけを配送する。過去分を蓄積しない。受信と制御配送は既存の資格条件を維持する。現行承認のAcceptを清掃から保護する。healthzは1秒のSQLite Pingのみ。双方向Followは未対応。詳細はdocs/REVIEW11-REPORT.mdを参照する。
+
+## 第16次の現行契約（v23）
+
+新規SQLite v23専用。v22以前の現在表記は履歴。相互購読はmutual_peersで明示した1ホスト1Actorに限定し、個人への許可をホスト代表権限に拡張しない。通常配送は現在のAccept.sentと逆Followへの認証済みAccept成立後の新着だけ。初回試行から24時間の応答期限、解除用Undoの予約、世代照合、片方向の既存動作を維持する。discoveryでは相互設定を禁止する。実接続の合否はdocs/REVIEW16-REPORT.mdとdocs/RELEASE-GATES.mdを参照。

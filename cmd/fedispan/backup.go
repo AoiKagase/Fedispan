@@ -143,7 +143,7 @@ func restoreData(ctx context.Context, source, destination, base string) error {
 	if err != nil {
 		return err
 	}
-	if m.Schema != 0 && m.Schema != schema {
+	if m.Schema != store.SchemaVersion || m.Schema != schema {
 		return fmt.Errorf("backup schema metadata mismatch")
 	}
 	key, err := readKey(filepath.Join(source, "actor.pem"))

@@ -48,7 +48,7 @@ func BenchmarkActorDeleteStaged(b *testing.B) {
 						// has historical audience for each reference.
 						for i := 0; i < 1022; i++ {
 							host := fmt.Sprintf("candidate-%d.example", i)
-							if _, err := t.ExecContext(ctx, "INSERT INTO members VALUES(?,?,?,?,?,'approved')", "https://"+host+"/actor", host, "https://"+host+"/inbox", "https://"+host+"/follow", s.base+"/actor"); err != nil {
+							if _, err := t.ExecContext(ctx, "INSERT INTO members(actor,host,inbox,follow_id,target,state) VALUES(?,?,?,?,?,'approved')", "https://"+host+"/actor", host, "https://"+host+"/inbox", "https://"+host+"/follow", s.base+"/actor"); err != nil {
 								return err
 							}
 						}

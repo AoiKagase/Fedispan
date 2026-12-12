@@ -11,88 +11,6 @@ import (
 
 const actorSnapshotLimit = 1024
 
-// migrateActorNotificationCounts preserves notification outcomes after delivery GC.
-// Pre-migration expired recipients cannot be reconstructed from completed cursors.
-func migrateActorNotificationCounts(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	var migrated bool
-	if err = t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('actor_cancellations') WHERE name='expired_recipients')").Scan(&migrated); err != nil {
-		return err
-	}
-	if !migrated {
-		if _, err = t.ExecContext(ctx, `ALTER TABLE actor_cancellations ADD COLUMN expired_recipients INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN expanded_recipients INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellation_members ADD COLUMN notification_checked INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN notification_pending INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN notification_queued INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN notification_sent INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN notification_dead INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE actor_cancellations ADD COLUMN notification_cancelled INTEGER NOT NULL DEFAULT 0;
-UPDATE actor_cancellations SET expanded_recipients=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message),notification_pending=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='pending'),notification_queued=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='queued'),notification_sent=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='sent'),notification_dead=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='dead'),notification_cancelled=(SELECT count(*) FROM deliveries d WHERE d.message_id=actor_cancellations.notification_message AND d.state='cancelled') WHERE notification_message<>'';`); err != nil {
-			return err
-		}
-	}
-	if _, err = t.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS actor_cancellations_notification ON actor_cancellations(notification_message) WHERE notification_message<>'';
-CREATE TRIGGER IF NOT EXISTS actor_notification_insert AFTER INSERT ON deliveries BEGIN
-UPDATE actor_cancellations SET expanded_recipients=expanded_recipients+1,notification_pending=notification_pending+(NEW.state='pending'),notification_queued=notification_queued+(NEW.state='queued'),notification_sent=notification_sent+(NEW.state='sent'),notification_dead=notification_dead+(NEW.state='dead'),notification_cancelled=notification_cancelled+(NEW.state='cancelled') WHERE notification_message=NEW.message_id AND notification_message<>'';
-END;
-CREATE TRIGGER IF NOT EXISTS actor_notification_state AFTER UPDATE OF state ON deliveries WHEN OLD.state<>NEW.state BEGIN
-UPDATE actor_cancellations SET notification_pending=notification_pending+(NEW.state='pending')-(OLD.state='pending'),notification_queued=notification_queued+(NEW.state='queued')-(OLD.state='queued'),notification_sent=notification_sent+(NEW.state='sent')-(OLD.state='sent'),notification_dead=notification_dead+(NEW.state='dead')-(OLD.state='dead'),notification_cancelled=notification_cancelled+(NEW.state='cancelled')-(OLD.state='cancelled') WHERE notification_message=NEW.message_id AND notification_message<>'';
-END;
-PRAGMA user_version=16;`); err != nil {
-		return err
-	}
-	return t.Commit()
-}
-
-func migrateActorCancellations(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	_, err = t.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS deliveries_message_recipient ON deliveries(message_id,recipient);
- CREATE TABLE IF NOT EXISTS actor_cancellations(
- id TEXT PRIMARY KEY,actor TEXT NOT NULL,follow_id TEXT NOT NULL,phase TEXT NOT NULL,cursor INTEGER NOT NULL DEFAULT 0,
- member_cursor TEXT NOT NULL DEFAULT '',max_message INTEGER NOT NULL,max_delivery INTEGER NOT NULL,max_source INTEGER NOT NULL,
- max_object INTEGER NOT NULL,max_tentative INTEGER NOT NULL,max_lifecycle INTEGER NOT NULL,max_activity INTEGER NOT NULL,
- notification_message TEXT NOT NULL DEFAULT '',event_id INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL,touched INTEGER NOT NULL DEFAULT 0,completed INTEGER NOT NULL DEFAULT 0,cancelled INTEGER NOT NULL DEFAULT 0,retry_after INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0);
- CREATE INDEX IF NOT EXISTS members_state_actor ON members(state,actor);
- CREATE INDEX IF NOT EXISTS activity_sources_author_kind ON activity_sources(author,kind,id);
- CREATE INDEX IF NOT EXISTS actor_cancellations_actor ON actor_cancellations(actor,notification_message,completed);
- CREATE INDEX IF NOT EXISTS actor_cancellations_touched ON actor_cancellations(touched);
- CREATE INDEX IF NOT EXISTS actor_cancellations_progress ON actor_cancellations(completed,touched,id);
- CREATE TABLE IF NOT EXISTS actor_cancellation_members(task_id TEXT NOT NULL REFERENCES actor_cancellations(id),actor TEXT NOT NULL,follow_id TEXT NOT NULL,inbox TEXT NOT NULL,PRIMARY KEY(task_id,actor));
- CREATE TRIGGER IF NOT EXISTS actor_cancellation_count AFTER UPDATE OF state ON deliveries
- WHEN NEW.state='cancelled' AND OLD.state IN ('pending','queued') BEGIN
- UPDATE membership_events SET cancelled=cancelled+1 WHERE id IN
- (SELECT c.event_id FROM actor_cancellations c JOIN messages m ON m.id=NEW.message_id
- WHERE c.event_id<>0 AND c.notification_message='' AND c.completed=0 AND c.actor IN (NEW.recipient,m.source_actor)
- AND NEW.rowid<=c.max_delivery AND m.rowid<=c.max_message AND c.follow_id<>'' AND
- (NEW.recipient=c.actor AND NEW.recipient_follow=c.follow_id OR m.kind IN ('Create','Update','Announce') AND m.source_actor=c.actor AND m.source_follow=c.follow_id));
- UPDATE actor_cancellations SET cancelled=cancelled+1 WHERE notification_message='' AND completed=0 AND NEW.rowid<=max_delivery
- AND actor IN (NEW.recipient,(SELECT source_actor FROM messages WHERE id=NEW.message_id),
- (SELECT activity_author FROM messages WHERE id=NEW.message_id),
- (SELECT a.actor FROM activity_sources a JOIN messages m ON m.source_activity=a.id WHERE m.id=NEW.message_id),
- (SELECT v.author FROM verified_objects v JOIN messages m ON m.object_ref=v.object_ref WHERE m.id=NEW.message_id)) AND EXISTS(
- SELECT 1 FROM messages m WHERE m.id=NEW.message_id AND m.rowid<=actor_cancellations.max_message AND (
- (NEW.recipient=actor_cancellations.actor AND NEW.recipient_follow=actor_cancellations.follow_id AND actor_cancellations.follow_id<>'') OR
- (m.kind IN ('Create','Update','Announce') AND (
- (m.source_actor=actor_cancellations.actor AND m.source_follow=actor_cancellations.follow_id AND actor_cancellations.follow_id<>'') OR
- EXISTS(SELECT 1 FROM activity_sources a WHERE a.id=m.source_activity AND a.actor=actor_cancellations.actor) OR
- EXISTS(SELECT 1 FROM objects o JOIN verified_objects v ON v.object_ref=o.id AND v.author=o.author WHERE o.id=m.object_ref AND v.author=actor_cancellations.actor AND NOT EXISTS(SELECT 1 FROM object_quarantine q WHERE q.object_ref=o.id))))));
- END;
- PRAGMA user_version=15;`)
-	if err != nil {
-		return err
-	}
-	return t.Commit()
-}
-
 // This probe bounds every collection consumed by the legacy synchronous path.
 // A large unrelated collection deliberately selects staging as well.
 func actorDeleteNeedsStaging(ctx context.Context, t *sql.Tx) (bool, error) {
@@ -265,6 +183,12 @@ const actorCancellationDeliveryBarrier = `EXISTS(SELECT 1 FROM actor_cancellatio
 const actorCancellationPendingSource = `NOT EXISTS(SELECT 1 FROM actor_deletions x WHERE x.actor=p.source_actor)`
 
 func actorCancellationBarred(ctx context.Context, t *sql.Tx, j jobqueue.Job) (bool, error) {
+	// The full barrier requires an unfinished task. Probe the progress index
+	// in this same transaction before compiling the correlated delivery query.
+	var active bool
+	if err := t.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM actor_cancellations WHERE completed=0)").Scan(&active); err != nil || !active {
+		return false, err
+	}
 	var barred bool
 	err := t.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deliveries JOIN messages m ON m.id=deliveries.message_id WHERE deliveries.id=? AND deliveries.generation=? AND deliveries.state IN ('pending','queued') AND `+actorCancellationDeliveryBarrier+`)`, j.DeliveryID, j.Generation).Scan(&barred)
 	return barred, err
@@ -292,28 +216,13 @@ ORDER BY CASE WHEN (SELECT coalesce(max(touched),0) FROM actor_cancellations)%2=
 			return e
 		}
 		selected = c.id
-		if c.phase == "undo_wait" {
-			var pending bool
-			c.memberCursor, pending, e = s.advanceDeferredUndoTx(ctx, t, "actor", c.id, c.memberCursor)
-			if e == nil && !pending {
-				c.phase = "done"
-			}
-		} else if c.phase == "messages" {
+		if c.phase == "messages" {
 			e = s.expandActorReferenceBatch(ctx, t, &c, limit)
 		} else {
 			e = s.advanceActorRows(ctx, t, &c, limit)
 		}
 		if e != nil {
 			return e
-		}
-		if c.phase == "done" {
-			pending, err := deferredUndoPending(ctx, t, "actor", c.id)
-			if err != nil {
-				return err
-			}
-			if pending {
-				c.phase, c.memberCursor = "undo_wait", ""
-			}
 		}
 		_, e = t.ExecContext(ctx, "UPDATE actor_cancellations SET phase=?,cursor=?,member_cursor=?,retry_after=0,failures=0,touched=(SELECT coalesce(max(touched),0)+1 FROM actor_cancellations),completed=CASE WHEN ?='done' THEN unixepoch() ELSE 0 END WHERE id=?", c.phase, c.cursor, c.memberCursor, c.phase, c.id)
 		return e
@@ -329,7 +238,13 @@ ORDER BY CASE WHEN (SELECT coalesce(max(touched),0) FROM actor_cancellations)%2=
 }
 
 func (s *Store) expandActorReferenceBatch(ctx context.Context, t *sql.Tx, c *actorCancellation, limit int) error {
+	// Yield at a complete recipient boundary so a slow expansion can commit
+	// its cursor before the maintenance deadline instead of retrying the same page.
+	start := time.Now()
 	for n := 0; n < limit && c.phase == "messages"; n++ {
+		if n > 0 && time.Since(start) >= 250*time.Millisecond {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -461,7 +376,13 @@ func (s *Store) advanceActorRows(ctx context.Context, t *sql.Tx, c *actorCancell
 	if err != nil {
 		return err
 	}
-	for _, row := range ids {
+	// Keep the last processed row as the durable cursor when a page
+	// consumes the maintenance time slice. Never advance past unprocessed IDs.
+	start := time.Now()
+	for i, row := range ids {
+		if i > 0 && time.Since(start) >= 250*time.Millisecond {
+			return nil
+		}
 		switch c.phase {
 		case "deliveries":
 			_, err = t.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',updated=unixepoch(),last_error='actor deleted' WHERE rowid=? AND state IN ('pending','queued') AND EXISTS(SELECT 1 FROM messages m WHERE m.id=deliveries.message_id AND m.rowid<=? AND ((`+actorCancellationMessageScope+`) OR recipient=? AND recipient_follow=? AND ?<>''))`, row, c.maxMessage, c.actor, c.actor, c.actor, c.follow, c.follow, c.actor, c.follow, c.follow)

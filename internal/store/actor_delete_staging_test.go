@@ -165,31 +165,6 @@ func TestActorDeleteStagedResume(t *testing.T) {
 	}
 }
 
-func TestActorDeleteStagedMigration(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	for _, q := range []string{"DROP TRIGGER actor_cancellation_count", "DROP TABLE actor_cancellation_members", "DROP TABLE actor_cancellations", "PRAGMA user_version=14"} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(context.Background(), path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	var version int
-	if err = restored.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
-		t.Fatal(version, err)
-	}
-	if err = restored.AdvanceActorDeletions(context.Background(), 1); err != nil {
-		t.Fatal(err)
-	}
-}
 func TestActorDeleteStagedFrozenRecipients(t *testing.T) {
 	for _, change := range []string{"follow", "inbox"} {
 		t.Run(change, func(t *testing.T) {
@@ -362,6 +337,7 @@ func TestActorDeleteStagedUpdateRecovery(t *testing.T) {
 	if err := s.Subscribe(ctx, Member{Actor: "https://third.example/actor", Host: "third.example", Inbox: "https://third.example/inbox", FollowID: "https://third.example/follow", Target: s.base + "/actor"}, true); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	c.ID = "https://source.example/recovery-create"
 	c.Object = "https://source.example/recovery-note"
 	if err := s.Ingest(ctx, c); err != nil {
@@ -725,7 +701,7 @@ func TestActorDeleteStagedReferenceSkipsUnrelatedCandidates(t *testing.T) {
 	s, c := stagedActorFixture(t)
 	for i := 0; i < 100; i++ {
 		host := fmt.Sprintf("candidate-%d.example", i)
-		if _, err := s.db.Exec("INSERT INTO members VALUES(?,?,?,?,?,'approved')", "https://"+host+"/actor", host, "https://"+host+"/inbox", "https://"+host+"/follow", s.base+"/actor"); err != nil {
+		if _, err := s.db.Exec("INSERT INTO members(actor,host,inbox,follow_id,target,state) VALUES(?,?,?,?,?,'approved')", "https://"+host+"/actor", host, "https://"+host+"/inbox", "https://"+host+"/follow", s.base+"/actor"); err != nil {
 			t.Fatal(err)
 		}
 	}

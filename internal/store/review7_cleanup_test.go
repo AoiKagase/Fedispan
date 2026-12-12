@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -62,73 +61,6 @@ func TestOriginalCleanupScheduleTracksRetryAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
-}
-
-func TestV16NotificationMigrationAndSnapshotRestore(t *testing.T) {
-	s, d := stagedOriginalDelete(t)
-	drainActorDeletions(t, s)
-	dropReview9FixtureSchema(t, s)
-	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_result_insert; DROP TRIGGER actor_notification_result_state; DROP TABLE actor_notification_results; DROP INDEX messages_original_expiry; PRAGMA user_version=16;`); err != nil {
-		t.Fatal(err)
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	migrated, err := Open(context.Background(), path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer migrated.Close()
-	backup := filepath.Join(t.TempDir(), "snapshot.db")
-	if err = migrated.Snapshot(context.Background(), backup); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(context.Background(), backup, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	if _, err = restored.db.Exec("UPDATE deliveries SET state='sent' WHERE message_id=?", d.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = restored.Cleanup(context.Background(), time.Now().Add(90*24*time.Hour), 7, 30, 1000); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err = restored.db.QueryRow("SELECT count(*) FROM actor_notification_results WHERE notification=? AND result='sent' AND finalized>0", d.ID).Scan(&n); err != nil || n != 1 {
-		t.Fatal("restored result missing", n, err)
-	}
-}
-
-func TestV16CheckedRecipientPreservesUnknownResult(t *testing.T) {
-	s, d := stagedOriginalDelete(t)
-	dropReview9FixtureSchema(t, s)
-	if _, err := s.db.Exec(`DROP TRIGGER actor_notification_result_insert; DROP TRIGGER actor_notification_result_state; DROP TABLE actor_notification_results;
- UPDATE actor_cancellation_members SET notification_checked=1 WHERE actor='https://destination.example/actor'; PRAGMA user_version=16;`); err != nil {
-		t.Fatal(err)
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	migrated, err := Open(context.Background(), path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer migrated.Close()
-	drainActorDeletions(t, migrated)
-	if err = migrated.Cleanup(context.Background(), time.Now().Add(90*24*time.Hour), 7, 30, 1000); err != nil {
-		t.Fatal(err)
-	}
-	var result string
-	var audience, finalized int
-	if err = migrated.db.QueryRow("SELECT result,audience,finalized FROM actor_notification_results WHERE notification=? AND recipient='https://destination.example/actor'", d.ID).Scan(&result, &audience, &finalized); err != nil {
-		t.Fatal(err)
-	}
-	if result != "unknown" || audience != 1 || finalized != 0 {
-		t.Fatal("old result inferred or historical audience lost", result, audience, finalized)
-	}
 }
 
 func TestFinishDoesNotCleanUnrelatedOriginal(t *testing.T) {

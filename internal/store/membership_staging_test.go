@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestMembershipCancellationUsesBoundedRowidPlan(t *testing.T) {
@@ -167,40 +166,17 @@ func TestMembershipCancellationProgressRollbackAndNewFollow(t *testing.T) {
 	}
 }
 
-func TestMembershipStagingV17Migration(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	if _, err := s.db.Exec("DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; PRAGMA user_version=17"); err != nil {
-		t.Fatal(err)
-	}
-	path := s.path
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(context.Background(), path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	var version, n int
-	if err := reopened.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
-		t.Fatal("migration version", version, err)
-	}
-	if err := reopened.db.QueryRow("SELECT count(*) FROM membership_cancellations").Scan(&n); err != nil || n != 0 {
-		t.Fatal("migration invented past work", n, err)
-	}
-	if err := reopened.CleanupOriginals(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestMembershipUndoFanoutIsBoundedAndResumable(t *testing.T) {
 	s, d, _ := goneFixture(t)
 	ctx := context.Background()
-	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<260)
- INSERT INTO members(actor,host,inbox,follow_id,target,state) SELECT 'https://peer-'||i||'.example/actor','peer-'||i||'.example','https://peer-'||i||'.example/inbox','https://peer-'||i||'.example/follow','https://relay.example/actor','approved' FROM n`); err != nil {
-		t.Fatal(err)
+	for i := 1; i <= 260; i++ {
+		host := fmt.Sprintf("peer-%d.example", i)
+		u := "https://" + host
+		if err := s.Subscribe(ctx, Member{Actor: u + "/actor", Host: host, Inbox: u + "/inbox", FollowID: u + "/follow", Target: s.base + "/actor"}, true); err != nil {
+			t.Fatal(err)
+		}
 	}
+	finishFixtureAccepts(t, s)
 	boost := IncomingActivity{ID: "https://destination.example/boost", Actor: "https://destination.example/bot", Author: "https://source.example/alice", Host: "destination.example", Kind: "Announce", Object: "https://source.example/note", Mode: "reference", Public: true}
 	if err := s.Ingest(ctx, boost); err != nil {
 		t.Fatal(err)

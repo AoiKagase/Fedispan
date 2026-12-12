@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	_ "modernc.org/sqlite"
 	"path/filepath"
 	"testing"
@@ -207,34 +206,6 @@ func TestLifecyclePreviousRecipientsAndOriginalCompletion(t *testing.T) {
 	jobs, _ = s.Batch(ctx, "pending", now(), 20)
 	if len(jobs) != 1 {
 		t.Fatal("previous recipient lost", len(jobs))
-	}
-}
-
-func TestLifecycleLegacyMigrationKeepsIdentityAndDelivery(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, e := sql.Open("sqlite", path)
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, e = db.Exec(schema + `;INSERT INTO metadata VALUES('base_url','https://relay.example');INSERT INTO metadata VALUES('actor_key_sha256','example-fingerprint');INSERT INTO members VALUES('https://source.example/actor','source.example','https://source.example/inbox','https://source.example/follow','https://relay.example/actor','approved');INSERT INTO messages(id,kind,body,created) VALUES('https://relay.example/control','Accept',x'7b7d',1);INSERT INTO deliveries(id,message_id,recipient,recipient_follow,inbox,created,updated) VALUES('delivery','https://relay.example/control','https://source.example/actor','https://source.example/follow','https://source.example/inbox',1,1);PRAGMA user_version=1;`)
-	db.Close()
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, e := Open(ctx, path, "https://relay.example")
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	var fingerprint string
-	if e = s.db.QueryRow("SELECT value FROM metadata WHERE key='actor_key_sha256'").Scan(&fingerprint); e != nil || fingerprint != "example-fingerprint" {
-		t.Fatal("identity changed", e)
-	}
-	var n int
-	s.db.QueryRow("SELECT count(*) FROM deliveries WHERE id='delivery'").Scan(&n)
-	if n != 1 {
-		t.Fatal("migration lost outbox")
 	}
 }
 
