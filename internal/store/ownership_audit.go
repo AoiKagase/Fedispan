@@ -22,19 +22,7 @@ type OwnershipAudit struct {
 // reports object URIs, body bytes, signatures or key material.
 func AuditOwnershipFile(ctx context.Context, path, base string) (OwnershipAudit, error) {
 	var report OwnershipAudit
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return report, err
-	}
-	normalized := filepath.ToSlash(absolute)
-	if !strings.HasPrefix(normalized, "/") {
-		normalized = "/" + normalized
-	}
-	uri := &url.URL{Scheme: "file", Path: normalized}
-	q := uri.Query()
-	q.Set("mode", "ro")
-	uri.RawQuery = q.Encode()
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := openAuditDB(path)
 	if err != nil {
 		return report, err
 	}
@@ -84,4 +72,24 @@ func AuditOwnershipFile(ctx context.Context, path, base string) (OwnershipAudit,
 		}
 	}
 	return report, t.Commit()
+}
+
+func openAuditDB(path string) (*sql.DB, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	normalized := filepath.ToSlash(absolute)
+	if !strings.HasPrefix(normalized, "/") {
+		normalized = "/" + normalized
+	}
+	uri := &url.URL{Scheme: "file", Path: normalized}
+	q := uri.Query()
+	q.Set("mode", "ro")
+	uri.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
 }

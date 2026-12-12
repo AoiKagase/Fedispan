@@ -173,7 +173,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -221,6 +221,19 @@ func run() error {
 		return e
 	}
 	defer lock.Close()
+	if args[0] == "check-invitations" {
+		if len(args) != 1 {
+			return fmt.Errorf("check-invitations takes no arguments")
+		}
+		report, err := inspectInvitations(ctx, c, dbPath, keyPath)
+		if err != nil {
+			return err
+		}
+		if err := printJSON(report); err != nil {
+			return err
+		}
+		return report.Gate()
+	}
 	if args[0] == "audit-ownership" {
 		if len(args) != 1 {
 			return fmt.Errorf("audit-ownership takes no arguments")
