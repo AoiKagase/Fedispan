@@ -13,6 +13,7 @@ func TestReview9DeferredUndoCapacityAndSnapshot(t *testing.T) {
 	if err := s.Subscribe(ctx, Member{Actor: "https://other.example/actor", Host: "other.example", Inbox: "https://other.example/inbox", FollowID: "https://other.example/follow", Target: s.base + "/actor"}, true); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	for n := 0; n < 5; n++ {
 		c := incoming(fmt.Sprintf("undo-window-%d", n), "Create")
 		c.Object = fmt.Sprintf("https://source.example/undo-note-%d", n)
@@ -38,7 +39,7 @@ func TestReview9DeferredUndoCapacityAndSnapshot(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.state IN ('pending','queued')").Scan(&pending); err != nil || pending != 10 {
 		t.Fatal("Undo fanout ignored bounded capacity", pending, err)
 	}
-	if err := s.db.QueryRow("SELECT count(*) FROM deferred_undos").Scan(&deferred); err != nil || deferred != 0 {
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='deferred_undos'").Scan(&deferred); err != nil || deferred != 0 {
 		t.Fatal("deferred recipients lost", deferred, err)
 	}
 	if err := s.db.QueryRow("SELECT count(*) FROM membership_cancellations WHERE completed<>0").Scan(&complete); err != nil || complete != 1 {
@@ -75,42 +76,5 @@ func TestReview9DeferredUndoCapacityAndSnapshot(t *testing.T) {
 	}
 	if err := r.db.QueryRow("SELECT count(*) FROM membership_cancellations WHERE completed<>0").Scan(&complete); err != nil || complete != 1 {
 		t.Fatal("drained task did not complete", complete, err)
-	}
-}
-
-func TestReview9ActorDeferredUndoRetainsFrozenTuple(t *testing.T) {
-	s, c := stagedActorFixture(t)
-	ctx := context.Background()
-	for n := 0; n < 3; n++ {
-		next := c
-		next.ID = fmt.Sprintf("https://source.example/actor-undo-%d", n)
-		next.Object = fmt.Sprintf("https://source.example/actor-note-%d", n)
-		if err := s.Ingest(ctx, next); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	stagedDelete(t, s, c)
-	if _, err := s.db.Exec(`INSERT INTO deferred_undos SELECT 'actor',c.id,m.id,'https://destination.example/actor','https://destination.example/follow','https://destination.example/inbox',unixepoch() FROM actor_cancellations c CROSS JOIN messages m WHERE m.kind='Announce' AND m.mode='reference'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Undo(ctx, "https://destination.example/undo-follow", "https://destination.example/actor", "https://destination.example/follow", s.base+"/actor"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Subscribe(ctx, Member{Actor: "https://destination.example/actor", Host: "destination.example", Inbox: "https://destination.example/new-inbox", FollowID: "https://destination.example/new-follow", Target: s.base + "/actor"}, true); err != nil {
-		t.Fatal(err)
-	}
-	for n := 0; n < 10; n++ {
-		if err := s.AdvanceActorDeletions(ctx, 128); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var deferred int
-	if err := s.db.QueryRow("SELECT count(*) FROM deferred_undos WHERE task_kind='actor'").Scan(&deferred); err != nil || deferred != 0 {
-		t.Fatal("obsolete candidate did not retire", deferred, err)
-	}
-	var inherited int
-	if err := s.db.QueryRow(`SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.recipient_follow='https://destination.example/new-follow'`).Scan(&inherited); err != nil || inherited != 0 {
-		t.Fatal("new Follow inherited old notification", inherited, err)
 	}
 }

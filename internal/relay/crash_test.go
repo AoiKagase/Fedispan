@@ -67,6 +67,16 @@ func TestHTTPCommitCrashRecovery(t *testing.T) {
 	}
 	j := jobs[0]
 	if helper {
+		if os.Getenv("FEDISPAN_HTTP_CRASH_MODE") == "before_attempt" {
+			d, err := s.Delivery(ctx, j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.Eligible(ctx, d); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			os.Exit(73)
+		}
 		k, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			t.Fatal(err)
@@ -75,6 +85,9 @@ func TestHTTPCommitCrashRecovery(t *testing.T) {
 		// Local HTTP routing is confined to the injected test transport. The
 		// production SSRF-protected client is never modified.
 		a.HTTP = &http.Client{Transport: crashTransport(func(r *http.Request) (*http.Response, error) {
+			if os.Getenv("FEDISPAN_HTTP_CRASH_MODE") == "before_post" {
+				os.Exit(73)
+			}
 			request, err := http.NewRequestWithContext(r.Context(), r.Method, os.Getenv("FEDISPAN_HTTP_CRASH_ENDPOINT"), r.Body)
 			if err != nil {
 				return nil, err
@@ -110,13 +123,23 @@ func TestHTTPCommitCrashRecovery(t *testing.T) {
 		c := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHTTPCommitCrashRecovery$")
 		c.Env = append(os.Environ(), "FEDISPAN_HTTP_CRASH_DB="+path, "FEDISPAN_HTTP_CRASH_ENDPOINT="+server.URL, "FEDISPAN_HTTP_CRASH_MODE="+mode)
 		output, err := c.CombinedOutput()
-		if mode == "crash" {
+		if mode != "recover" {
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 73 {
 				t.Fatalf("missing HTTP crash boundary: %v %s", err, output)
 			}
 		} else if err != nil {
 			t.Fatalf("recovery child: %v %s", err, output)
+		}
+	}
+	for _, mode := range []string{"before_attempt", "before_post"} {
+		child(mode)
+		d, err := s.Delivery(ctx, j)
+		mu.Lock()
+		count := len(received)
+		mu.Unlock()
+		if err != nil || d.State != "pending" || count != 0 {
+			t.Fatal(mode, d.State, count, err)
 		}
 	}
 	child("crash")

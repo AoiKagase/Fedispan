@@ -5,11 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"example.com/fedispan/internal/federation"
 	"os"
 	"strings"
 	"time"
-
-	"example.com/fedispan/internal/federation"
 )
 
 type IncomingActivity struct {
@@ -31,35 +30,6 @@ type IncomingActivity struct {
 }
 type AnnounceRecord struct{ ID, Actor, Object, Author string }
 
-func migrateLifecycle(ctx context.Context, db *sql.DB) error {
-	t, e := db.BeginTx(ctx, nil)
-	if e != nil {
-		return e
-	}
-	defer t.Rollback()
-	_, e = t.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN mode TEXT NOT NULL DEFAULT 'reference';
- ALTER TABLE messages ADD COLUMN source_activity TEXT NOT NULL DEFAULT '';
- ALTER TABLE messages ADD COLUMN original_expires INTEGER NOT NULL DEFAULT 0;
- ALTER TABLE objects ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
- CREATE TABLE activity_sources(id TEXT PRIMARY KEY,actor TEXT NOT NULL,kind TEXT NOT NULL,object_ref TEXT NOT NULL,author TEXT NOT NULL,target TEXT NOT NULL,mode TEXT NOT NULL,signature TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,created INTEGER NOT NULL);
- CREATE INDEX activity_sources_object ON activity_sources(object_ref);
- CREATE TABLE lifecycle_tombstones(target TEXT NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(target,actor,kind));
- CREATE TABLE lifecycle_recipients(object_ref TEXT NOT NULL,recipient TEXT NOT NULL,recipient_follow TEXT NOT NULL,PRIMARY KEY(object_ref,recipient,recipient_follow));
- CREATE TABLE activity_recipients(activity_id TEXT NOT NULL,recipient TEXT NOT NULL,PRIMARY KEY(activity_id,recipient));
- INSERT OR IGNORE INTO activity_recipients SELECT m.source_activity,d.recipient FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.source_activity<>'';
- INSERT OR IGNORE INTO lifecycle_recipients SELECT m.object_ref,d.recipient,d.recipient_follow FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.object_ref<>'';
- CREATE INDEX messages_source_activity ON messages(source_activity);
- CREATE TABLE lifecycle_delivery_counts(kind TEXT NOT NULL CHECK(kind IN ('Create','Announce','Update','Delete','Undo')),mode TEXT NOT NULL CHECK(mode IN ('original','reference')),state TEXT NOT NULL CHECK(state IN ('sent','dead')),value INTEGER NOT NULL,PRIMARY KEY(kind,mode,state));
- INSERT INTO lifecycle_delivery_counts SELECT kind,'reference',state,count(*) FROM delivery_events WHERE kind IN ('Create','Announce','Update','Delete','Undo') GROUP BY kind,state;
- CREATE TRIGGER lifecycle_delivery_count AFTER UPDATE OF state ON deliveries WHEN NEW.state IN ('sent','dead') AND OLD.state IN ('pending','queued') BEGIN
- INSERT INTO lifecycle_delivery_counts SELECT kind,mode,NEW.state,1 FROM messages WHERE id=NEW.message_id AND kind IN ('Create','Announce','Update','Delete','Undo') ON CONFLICT(kind,mode,state) DO UPDATE SET value=value+1;
- END;
- PRAGMA user_version=8;`)
-	if e != nil {
-		return e
-	}
-	return t.Commit()
-}
 func (s *Store) KnownAnnounce(ctx context.Context, id string) (AnnounceRecord, error) {
 	var a AnnounceRecord
 	e := s.db.QueryRowContext(ctx, "SELECT id,actor,object_ref,author FROM activity_sources WHERE id=? AND kind='Announce'", id).Scan(&a.ID, &a.Actor, &a.Object, &a.Author)
@@ -104,6 +74,15 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if e != nil {
 			return e
 		}
+		var account, closing bool
+		if err := t.QueryRowContext(ctx, "SELECT mode='mutual_account',EXISTS(SELECT 1 FROM reverse_follows x WHERE x.follow_id=members.follow_id AND x.phase='closing') FROM members WHERE actor=?", source.Actor).Scan(&account, &closing); err != nil {
+			return err
+		}
+		if account && !control && (c.Actor != source.Actor || c.Kind != "Announce" && c.Author != source.Actor) {
+			return ErrForbidden
+		}
+		// An account may retire its own registered identity before its first post.
+		selfDelete := c.Kind == "Delete" && c.Actor == source.Actor && c.Object == source.Actor
 		var hardBlocked int
 		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM communication_blocks b JOIN members m ON m.actor=b.actor WHERE m.host IN (?,?,?)", source.Host, federation.Host(c.Actor), federation.Host(c.Author)).Scan(&hardBlocked); e != nil {
 			return e
@@ -118,7 +97,7 @@ func (s *Store) Ingest(ctx context.Context, c IncomingActivity) error {
 		if opted > 0 && !control {
 			return ErrForbidden
 		}
-		if control && (source.State != "approved" || opted > 0) {
+		if control && !(selfDelete && closing) && (account && !selfDelete || source.State != "approved" || opted > 0) {
 			if e = historicalControl(ctx, t, c, source); e != nil {
 				return e
 			}
@@ -553,7 +532,6 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 		"enqueue_window_stale":                   "SELECT count(*) FROM enqueue_reservations WHERE state='held' AND reserved<unixepoch()-300",
 		"enqueue_observed_retry":                 "SELECT count(*) FROM enqueue_reservations r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE r.wait_kind='retry' AND d.state IN ('pending','queued')",
 		"enqueue_observed_delay":                 "SELECT count(*) FROM enqueue_reservations r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE r.wait_kind='delay' AND d.state IN ('pending','queued')",
-		"deferred_undo_pending":                  "SELECT count(*) FROM deferred_undos",
 		"membership_cancellation_pending":        "SELECT count(*) FROM membership_cancellations WHERE completed=0",
 		"membership_cancellation_completed":      "SELECT count(*) FROM membership_cancellations WHERE completed<>0",
 		"cleanup_due_messages":                   "SELECT count(*) FROM original_cleanup_due WHERE expires<=unixepoch()",
@@ -568,7 +546,6 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 		"quarantined_objects":                    "SELECT count(*) FROM object_quarantine",
 		"tentative_objects":                      "SELECT count(*) FROM tentative_objects",
 		"verified_aliases":                       "SELECT count(*) FROM verified_aliases",
-		"legacy_alias_claims":                    "SELECT count(*) FROM legacy_alias_claims",
 		"enqueue_backoff":                        "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.next_at>unixepoch()",
 		"enqueue_unknown":                        "SELECT count(*) FROM enqueue_retries r JOIN deliveries d ON d.id=r.delivery_id AND d.generation=r.generation WHERE d.state='pending' AND r.error_class='unknown'",
 		"queue_identity_mismatch":                "SELECT count(*) FROM deliveries WHERE last_error LIKE 'stored queue identity mismatch%'",
@@ -660,11 +637,15 @@ func (s *Store) AggregateLifecycle(ctx context.Context) (map[string]int64, error
 	return counts, nil
 }
 
-func lifecycleMembers(ctx context.Context, t *sql.Tx, object, host string, previous bool) ([]Member, error) {
-	q := "SELECT " + memberColumns + " FROM members WHERE state='approved' AND host<>? ORDER BY actor"
+func lifecycleMembers(ctx context.Context, t *sql.Tx, object, host string, previous, ordinary bool) ([]Member, error) {
+	policy := "r.state='approved'"
+	if ordinary {
+		policy = readyRecipientSQL
+	}
+	q := "SELECT " + memberColumns + " FROM members r WHERE " + policy + " AND host<>? ORDER BY actor"
 	args := []any{host}
 	if previous {
-		q = "SELECT " + memberColumns + " FROM members WHERE state='approved' AND EXISTS(SELECT 1 FROM lifecycle_recipients r WHERE r.object_ref=? AND r.recipient=members.actor) ORDER BY actor"
+		q = "SELECT " + memberColumns + " FROM members r WHERE " + policy + " AND EXISTS(SELECT 1 FROM lifecycle_recipients prior WHERE prior.object_ref=? AND prior.recipient=r.actor) ORDER BY actor"
 		args = []any{object}
 	}
 	rows, e := t.QueryContext(ctx, q, args...)
@@ -683,7 +664,7 @@ func lifecycleMembers(ctx context.Context, t *sql.Tx, object, host string, previ
 	return ms, rows.Err()
 }
 func (s *Store) forwardTx(ctx context.Context, t *sql.Tx, c IncomingActivity, source Member, previous bool) error {
-	ms, e := lifecycleMembers(ctx, t, c.Object, c.Host, previous)
+	ms, e := lifecycleMembers(ctx, t, c.Object, c.Host, previous, c.Kind != "Delete" && c.Kind != "Undo")
 	if c.Kind == "Delete" && c.Object == c.Actor {
 		ms, e = actorDeletionMembers(ctx, t, c.Actor)
 	}

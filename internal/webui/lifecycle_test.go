@@ -53,7 +53,7 @@ func TestLifecycleOverviewAndMetricsRequireAuthentication(t *testing.T) {
 			t.Fatalf("%s lacks aggregate: %d", tc.path, w.Code)
 		}
 		if tc.path == "/admin" {
-			for _, expected := range []string{"最古の未完了指示", "最大連続失敗", "投入枠", "未展開Undo", "なし"} {
+			for _, expected := range []string{"最古の未完了指示", "最大連続失敗", "投入枠", "なし"} {
 				if !strings.Contains(w.Body.String(), expected) {
 					t.Fatalf("admin missing %s", expected)
 				}

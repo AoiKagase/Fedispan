@@ -35,6 +35,8 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
+	Mutual         map[string]store.MutualState
+	MutualForm     mutualForm
 	LedgerObserved time.Time
 	LedgerStale    bool
 	Proxy          federation.ProxySnapshot
@@ -48,6 +50,7 @@ type page struct {
 	FetchTemporary, FetchPermanent, NormalizationLimited                 uint64
 	Oldest                                                               int64
 	Members                                                              []store.Member
+	AcceptStates                                                         map[string]string
 	MembershipEvents                                                     []store.MembershipEvent
 	ActorCancellations                                                   []store.ActorCancellationProgress
 	Restrictions                                                         map[string]store.MemberRestriction
@@ -382,6 +385,12 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	case "members":
 		p.Members, err = v.s.Members(ctx)
 		if err == nil {
+			p.Mutual, err = v.s.MutualStates(ctx)
+		}
+		if err == nil {
+			p.AcceptStates, err = v.s.AcceptStates(ctx)
+		}
+		if err == nil {
 			p.MembershipEvents, err = v.s.MembershipEvents(ctx)
 		}
 		if err == nil {
@@ -442,15 +451,24 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	v.render(w, 200, p)
 }
+
+type mutualForm struct {
+	Mode, Inbox, Target, FollowID, ReverseID string
+}
+
+func readMutualForm(r *http.Request) mutualForm {
+	return mutualForm{Mode: r.PostForm.Get("mode"), Inbox: r.PostForm.Get("inbox"), Target: r.PostForm.Get("target"), FollowID: r.PostForm.Get("follow"), ReverseID: r.PostForm.Get("reverse")}
+}
+
 func (v *server) validateAction(r *http.Request) (string, string, error) {
 	op, arg := r.PostForm.Get("action"), r.PostForm.Get("argument")
 	switch op {
-	case "approve", "reject", "suspend", "unblock", "listing-show", "listing-hide":
+	case "approve", "reject", "suspend", "unblock", "listing-show", "listing-hide", "mutual-approve", "mutual-reject", "mutual-end", "mutual-abandon":
 		host := federation.Host(arg)
 		if host == "" || (!v.allowed[host] && op != "suspend" && op != "listing-hide") {
 			return "", "", fmt.Errorf("not invited")
 		}
-	case "retry":
+	case "retry", "mutual-retry":
 		if len(arg) != 64 {
 			return "", "", fmt.Errorf("invalid delivery")
 		}
@@ -465,7 +483,7 @@ func (v *server) confirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid operation", 400)
 		return
 	}
-	v.render(w, 200, page{Admin: true, Confirm: true, Base: v.base, CSRF: CSRF(r), Action: op, Argument: arg, Generation: r.PostForm.Get("generation"), PublicData: PublicData{Version: version.Version}})
+	v.render(w, 200, page{Admin: true, Confirm: true, Base: v.base, CSRF: CSRF(r), Action: op, Argument: arg, Generation: r.PostForm.Get("generation"), MutualForm: readMutualForm(r), PublicData: PublicData{Version: version.Version}})
 }
 func (v *server) action(w http.ResponseWriter, r *http.Request) {
 	op, arg, err := v.validateAction(r)
@@ -476,6 +494,19 @@ func (v *server) action(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	switch op {
+	case "mutual-approve", "mutual-reject", "mutual-end", "mutual-abandon":
+		f := readMutualForm(r)
+		m := store.Member{Actor: arg, Host: federation.Host(arg), Inbox: f.Inbox, Target: f.Target, FollowID: f.FollowID}
+		var generation []int
+		if op == "mutual-abandon" {
+			g, e := strconv.Atoi(r.PostForm.Get("generation"))
+			if e != nil || g < 0 {
+				http.Error(w, "invalid generation", 400)
+				return
+			}
+			generation = []int{g}
+		}
+		err = v.s.MutualAction(ctx, strings.TrimPrefix(op, "mutual-"), m, f.Mode, f.ReverseID, generation...)
 	case "approve":
 		err = v.s.Approve(ctx, arg)
 	case "reject":
@@ -492,13 +523,18 @@ func (v *server) action(w http.ResponseWriter, r *http.Request) {
 		err = v.s.SetPublicListing(ctx, arg, true)
 	case "listing-hide":
 		err = v.s.SetPublicListing(ctx, arg, false)
-	case "retry":
+	case "retry", "mutual-retry":
 		generation, e := strconv.Atoi(r.PostForm.Get("generation"))
 		if e != nil || generation < 0 {
 			http.Error(w, "invalid generation", 400)
 			return
 		}
-		err = v.s.RetryGeneration(ctx, arg, generation)
+		if op == "mutual-retry" {
+			f := readMutualForm(r)
+			err = v.s.RetryMutual(ctx, arg, generation, f.FollowID, f.ReverseID)
+		} else {
+			err = v.s.RetryGeneration(ctx, arg, generation)
+		}
 	}
 	if err != nil {
 		slog.Warn("admin action failed", "action", op)

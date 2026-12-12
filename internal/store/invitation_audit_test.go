@@ -31,12 +31,13 @@ func TestInvitationReadOnlyAudit(t *testing.T) {
 		valid     bool
 		count     int
 	}{
-		{21, s.base, "fixture", all, true, 0},
-		{21, s.base, "fixture", nil, true, 2},
-		{21, s.base, "wrong", nil, false, 0},
-		{21, "https://other.example", "fixture", nil, false, 0},
+		{SchemaVersion, s.base, "fixture", all, true, 0},
+		{SchemaVersion, s.base, "fixture", nil, true, 2},
+		{SchemaVersion, s.base, "wrong", nil, false, 0},
+		{SchemaVersion, "https://other.example", "fixture", nil, false, 0},
 		{20, s.base, "fixture", nil, false, 0},
 		{22, s.base, "fixture", nil, false, 0},
+		{24, s.base, "fixture", nil, false, 0},
 	} {
 		if _, err := s.db.Exec(fmt.Sprintf("PRAGMA user_version=%d", tc.version)); err != nil {
 			t.Fatal(err)
@@ -47,7 +48,7 @@ func TestInvitationReadOnlyAudit(t *testing.T) {
 			t.Fatal(tc.version, err, r.Result)
 		}
 		if tc.valid {
-			if r.Schema != 21 || r.Base != s.base || r.Pending != 0 || (r.Gate() == nil) != (tc.count == 0) {
+			if r.Schema != SchemaVersion || r.Base != s.base || r.Pending != 0 || (r.Gate() == nil) != (tc.count == 0) {
 				t.Fatal("unexpected report")
 			}
 			data, err := json.Marshal(r)

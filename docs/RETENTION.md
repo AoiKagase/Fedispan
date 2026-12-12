@@ -1,6 +1,6 @@
 # 長期保持と安全性台帳
 
-現行スキーマはv20。v19投入予約を維持し、source予約triggerのみ差し替えます。新規Undoは件数上限を設けず有界Txでpending配送へ直接展開し、旧未展開台帳の残件はundo_waitで排出します。DBファイルのサイズ抑止を取消展開の停止条件にはしません。[公開ゲート](RELEASE-GATES.md)と[段階処理](ACTOR-DELETE-STAGING.md)を併読してください。
+現行スキーマはv22。参照Undoは有界トランザクションでpending配送へ直接展開します。DBファイルのサイズ抑止を取消展開の停止条件にはしません。[公開ゲート](RELEASE-GATES.md)と[第11次報告](REVIEW11-REPORT.md)を併読してください。
 
 通常運用の清掃は毎分・件数制限付き。安全性情報を期限だけで消さない。
 原本の消去は論理消去であり、WAL・バックアップ・SSDの物理消去を保証しない。
@@ -8,11 +8,11 @@
 | 台帳 | 現行保持方針・理由 |
 | --- | --- |
 | enqueue_reservations | 投入結果不明もheldとして保持。試行開始・明示待機例外・取消で解放し、終端/世代変更では削除。時間だけで再投入しない |
-| deferred_undos | v19残件だけを排出。新規挿入なし。展開または現在資格の不一致確認までFollow/Inboxを保持し、残件中は取消完了とせずGC保護を維持 |
+| Accept | 現在の承認が参照する配送行とメッセージを保持。退会・世代交代後は通常の保持期間を適用 |
 | follow_history | 恒久予約。過去Follow IDの再利用と旧世代復活を防ぐ。消失した旧履歴は捏造しない |
 | tentative_objects | 7日。受信時最大1000件、定期清掃は指定件数まで。恒久版障壁とは独立 |
 | verified_objects / verified_aliases | 所有権・alias対応を恒久保持。本文の寿命と分離 |
-| legacy_alias_claims / object_quarantine | 旧証拠と隔離を保持。自動割当て・隔離解除なし |
+| object_quarantine | 隔離条件を保持。自動割当て・隔離解除なし |
 | objects | 著者・版・withdrawnを保持。削除Actor台帳と合わせて復活防止に使用 |
 | activity_sources | 活動主体と参加世代・取消関係を保持。新規重複制御の増幅を抑止 |
 | messages | 公開原本はoriginal_retention_hoursまで。終端・参照なし・withdrawn等の条件で通常清掃。Delete/Undo原本を公開投稿の取消SQLで消さない |

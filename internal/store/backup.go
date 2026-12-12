@@ -39,15 +39,14 @@ func CheckSnapshot(ctx context.Context, path, base string) error {
 	if err = db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 		return fmt.Errorf("backup integrity check failed")
 	}
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version < 0 || version > SchemaVersion {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		return fmt.Errorf("unsupported backup schema")
 	}
 	if err = db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key='base_url'").Scan(&saved); err != nil || saved != base {
 		return fmt.Errorf("backup identity mismatch")
 	}
-	var tables int
-	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('metadata','members','receipts','messages','deliveries')").Scan(&tables); err != nil || tables != 5 {
-		return fmt.Errorf("backup schema is incomplete")
+	if err = checkCatalog(ctx, db); err != nil {
+		return err
 	}
 	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {

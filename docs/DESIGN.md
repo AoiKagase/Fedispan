@@ -1,6 +1,6 @@
 # FediSpan 設計ノート
 
-現行はSQLite v21・mkq v1.8.0（公式AddBulk）です。通常Activityの202、HTTP 410の資格照合と解除commit、大規模参加解除とActor Deleteの承認済み段階処理を維持します。招待除外auditのv21移行・取得rate・停止予算と残存REDは[第10次報告](REVIEW10-REPORT.md)、投入窓・Undo直接展開・旧台帳排出・期限保守は[第9次報告](REVIEW9-REPORT.md)を参照してください。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
+現行はSQLite v22・mkq v1.8.0（公式AddBulk）です。通常Activityの202、HTTP 410の資格照合と解除commit、大規模参加解除とActor Deleteの承認済み段階処理を維持します。新規初期化とAcceptの配送条件は[第11次報告](REVIEW11-REPORT.md)、招待除外・取得予算・停止予算の経緯は[第10次報告](REVIEW10-REPORT.md)、投入窓・Undo直接展開・旧台帳排出・期限保守は[第9次報告](REVIEW9-REPORT.md)を参照してください。詳細は[LIFECYCLE](LIFECYCLE.md)、実装済み/残作業は[IMPLEMENTATION](IMPLEMENTATION.md)、公開判定は[RELEASE-GATES](RELEASE-GATES.md)を参照してください。節内のv番号は導入時点です。
 
 ## 明示的な外部通信プロキシ
 
@@ -91,7 +91,7 @@ PRAGMA secure_delete=1を各接続で設定し、毎分の清掃後はPASSIVE ch
 正式名称 FediSpan / 実行名 fedispan。モジュール名は所有者未確定のため `example.com/fedispan`。
 `internal/version` をCLI version・NodeInfo・送信User-Agentで共有し、初期バージョンは `0.1.0-dev`。
 Redis prefixの既定値は `fedispan`。旧prefixやDBファイル名を使っていた環境は停止・バックアップ後に明示的に移行する。
-DB名は `fedispan.sqlite3`。旧DBファイル名やActor秘密鍵の自動移動・削除・再生成はしない。現DBのスキーマは、更新前のバックアップを前提にバージョン管理して移行する。既存base_urlの一致をスキーマ変更より先に検証する。
+DB名は `fedispan.sqlite3`。旧DBファイル名やActor秘密鍵の自動移動・削除・再生成はしない。空DBにはv22を直接作成し、既存DBはv22とbase_urlの一致を要求する。旧版からの移行は行わない。
 Actor ID・base_url・署名鍵は名称変更と別の永続アイデンティティであり、再生成しない。
 preferredUsernameとWebFingerの正規ハンドルは `handler`。ソフトウェア名・バイナリ名とは独立させ、旧 `fedispan` / `relay` ハンドルも発見用エイリアスとして維持する。Actor ID・署名鍵は変更しない。
 mkqはv1.7.0を採用し、EnqueueBatchの部分成功契約とRedisの参照payloadを維持する。

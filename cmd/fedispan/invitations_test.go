@@ -87,7 +87,7 @@ func TestInvitationCommand(t *testing.T) {
 			Count *int `json:"excluded_count"`
 		}
 		data := call(code, "check-invitations")
-		if err := json.Unmarshal([]byte(data), &r); err != nil || r.Count == nil || *r.Count != len(r.Excluded) || r.Result != result || r.Schema != 21 || r.Base != base {
+		if err := json.Unmarshal([]byte(data), &r); err != nil || r.Count == nil || *r.Count != len(r.Excluded) || r.Result != result || r.Schema != store.SchemaVersion || r.Base != base {
 			t.Fatal("incorrect audit result", err, r.Result)
 		}
 		if code == 1 && (len(r.Excluded) != 1 || r.Excluded[0].State != "pending" || r.Excluded[0].Host != "peer.example") {

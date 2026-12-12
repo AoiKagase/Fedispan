@@ -1,0 +1,31 @@
+{{define "peer"}}
+<div class="fine identifier">
+  {{.Mode}} ・ {{if eq .Phase "accepted"}}相互成立{{else if eq .Phase "closing"}}解除処理中{{else if eq .Phase "closed"}}終了{{else}}{{.Phase}}{{end}}
+  <div>逆Follow配送 {{or .FollowState "未作成"}} ・ 逆Undo配送 {{or .UndoState "未作成"}}</div>
+  {{if .ReverseID}}<div>逆Follow ID {{.ReverseID}}</div>{{end}}
+  {{if .Deadline}}<div>応答期限 {{directiveTime .Deadline}}</div>{{end}}
+  {{if .Reason}}<div>終了理由 {{.Reason}}</div>{{end}}
+</div>
+{{end}}
+
+{{define "peer-confirm"}}
+{{with .MutualForm}}
+{{if .FollowID}}
+<div class="identifier">
+  {{if .Mode}}
+  <p>{{.Mode}} ・ {{if eq .Mode "mutual_account"}}指定本人に限り受信を許可します。{{else}}参加ホスト全体からの受信を許可します。{{end}}通常配送はAccept送信成功と相互成立後の新着から始まります。</p>
+  <p>Inbox {{.Inbox}}</p><p>受信対象 {{.Target}}</p>
+  <input type="hidden" name="mode" value="{{.Mode}}">
+  <input type="hidden" name="inbox" value="{{.Inbox}}">
+  <input type="hidden" name="target" value="{{.Target}}">
+  {{end}}
+  <p>受信Follow ID {{.FollowID}}</p>
+  {{if .ReverseID}}<p>逆Follow ID {{.ReverseID}}</p>{{end}}
+  <input type="hidden" name="follow" value="{{.FollowID}}">
+  <input type="hidden" name="reverse" value="{{.ReverseID}}">
+</div>
+{{end}}
+{{end}}
+{{if eq .Action "mutual-abandon"}}<p class="warning">相手側の解除状況を確認後に打ち切ってください。以後は逆Undoを再送できません。</p>{{end}}
+{{if .Generation}}<p>配送世代 {{.Generation}}</p>{{end}}
+{{end}}

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -34,48 +33,8 @@ func TestReview9FixUndoOverflowStillCompletesCancellation(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM membership_cancellations WHERE completed<>0").Scan(&complete); err != nil || complete != 1 {
 		t.Fatal("overflow pinned cancellation", complete, err)
 	}
-	if err := s.db.QueryRow("SELECT count(*) FROM deferred_undos").Scan(&deferred); err != nil || deferred != 0 {
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='deferred_undos'").Scan(&deferred); err != nil || deferred != 0 {
 		t.Fatal("new Undo was deferred", deferred, err)
-	}
-}
-
-func TestReview9FixLegacyDeferredUndoResumes(t *testing.T) {
-	s := lifecycleStore(t)
-	ctx := context.Background()
-	j := review9WindowJobs(t, s, 1)[0]
-	if err := s.tx(ctx, func(tx *sql.Tx) error {
-		if err := stageMembershipTx(ctx, tx, "https://source.example/actor", "https://source.example/follow", "left", "remote_unfollow"); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO deferred_undos SELECT 'membership',cast(c.event_id AS TEXT),d.message_id,d.recipient,d.recipient_follow,d.inbox,unixepoch() FROM membership_cancellations c CROSS JOIN deliveries d WHERE d.id=?;
- UPDATE membership_cancellations SET phase='undo_wait';PRAGMA user_version=19;`, j.DeliveryID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	path, base := s.path, s.base
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	r, err := Open(ctx, path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	for n := 0; n < 10; n++ {
-		if err := r.AdvanceMembershipCancellations(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var pending, complete int
-	if err := r.db.QueryRow("SELECT count(*) FROM deferred_undos").Scan(&pending); err != nil || pending != 0 {
-		t.Fatal(pending, err)
-	}
-	if err := r.db.QueryRow("SELECT count(*) FROM membership_cancellations WHERE completed<>0").Scan(&complete); err != nil || complete != 1 {
-		t.Fatal(complete, err)
-	}
-	if err := r.db.QueryRow("SELECT count(*) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE m.kind='Undo' AND d.state='pending'").Scan(&pending); err != nil || pending != 1 {
-		t.Fatal("legacy Undo lost", pending, err)
 	}
 }
 

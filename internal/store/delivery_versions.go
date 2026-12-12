@@ -48,6 +48,9 @@ func (s *Store) BeginAttempt(ctx context.Context, j jobqueue.Job) (bool, error) 
 		if err != nil || !allowed {
 			return err
 		}
+		if err := s.reverseAttempt(ctx, t, j.DeliveryID); err != nil {
+			return err
+		}
 		if err := recordVersion(ctx, t, j, false); err != nil {
 			return err
 		}

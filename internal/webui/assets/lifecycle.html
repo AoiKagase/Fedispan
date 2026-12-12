@@ -4,7 +4,7 @@
 <tr><td>参加解除</td><td>{{directiveTime (index .Lifecycle "membership_cancellation_oldest_created")}}</td><td>{{index .Lifecycle "membership_cancellation_failures_max"}}</td></tr>
 <tr><td>Actor削除・通知</td><td>{{directiveTime (index .Lifecycle "actor_cancellation_oldest_created")}}</td><td>{{index .Lifecycle "actor_cancellation_failures_max"}}</td></tr>
 </tbody></table></div>
-<p class="fine muted">投入枠：通常 {{index .Lifecycle "enqueue_window_held_normal"}} · 制御 {{index .Lifecycle "enqueue_window_held_control"}}。未展開Undo {{index .Lifecycle "deferred_undo_pending"}}。</p>
+<p class="fine muted">投入枠：通常 {{index .Lifecycle "enqueue_window_held_normal"}} · 制御 {{index .Lifecycle "enqueue_window_held_control"}}。</p>
 {{if index .Lifecycle "enqueue_window_stale"}}<p role="status">投入予約が5分以上滞留しています（{{index .Lifecycle "enqueue_window_stale"}}件）。配送一覧とキューの状態を確認してください。</p>{{end}}
 <p class="fine muted">直近に観測した待機：再試行 {{index .Lifecycle "enqueue_observed_retry"}} · Delay {{index .Lifecycle "enqueue_observed_delay"}}。Redisの現在件数とは一致しない場合があります。</p>
 <div class="summary"><p>旧版の抑止<strong>{{index .Lifecycle "stale_suppressed"}}</strong></p><p>atomUri不一致<strong>{{index .Lifecycle "atom_uri_mismatch"}}</strong></p><p>原本期限切れ<strong>{{index .Lifecycle "expired_original_deliveries"}}</strong></p></div>

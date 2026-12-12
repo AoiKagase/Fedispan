@@ -9,7 +9,7 @@ import (
 
 func (s *Store) optOutTx(ctx context.Context, t *sql.Tx, actor, id string) error {
 	var approved int
-	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE host=? AND state='approved'", federation.Host(actor)).Scan(&approved); err != nil {
+	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE host=? AND state='approved' AND (mode<>'mutual_account' OR actor=?)", federation.Host(actor), actor).Scan(&approved); err != nil {
 		return err
 	}
 	if approved != 1 {

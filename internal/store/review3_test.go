@@ -307,6 +307,7 @@ func TestReview3SameVersionReachesUnservedDestination(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE members SET state='approved' WHERE host='destination.example'"); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	u.ID = "https://source.example/update-b"
 	if err := s.Ingest(ctx, u); err != nil {
 		t.Fatal(err)
@@ -349,59 +350,6 @@ func TestReview3UnknownHTTPResultPreventsOldRetry(t *testing.T) {
 	// Simulate a crash/timeout after committing intent but before recording HTTP.
 	if err = s.Retry(ctx, old.DeliveryID); err == nil {
 		t.Fatal("unknown newer outcome allowed stale retry")
-	}
-}
-
-func TestReview3V9MigrationPreservesVersionBarrier(t *testing.T) {
-	for _, state := range []string{"sent", "dead", "queued", "pending"} {
-		t.Run(state, func(t *testing.T) {
-			s := lifecycleStore(t)
-			ctx := context.Background()
-			c := incoming("create", "Create")
-			if err := s.Ingest(ctx, c); err != nil {
-				t.Fatal(err)
-			}
-			jobs, err := s.Batch(ctx, "pending", now(), 20)
-			if err != nil || len(jobs) != 1 {
-				t.Fatal(jobs, err)
-			}
-			old := jobs[0]
-			if err = s.Finish(ctx, old, "dead", "failed"); err != nil {
-				t.Fatal(err)
-			}
-			u := c
-			u.ID = "https://source.example/update"
-			u.Kind = "Update"
-			u.Version = c.Version.Add(time.Second)
-			if err = s.Ingest(ctx, u); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = s.db.Exec("UPDATE deliveries SET state=? WHERE message_id=(SELECT id FROM messages WHERE source_activity=?)", state, u.ID); err != nil {
-				t.Fatal(err)
-			}
-			dropReview9FixtureSchema(t, s)
-			if _, err = s.db.Exec(`ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; DROP INDEX IF EXISTS objects_author_atom; ALTER TABLE objects DROP COLUMN atom_uri; DROP TRIGGER IF EXISTS actor_cancellation_count; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author; DROP TABLE delivery_versions; DROP TABLE membership_events; PRAGMA user_version=9;`); err != nil {
-				t.Fatal(err)
-			}
-			path, base := s.path, s.base
-			if err = s.Close(); err != nil {
-				t.Fatal(err)
-			}
-			restored, err := Open(ctx, path, base)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer restored.Close()
-			if err = restored.Retry(ctx, old.DeliveryID); err == nil {
-				t.Fatal("migration lost newer delivery barrier")
-			}
-			if state != "sent" {
-				var n int
-				if err = restored.db.QueryRow("SELECT count(*) FROM delivery_versions WHERE attempted<>0 OR http_success<>0").Scan(&n); err != nil || n != 0 {
-					t.Fatal("invented old HTTP evidence", n, err)
-				}
-			}
-		})
 	}
 }
 
@@ -481,6 +429,7 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 	if err := s.Subscribe(ctx, Member{Actor: actor, Host: "destination.example", Inbox: "https://destination.example/inbox", FollowID: "https://destination.example/follow-new", Target: s.base + "/actor"}, true); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	u.ID = "https://source.example/update-b"
 	if err := s.Ingest(ctx, u); err != nil {
 		t.Fatal(err)
@@ -488,61 +437,5 @@ func TestReview3SameVersionReachesReenrolledUnattemptedPeer(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM messages m JOIN deliveries d ON d.message_id=m.id WHERE m.source_activity=? AND d.recipient_follow='https://destination.example/follow-new'", u.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatal("new enrollment skipped by cancelled old delivery", n, err)
-	}
-}
-
-func TestReview3V7BackupQuarantinesLegacyOwnership(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	if _, err := s.db.Exec("DROP TRIGGER membership_cancellation_count; DROP TABLE membership_cancellations; DROP INDEX messages_member_enrollment"); err != nil {
-		t.Fatal(err)
-	}
-	// The fixture below constructs a pre-v15 schema, including its trigger set.
-	if _, err := s.db.Exec("DROP TRIGGER IF EXISTS actor_cancellation_count; DROP TRIGGER IF EXISTS actor_notification_result_insert; DROP TRIGGER IF EXISTS actor_notification_result_state; DROP TABLE IF EXISTS actor_notification_results; DROP TRIGGER IF EXISTS original_cleanup_insert; DROP TRIGGER IF EXISTS original_cleanup_state; DROP TRIGGER IF EXISTS original_cleanup_expiry_change; DROP TABLE IF EXISTS original_cleanup_due; DROP INDEX IF EXISTS messages_original_expiry; DROP INDEX IF EXISTS messages_original_due"); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	c := incoming("legacy-create", "Create")
-	if err := s.Publish(ctx, c.ID, c.Actor, c.Host, c.Object); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.db.Exec(`DROP TABLE delivery_versions; DROP TABLE membership_events; DROP INDEX IF EXISTS objects_author_atom;
- ALTER TABLE objects DROP COLUMN create_version; ALTER TABLE objects DROP COLUMN update_version; ALTER TABLE objects DROP COLUMN atom_uri;
- DROP TRIGGER IF EXISTS actor_cancellation_count; ALTER TABLE messages DROP COLUMN activity_version; ALTER TABLE messages DROP COLUMN activity_author;
- DROP TRIGGER message_sequence; DROP INDEX messages_object_sequence; DROP INDEX messages_sequence; ALTER TABLE messages DROP COLUMN sequence;
- DROP TABLE communication_blocks; ALTER TABLE objects DROP COLUMN create_seen;
- DROP TRIGGER lifecycle_delivery_count; DROP TABLE lifecycle_delivery_counts; DROP TABLE activity_recipients; DROP TABLE lifecycle_recipients; DROP TABLE lifecycle_tombstones; DROP TABLE activity_sources;
- DROP INDEX messages_source_activity; ALTER TABLE messages DROP COLUMN mode; ALTER TABLE messages DROP COLUMN source_activity; ALTER TABLE messages DROP COLUMN original_expires; ALTER TABLE objects DROP COLUMN version;
- PRAGMA user_version=7;`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	backup := s.path + ".snapshot"
-	if err = s.Snapshot(ctx, backup); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(ctx, backup, s.base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	if version, err := SnapshotSchema(ctx, s.path); err != nil || version != 7 {
-		t.Fatal("source snapshot was migrated", version, err)
-	}
-	u := c
-	u.Kind = "Update"
-	u.ID = "https://source.example/new-update"
-	u.Version = c.Version.Add(time.Second)
-	if err = restored.Ingest(ctx, u); !errors.Is(err, ErrForbidden) {
-		t.Fatal("legacy ownership authorized update", err)
-	}
-	jobs, err := restored.Batch(ctx, "pending", now(), 20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, j := range jobs {
-		if ok, err := restored.BeginAttempt(ctx, j); err != nil || ok {
-			t.Fatal("legacy ownership allowed HTTP", ok, err)
-		}
 	}
 }

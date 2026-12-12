@@ -1,8 +1,22 @@
 # FediSpan 検証記録
 
+第16次のLinux全体試験は通常・raceともに727件合格、失敗0、スキップ14。Redis交換試験も別に各1件合格。独立レビューの指摘は修正し再確認した。
+
+[第16次の相互購読と操作手順](REVIEW16-REPORT.md)　SQLite v23専用。相互購読は明示した参加先だけに適用する。178項目中140件がローカル合格、38件が実機確認待ち。Mitraを含む実サーバーとの互換性は未確認。
+
+[第15次の案内専用起動](REVIEW15-REPORT.md)では `discovery` で案内・探索だけを提供する。通常の `serve` とは別に起動方法を選ぶ。実入口・外向き遮断の確認まで案内公開は保留。[運用手順](REVIEW10-OPERATIONS.md)を参照。
+
+[第14次の判定](REVIEW14-REPORT.md)　通常配送の待ちを改善し、案内専用入口をローカルで検証。178項目中129件がローカル合格、12件未対応、37件実機待ち。案内公開は[実環境での受入](REVIEW10-OPERATIONS.md)まで保留。
+
+[第12次の検証記録](REVIEW12-TESTS.md)と[178項目](REVIEW12-CHECKLIST.md)を参照。Mitraを含む7実装の上流比較は実通信の結果と区別する。
+
 ## 現行の読み方
 
-現行仕様はSQLite v21・mkq v1.8.0・Go 1.27.5以上です。公開・招待運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。第10次のローカル検証・対照RED/GREEN・初回失敗・GitHub Actions未実施は[REVIEW10-REPORT](REVIEW10-REPORT.md)で分けます。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+現行仕様はSQLite v23・mkq v1.8.0・Go 1.27.5以上です。公開・招待運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。第10次のローカル検証・対照RED/GREEN・初回失敗・GitHub Actions未実施は[REVIEW10-REPORT](REVIEW10-REPORT.md)で分けます。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+
+## 第11次
+
+Linuxの通常・raceは各659成功、失敗0、スキップ12。Windowsの一時Memuraiによる通常試験は652成功、失敗0、スキップ19。Windows raceはコンパイラのDLL再配置エラーで未実行。実機連携と公開は保留。[現行スキーマ、Accept配送条件、試験結果と残課題](REVIEW11-REPORT.md)を参照する。以下は過去版の検証記録。
 
 ## 第10次追加修正1
 
@@ -98,3 +112,16 @@ READMEに既存`logo.svg`を使用し、実装済み一覧・現行ゲート・�
 ## 第7次の確定結果
 
 最終runtime入力のLinux実Redis通常/raceは各549成功・失敗0・明示起動性能試験skip1。fmt/tidy/tidy-diff/verify/vet、固定govulncheck v1.10.0は成功。Linux Python9件成功。1万/10万/100万の合成測定と独立再レビューは第7次JSON/報告に保存した。clean実装コミットのLinux/FreeBSD二重ビルド、公式SBOM、依存一致、8checksum、MIT同梱/hash/rootを実測した。実機・実通信・長時間E2Eや一般解除契約の公開ゲートは保留のまま。
+
+## 第13次 通信制御
+
+直結時はDNSと全接続候補で5秒を共有する。[全178項目のチェックリスト](REVIEW12-CHECKLIST.md)と[測定条件・残作業](REVIEW13-REPORT.md)を参照。Mitraを含む実接続と双方向Followの相手側の反映は未確認のため、一般公開の判定は保留する。
+
+Linuxの専用Redisで通常試験706件成功・失敗0件・12件スキップ。変更箇所のraceは18件成功。後から追加した12宛先410のworker試験は通常・raceとも各3回成功。全件raceは今回未実施。
+
+再現時は使い捨てRedisの接続先とサーバー実行ファイルをそれぞれ `FEDISPAN_TEST_REDIS_ADDR` と `FEDISPAN_TEST_REDIS_SERVER` に指定する。既存運用キューは使わない。Linuxで次を実行する。
+
+```sh
+FEDISPAN_REVIEW13_TRANSPORT=1 FEDISPAN_REVIEW13_RETRY=1 go test -count=1 -timeout=35m ./...
+FEDISPAN_REVIEW8_PERFORMANCE=1 go test -v -count=1 -timeout=35m -run 'TestReview8MembershipScale/undo' ./internal/store
+```

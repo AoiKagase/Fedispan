@@ -16,8 +16,11 @@ const membershipRecipientPageSQL = `SELECT rowid FROM deliveries INDEXED BY deli
 const membershipSourceDeliveryPageSQL = `SELECT rowid FROM deliveries INDEXED BY deliveries_pending_message
  WHERE message_id=? AND state IN ('pending','queued') AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?`
 
+const preserveClosingUndoSQL = ` AND NOT EXISTS(SELECT 1 FROM reverse_follows f
+ WHERE f.undo_delivery_id=deliveries.id AND f.follow_id=deliveries.recipient_follow AND f.phase='closing')`
+
 const membershipCancelSelectedSQL = `UPDATE deliveries NOT INDEXED SET state='cancelled',updated=unixepoch(),last_error='membership changed'
- WHERE rowid IN (SELECT value FROM json_each(?)) AND state IN ('pending','queued')`
+ WHERE rowid IN (SELECT value FROM json_each(?)) AND state IN ('pending','queued')` + preserveClosingUndoSQL
 
 func membershipRowIDs(ctx context.Context, t *sql.Tx, query string, args ...any) ([]int64, error) {
 	rows, err := t.QueryContext(ctx, query, args...)
@@ -118,7 +121,7 @@ func advanceMembershipSourceTx(ctx context.Context, t *sql.Tx, actor, follow str
 	return cursor, after, len(page) < membershipMessagePage, nil
 }
 
-func (s *Store) advanceMembershipMessagesTx(ctx context.Context, t *sql.Tx, task, actor, follow string, cursor, maxMessage int64, after string) (int64, string, bool, error) {
+func (s *Store) advanceMembershipMessagesTx(ctx context.Context, t *sql.Tx, actor, follow string, cursor, maxMessage int64, after string) (int64, string, bool, error) {
 	page, err := membershipMessages(ctx, t, actor, follow, cursor, maxMessage, membershipMessagePage)
 	if err != nil {
 		return cursor, after, false, err
@@ -126,7 +129,7 @@ func (s *Store) advanceMembershipMessagesTx(ctx context.Context, t *sql.Tx, task
 	remaining := membershipMessagePage
 	for _, m := range page {
 		if membershipPublication(m.kind) {
-			next, done, used, err := s.membershipReferenceUndoTx(ctx, t, task, m.id, after, remaining)
+			next, done, used, err := s.membershipReferenceUndoTx(ctx, t, m.id, after, remaining)
 			if err != nil {
 				return cursor, after, false, err
 			}

@@ -32,15 +32,6 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 21
-const schema = `
-CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
-CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, actor TEXT NOT NULL, kind TEXT NOT NULL, created INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, kind TEXT NOT NULL, body BLOB NOT NULL, source_actor TEXT NOT NULL DEFAULT '', source_follow TEXT NOT NULL DEFAULT '', object_id TEXT UNIQUE, created INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS deliveries(id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), recipient TEXT NOT NULL REFERENCES members(actor), recipient_follow TEXT NOT NULL, inbox TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','queued','sent','dead','cancelled')), created INTEGER NOT NULL, updated INTEGER NOT NULL, last_error TEXT NOT NULL DEFAULT '');
-CREATE INDEX IF NOT EXISTS deliveries_state_updated ON deliveries(state,updated,id);
-`
 
 type Store struct {
 	txOnce                sync.Once
@@ -112,281 +103,29 @@ func Open(ctx context.Context, path, base string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	if version > SchemaVersion {
+	if version != 0 && version != SchemaVersion {
 		db.Close()
-		return nil, fmt.Errorf("unsupported database schema version")
-	}
-	var initialized int
-	if e = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='metadata'").Scan(&initialized); e != nil {
-		db.Close()
-		return nil, e
-	}
-	if initialized != 0 {
-		var saved string
-		if e = db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key='base_url'").Scan(&saved); e != nil {
-			db.Close()
-			return nil, fmt.Errorf("database identity metadata unavailable")
-		}
-		if saved != base {
-			db.Close()
-			return nil, fmt.Errorf("base_url differs from initialized identity")
-		}
-	}
-	for _, q := range []string{"PRAGMA journal_mode=WAL"} {
-		if _, e = db.ExecContext(ctx, q); e != nil {
-			db.Close()
-			return nil, e
-		}
+		return nil, fmt.Errorf("unsupported database schema version: initialize a new database in an empty directory")
 	}
 	if version == 0 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
+		var n int
+		if e = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&n); e != nil || n != 0 {
 			db.Close()
-			return nil, err
+			return nil, fmt.Errorf("refusing to initialize a non-empty unversioned database")
 		}
-		if _, err = t.ExecContext(ctx, schema); err == nil {
-			_, err = t.ExecContext(ctx, "INSERT INTO metadata(key,value) VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base)
-		}
-		if err == nil {
-			_, err = t.ExecContext(ctx, "PRAGMA user_version=1")
-		}
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 1
-	}
-	if version == 1 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN object_ref TEXT NOT NULL DEFAULT '';
-UPDATE messages SET object_ref=object_id WHERE object_id IS NOT NULL;
-CREATE INDEX messages_object_ref ON messages(object_ref);
-CREATE TABLE objects(id TEXT PRIMARY KEY, author TEXT NOT NULL, source_actor TEXT NOT NULL, source_follow TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('public','withdrawn')), updated INTEGER NOT NULL);
-INSERT INTO objects SELECT object_id,'',source_actor,source_follow,'public',created FROM messages WHERE object_id IS NOT NULL;
-PRAGMA user_version=2;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 2
-	}
-	if version == 2 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `CREATE TABLE public_listing(actor TEXT PRIMARY KEY REFERENCES members(actor),follow_id TEXT NOT NULL,consented INTEGER NOT NULL DEFAULT 0 CHECK(consented IN (0,1))); PRAGMA user_version=3;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 3
-	}
-	if version == 3 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `CREATE TABLE optouts(actor TEXT PRIMARY KEY,activity_id TEXT NOT NULL); PRAGMA user_version=4;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 4
-	}
-	if version == 4 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `CREATE TABLE delivery_events(delivery_id TEXT NOT NULL,generation INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('sent','dead')),source_actor TEXT NOT NULL,source_follow TEXT NOT NULL,kind TEXT NOT NULL,finished INTEGER NOT NULL,seconds INTEGER NOT NULL,PRIMARY KEY(delivery_id,generation));
-CREATE INDEX delivery_events_finished ON delivery_events(finished);
-CREATE INDEX deliveries_message ON deliveries(message_id);
-INSERT INTO delivery_events SELECT d.id,d.generation,d.state,m.source_actor,m.source_follow,m.kind,d.updated,max(d.updated-d.created,0) FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.state IN ('sent','dead');
-CREATE TRIGGER delivery_terminal_event AFTER UPDATE OF state ON deliveries WHEN NEW.state IN ('sent','dead') AND OLD.state IN ('pending','queued') BEGIN
-INSERT INTO delivery_events SELECT NEW.id,NEW.generation,NEW.state,m.source_actor,m.source_follow,m.kind,NEW.updated,max(NEW.updated-NEW.created,0) FROM messages m WHERE m.id=NEW.message_id ON CONFLICT(delivery_id,generation) DO NOTHING;
-END;
-CREATE TABLE icons(hash TEXT PRIMARY KEY,body BLOB NOT NULL);
-CREATE TABLE server_metadata(actor TEXT PRIMARY KEY REFERENCES members(actor),follow_id TEXT NOT NULL,name TEXT NOT NULL,software TEXT NOT NULL,version TEXT NOT NULL,registration TEXT NOT NULL,icon_hash TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL);
-PRAGMA user_version=5;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 5
-	}
-	if version == 5 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `CREATE TABLE queue_samples(observed INTEGER PRIMARY KEY,pending INTEGER NOT NULL,queued INTEGER NOT NULL); PRAGMA user_version=6;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		version = 6
-	}
-	if version == 6 {
-		t, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-		_, err = t.ExecContext(ctx, `ALTER TABLE delivery_events ADD COLUMN recipient TEXT NOT NULL DEFAULT '';
-ALTER TABLE delivery_events ADD COLUMN recipient_follow TEXT NOT NULL DEFAULT '';
-UPDATE delivery_events SET recipient=coalesce((SELECT recipient FROM deliveries d WHERE d.id=delivery_events.delivery_id),''),recipient_follow=coalesce((SELECT recipient_follow FROM deliveries d WHERE d.id=delivery_events.delivery_id),'');
-CREATE INDEX delivery_events_recipient_finished ON delivery_events(recipient,finished);
-CREATE INDEX IF NOT EXISTS receipts_created ON receipts(created);
-DROP TRIGGER delivery_terminal_event;
-CREATE TRIGGER delivery_terminal_event AFTER UPDATE OF state ON deliveries WHEN NEW.state IN ('sent','dead') AND OLD.state IN ('pending','queued') BEGIN
-INSERT INTO delivery_events(delivery_id,generation,state,source_actor,source_follow,kind,finished,seconds,recipient,recipient_follow) SELECT NEW.id,NEW.generation,NEW.state,m.source_actor,m.source_follow,m.kind,NEW.updated,max(NEW.updated-NEW.created,0),NEW.recipient,NEW.recipient_follow FROM messages m WHERE m.id=NEW.message_id ON CONFLICT(delivery_id,generation) DO NOTHING;
-END;
-PRAGMA user_version=7;`)
-		if err == nil {
-			err = t.Commit()
-		} else {
-			_ = t.Rollback()
-		}
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	if version <= 7 {
-		if e = migrateLifecycle(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 8 {
-		if e = migrateLifecycleOwnership(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 9 {
-		if e = migrateDeliveryVersions(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 10 {
-		if e = migrateMembershipEvents(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 11 {
-		if e = migrateReview4(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 12 {
-		if e = migrateReview5(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 13 {
-		if e = migrateQuestions(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 14 {
-		if e = migrateActorCancellations(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 15 {
-		if e = migrateActorNotificationCounts(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 16 {
-		if e = migrateActorNotificationResults(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 17 {
-		if e = migrateMembershipStaging(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 18 {
-		if e = migrateReview9(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 19 {
-		if e = migrateReview9Fix(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if version <= 20 {
-		if e = migrateInvitationExclusion(ctx, db); e != nil {
-			db.Close()
-			return nil, e
-		}
-	}
-	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
+	} else if e = checkCurrentSchema(ctx, db, base); e != nil {
 		db.Close()
 		return nil, e
 	}
-	var saved string
-	if e = db.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key='base_url'").Scan(&saved); e != nil {
+	if _, e = db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); e != nil {
 		db.Close()
 		return nil, e
 	}
-	if saved != base {
-		db.Close()
-		return nil, fmt.Errorf("base_url differs from initialized identity")
+	if version == 0 {
+		if e = initialize(ctx, db, base); e != nil {
+			db.Close()
+			return nil, e
+		}
 	}
 	s := &Store{db: db, base: base, path: absolute, storageLimits: defaultStorageLimits(), diskFree: diskFreeBytes, outboxWake: make(chan struct{}, 1)}
 	if e = s.RecountCapacity(ctx); e != nil {
@@ -501,6 +240,9 @@ func scanMember(r interface{ Scan(...any) error }) (Member, error) {
 const memberColumns = "actor,host,inbox,follow_id,target,state"
 
 func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
+	return s.subscribe(ctx, m, auto, "one_way")
+}
+func (s *Store) subscribe(ctx context.Context, m Member, auto bool, mode string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
 		var deleted int
 		if err := t.QueryRowContext(ctx, "SELECT count(*) FROM actor_deletions WHERE actor=?", m.Actor).Scan(&deleted); err != nil {
@@ -522,6 +264,9 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 		}
 		if opted != 0 {
 			return ErrForbidden
+		}
+		if err := checkPeer(ctx, t, m, mode); err != nil {
+			return err
 		}
 		var savedActor, savedTarget string
 		e := t.QueryRowContext(ctx, "SELECT actor,target FROM follow_history WHERE id=?", m.FollowID).Scan(&savedActor, &savedTarget)
@@ -548,7 +293,11 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 		if e == nil && (old.Actor != m.Actor || old.State == "approved" || old.State == "pending") {
 			return ErrConflict
 		}
-		if _, e = t.ExecContext(ctx, "INSERT INTO members VALUES(?,?,?,?,?,'pending') ON CONFLICT(actor) DO UPDATE SET inbox=excluded.inbox,follow_id=excluded.follow_id,target=excluded.target,state='pending'", m.Actor, m.Host, m.Inbox, m.FollowID, m.Target); e != nil {
+		if _, e = t.ExecContext(ctx, "INSERT INTO members(actor,host,inbox,follow_id,target,state,mode) VALUES(?,?,?,?,?,'pending',?) ON CONFLICT(actor) DO UPDATE SET mode=excluded.mode,inbox=excluded.inbox,follow_id=excluded.follow_id,target=excluded.target,accept_delivery_id='',state='pending'", m.Actor, m.Host, m.Inbox, m.FollowID, m.Target, mode); e != nil {
+			return e
+		}
+		if mode != "one_way" {
+			_, e = t.ExecContext(ctx, "INSERT INTO peer_contracts VALUES(?,?,?,?,?,?)", m.FollowID, m.Host, m.Actor, m.Inbox, mode, m.Target)
 			return e
 		}
 		var gone int
@@ -556,12 +305,12 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 			return e
 		}
 		if auto && gone == 0 {
-			return s.approveTx(ctx, t, m.Actor)
+			return s.approveTx(ctx, t, m.Actor, 1)
 		}
 		return nil
 	})
 }
-func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string) error {
+func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string, slots int) error {
 	m, e := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE actor=?", actor))
 	if e != nil {
 		return e
@@ -572,7 +321,7 @@ func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string) error {
 	if m.State != "pending" {
 		return ErrConflict
 	}
-	if e = s.capacity(ctx, t, 1); e != nil {
+	if e = s.capacity(ctx, t, slots); e != nil {
 		return e
 	}
 	id := s.base + "/activities/" + Hash("accept", m.FollowID)
@@ -580,16 +329,22 @@ func (s *Store) approveTx(ctx context.Context, t *sql.Tx, actor string) error {
 	if e != nil {
 		return e
 	}
-	if _, e = t.ExecContext(ctx, "UPDATE members SET state='approved' WHERE actor=?", actor); e != nil {
-		return e
-	}
 	if _, e = t.ExecContext(ctx, "INSERT INTO messages(id,kind,body,created) VALUES(?,'Accept',?,?)", id, body, now()); e != nil {
 		return e
 	}
-	return insertDelivery(ctx, t, id, m)
+	if e = insertDelivery(ctx, t, id, m); e != nil {
+		return e
+	}
+	_, e = t.ExecContext(ctx, "UPDATE members SET state='approved',accept_delivery_id=? WHERE actor=? AND follow_id=? AND state='pending'", Hash(id, m.Actor, m.FollowID), actor, m.FollowID)
+	return e
 }
 func (s *Store) Approve(ctx context.Context, actor string) error {
-	return s.tx(ctx, func(t *sql.Tx) error { return s.approveTx(ctx, t, actor) })
+	return s.tx(ctx, func(t *sql.Tx) error {
+		if err := legacyAction(ctx, t, actor); err != nil {
+			return err
+		}
+		return s.approveTx(ctx, t, actor, 1)
+	})
 }
 func (s *Store) Undo(ctx context.Context, id, actor, follow, target string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
@@ -670,7 +425,7 @@ func (s *Store) Publish(ctx context.Context, activity, actor, host, object strin
 		if optedOut != 0 {
 			return ErrForbidden
 		}
-		source, e := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE host=? AND state='approved'", host))
+		source, e := scanMember(t.QueryRowContext(ctx, "SELECT "+memberColumns+" FROM members WHERE host=? AND state='approved' AND (mode<>'mutual_account' OR actor=?)", host, actor))
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrForbidden
 		}
@@ -701,7 +456,7 @@ func (s *Store) Publish(ctx context.Context, activity, actor, host, object strin
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
-		rows, e := t.QueryContext(ctx, "SELECT "+memberColumns+" FROM members WHERE state='approved' AND host<>? ORDER BY actor", host)
+		rows, e := t.QueryContext(ctx, "SELECT "+memberColumns+" FROM members r WHERE "+readyRecipientSQL+" AND host<>? ORDER BY actor", host)
 		if e != nil {
 			return e
 		}
@@ -766,7 +521,11 @@ func (s *Store) Batch(ctx context.Context, state string, before int64, limit int
 		if limit == 1 && s.batchSequence.Add(1)%4 != 0 {
 			quota = 1
 		}
-		args = []any{before, before, limit, before, before, limit, quota, limit}
+		args = []any{before, before, s.attemptIDs(), limit, before, before, limit, quota, limit}
+	} else if state == "queued" {
+		query = `SELECT d.id,d.generation FROM deliveries d JOIN messages m ON m.id=d.message_id
+ WHERE d.state=? AND d.updated<=? AND ` + reverseCandidateSQL + ` ORDER BY d.updated,d.id LIMIT ?`
+		args = []any{state, before, s.attemptIDs(), limit}
 	}
 	rows, e := s.db.QueryContext(ctx, query, args...)
 	if e != nil {
@@ -843,16 +602,35 @@ func (s *Store) Finish(ctx context.Context, j jobqueue.Job, state, reason string
 	})
 }
 func (s *Store) Retry(ctx context.Context, id string) error {
-	return s.retry(ctx, id, -1)
+	return s.retry(ctx, id, -1, "", "")
 }
 func (s *Store) RetryGeneration(ctx context.Context, id string, generation int) error {
 	if generation < 0 {
 		return ErrConflict
 	}
-	return s.retry(ctx, id, generation)
+	return s.retry(ctx, id, generation, "", "")
 }
-func (s *Store) retry(ctx context.Context, id string, generation int) error {
+func (s *Store) retry(ctx context.Context, id string, generation int, follow, reverse string) error {
 	return s.tx(ctx, func(t *sql.Tx) error {
+		var f, rid string
+		if err := t.QueryRowContext(ctx, "SELECT coalesce(c.follow_id,''),coalesce(x.id,'') FROM deliveries d LEFT JOIN peer_contracts c ON c.follow_id=d.recipient_follow LEFT JOIN reverse_follows x ON x.follow_id=c.follow_id WHERE d.id=?", id).Scan(&f, &rid); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrConflict
+			}
+			return err
+		}
+		if f != follow || rid != reverse {
+			return ErrConflict
+		}
+		if f != "" {
+			var expired bool
+			if err := t.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM reverse_follows x JOIN messages m ON m.id=x.id WHERE x.follow_id=? AND x.phase IN ('waiting_accept','ready') AND m.created<=unixepoch()-604800)`, f).Scan(&expired); err != nil {
+				return err
+			}
+			if expired {
+				return ErrConflict
+			}
+		}
 		var kind, actor, author string
 		if e := t.QueryRowContext(ctx, "SELECT m.kind,"+partyColumnsSQL+" FROM messages m JOIN deliveries d ON d.message_id=m.id LEFT JOIN activity_sources a ON a.id=m.source_activity LEFT JOIN objects o ON o.id=m.object_ref WHERE d.id=?", id).Scan(&kind, &actor, &author); e != nil {
 			if errors.Is(e, sql.ErrNoRows) {
@@ -934,7 +712,11 @@ AND NOT EXISTS(SELECT 1 FROM actor_deletions x WHERE x.actor=deliveries.recipien
 AND (m.kind IN ('Delete','Undo') OR (NOT EXISTS(SELECT 1 FROM delivery_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)
 AND NOT EXISTS(SELECT 1 FROM reference_versions v WHERE v.object_ref=m.object_ref AND v.author=m.activity_author AND v.recipient=deliveries.recipient AND v.version>m.activity_version)))
 AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM question_attempts q WHERE q.object_ref=m.object_ref AND q.author=m.activity_author AND q.recipient=deliveries.recipient AND q.revision>m.question_revision))
-AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
+AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind IN ('Reject','ReverseUndo') THEN 'left' ELSE 'approved' END
+ AND (m.kind IN ('Reject','Delete','Undo') OR (m.kind='Accept' AND r.accept_delivery_id=deliveries.id AND (r.mode='one_way' OR m.created>unixepoch()-604800))
+ OR (m.kind='ReverseFollow' AND EXISTS(SELECT 1 FROM reverse_follows x JOIN peer_contracts c USING(follow_id) WHERE x.follow_id=r.follow_id AND c.actor=r.actor AND c.mode=r.mode AND c.inbox=r.inbox AND x.follow_delivery_id=deliveries.id AND x.id=m.id AND ((x.phase='ready' AND m.created>unixepoch()-604800) OR (x.phase='awaiting' AND x.deadline>unixepoch())) AND ` + acceptStateSQL + `='sent'))
+ OR (m.kind='ReverseUndo' AND EXISTS(SELECT 1 FROM reverse_follows x JOIN peer_contracts c USING(follow_id) WHERE x.follow_id=r.follow_id AND c.actor=r.actor AND c.mode=r.mode AND c.inbox=r.inbox AND x.undo_delivery_id=deliveries.id AND x.phase='closing'))
+ OR (m.kind IN ('Announce','Update','Create') AND ` + readyRecipientSQL + `)))
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 
 func (s *Store) Announcement(ctx context.Context, id string, allowed ...map[string]bool) ([]byte, error) {
@@ -979,13 +761,19 @@ func (s *Store) Stats(ctx context.Context) (map[string]int, error) {
 
 // DeliverySummary deliberately omits message bodies and private key material.
 type DeliverySummary struct {
+	FollowID                    string `json:",omitempty"`
+	ReverseID                   string `json:",omitempty"`
 	ID, Inbox, State, LastError string
 	Generation                  int
 	Updated                     int64
 }
 
 func (s *Store) Deliveries(ctx context.Context, state string, limit int) ([]DeliverySummary, error) {
-	rows, e := s.db.QueryContext(ctx, "SELECT id,inbox,state,last_error,generation,updated FROM deliveries WHERE state=? ORDER BY updated DESC,id LIMIT ?", state, limit)
+	rows, e := s.db.QueryContext(ctx, `SELECT d.id,d.inbox,d.state,d.last_error,d.generation,d.updated,
+		coalesce(c.follow_id,''),coalesce(r.id,'')
+		FROM deliveries d LEFT JOIN peer_contracts c ON c.follow_id=d.recipient_follow
+		LEFT JOIN reverse_follows r ON r.follow_id=c.follow_id
+		WHERE d.state=? ORDER BY d.updated DESC,d.id LIMIT ?`, state, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -993,7 +781,7 @@ func (s *Store) Deliveries(ctx context.Context, state string, limit int) ([]Deli
 	var result []DeliverySummary
 	for rows.Next() {
 		var d DeliverySummary
-		if e = rows.Scan(&d.ID, &d.Inbox, &d.State, &d.LastError, &d.Generation, &d.Updated); e != nil {
+		if e = rows.Scan(&d.ID, &d.Inbox, &d.State, &d.LastError, &d.Generation, &d.Updated, &d.FollowID, &d.ReverseID); e != nil {
 			return nil, e
 		}
 		result = append(result, d)

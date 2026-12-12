@@ -4,13 +4,23 @@
 
 # FediSpan
 
+[第16次の相互購読と操作手順](docs/REVIEW16-REPORT.md)　SQLite v23専用。相互購読は明示した参加先だけに適用する。178項目中140件がローカル合格、38件が実機確認待ち。Mitraを含む実サーバーとの互換性は未確認。
+
+[第15次の案内専用起動](docs/REVIEW15-REPORT.md)では `discovery` で案内・探索だけを提供する。通常の `serve` とは別に起動方法を選ぶ。実入口・外向き遮断の確認まで案内公開は保留。[運用手順](docs/REVIEW10-OPERATIONS.md)を参照。
+
+[第14次の判定](docs/REVIEW14-REPORT.md)　通常配送の待ちを改善し、案内専用入口をローカルで検証。178項目中129件がローカル合格、12件未対応、37件実機待ち。案内公開は[実環境での受入](docs/REVIEW10-OPERATIONS.md)まで保留。
+
+[第12次の通信試験](docs/REVIEW12-TESTS.md)と[7実装の互換性](docs/REVIEW12-COMPATIBILITY.md)を参照してください。Mitraの本人限定購読は実接続未確認です。案内公開、協力者との接続試験、招待運用は[別々に判定](docs/RELEASE-GATES.md)します。
+
 **Bridging the Fediverse.**
 
 Go製の招待制ActivityPubリレーです。
 
 **開発中ソースは公開済みです。限定招待運用はP0修正とステージング受入合格が条件で、不特定多数の公開リレー運用は不可です。** [公開ゲート](docs/RELEASE-GATES.md)を確認してください。
 
-現行DBはSQLite v21、mkq v1.8.0、Go 1.27.5以上です。第10次の修正・検証と未達は[検証報告](docs/REVIEW10-REPORT.md)、除外CLIと停止/受入手順は[運用準備](docs/REVIEW10-OPERATIONS.md)を参照してください。
+現行DBはSQLite v23、mkq v1.8.0、Go 1.27.5以上です。新規DBと専用のRedisキュー名前空間を使用してください。旧DBの自動移行と旧版バックアップの復元には対応しません。既存の署名鍵は保持してください。
+
+参加先への通常配送は、管理者承認後にAcceptのHTTP成功をSQLiteに記録した後の新着から開始します。相互購読先は逆Followへの署名付きAcceptも必要です。[第11次の検証と残課題](docs/REVIEW11-REPORT.md)と[停止・初期化手順](docs/REVIEW10-OPERATIONS.md)を参照してください。
 
 ## 必要環境
 
@@ -66,7 +76,7 @@ CLIで管理する場合はサービスを停止してから実行します。
 ./fedispan -config <RESTORE_CONFIG_OUTSIDE_REPOSITORY> restore <BACKUP_DIR_OUTSIDE_REPOSITORY>
 ```
 
-`base_url`とActor鍵を維持してください。更新後のDBを旧バイナリで開かず、旧版へ戻す場合は更新前のバックアップから復元します。
+`base_url`とActor鍵を維持してください。更新後のDBを旧バイナリで開かず、旧版へ戻す場合は旧バイナリと対応する更新前のバックアップを別領域で使用します。
 
 ## 詳しい設定
 
@@ -77,3 +87,7 @@ CLIで管理する場合はサービスを停止してから実行します。
 [設定例](config.example.json)・[外部通信プロキシ](docs/OUTBOUND-PROXY.md)・[保持と容量](docs/RETENTION.md)・[文書一覧](docs/README.md)
 
 ライセンス: [MIT](LICENSE)
+
+## 第13次 通信制御
+
+直結時はDNSと全接続候補で5秒を共有する。[全178項目のチェックリスト](docs/REVIEW12-CHECKLIST.md)と[測定条件・残作業](docs/REVIEW13-REPORT.md)を参照。Mitraを含む実接続と双方向Followの相手側の反映は未確認のため、一般公開の判定は保留する。

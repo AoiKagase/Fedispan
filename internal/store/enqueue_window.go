@@ -39,19 +39,21 @@ func (s *Store) wakeOutbox() {
 // ReserveEnqueue bounds work awaiting its first HTTP attempt, not retries
 // already admitted to the worker. A token fences late producer acknowledgments.
 func (s *Store) ReserveEnqueue(ctx context.Context, j jobqueue.Job) (int64, bool, error) {
-	if !s.windows.Load() {
-		return 0, true, nil
-	}
 	var token int64
 	allowed := false
 	err := s.tx(ctx, func(t *sql.Tx) error {
-		var inbox, kind string
-		if err := t.QueryRowContext(ctx, `SELECT d.inbox,m.kind FROM deliveries d JOIN messages m ON m.id=d.message_id
- WHERE d.id=? AND d.generation=? AND d.state='pending'`, j.DeliveryID, j.Generation).Scan(&inbox, &kind); err != nil {
+		var inbox string
+		var control bool
+		if err := t.QueryRowContext(ctx, `SELECT d.inbox,m.kind IN `+controlKindsSQL+` FROM deliveries d JOIN messages m ON m.id=d.message_id
+ WHERE d.id=? AND d.generation=? AND d.state='pending' AND `+reverseCandidateSQL, j.DeliveryID, j.Generation, s.attemptIDs()).Scan(&inbox, &control); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
 			return err
+		}
+		if !s.windows.Load() {
+			allowed = true
+			return nil
 		}
 		var state string
 		err := t.QueryRowContext(ctx, "SELECT token,state FROM enqueue_reservations WHERE delivery_id=? AND generation=?", j.DeliveryID, j.Generation).Scan(&token, &state)
@@ -63,7 +65,6 @@ func (s *Store) ReserveEnqueue(ctx context.Context, j jobqueue.Job) (int64, bool
 			return nil
 		}
 		host := federation.Host(inbox)
-		control := kind == "Delete" || kind == "Undo" || kind == "Accept" || kind == "Reject"
 		limit := 4
 		if control {
 			limit = 2

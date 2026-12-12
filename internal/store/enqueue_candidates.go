@@ -30,7 +30,7 @@ const windowCandidatesSQL = `SELECT d.id,d.generation,coalesce(r.error_class,'')
  FROM deliveries d INDEXED BY deliveries_pending_recipient JOIN messages m ON m.id=d.message_id
  LEFT JOIN enqueue_retries r ON r.delivery_id=d.id AND r.generation=d.generation
  WHERE d.state IN ('pending','queued') AND d.state='pending' AND d.recipient=?
- AND m.kind NOT IN ('Delete','Undo','Accept','Reject') AND d.updated<=? AND coalesce(r.next_at,0)<=?
+ AND m.kind NOT IN ` + controlKindsSQL + ` AND d.updated<=? AND coalesce(r.next_at,0)<=?
  AND NOT EXISTS(SELECT 1 FROM enqueue_reservations e WHERE e.delivery_id=d.id AND e.generation=d.generation AND e.state='held')
  ORDER BY d.recipient,d.recipient_follow,d.rowid LIMIT ?`
 
@@ -46,7 +46,7 @@ const controlCandidatesSQL = `WITH ranked AS (
  JOIN members r ON r.actor=d.recipient
  LEFT JOIN json_each(?) slots ON slots.key=r.host
  LEFT JOIN enqueue_retries retry ON retry.delivery_id=d.id AND retry.generation=d.generation
- WHERE m.kind IN ('Delete','Undo','Accept','Reject') AND d.state='pending'
+ WHERE m.kind IN ` + controlKindsSQL + ` AND d.state='pending' AND ` + reverseCandidateSQL + `
  AND d.updated<=? AND coalesce(retry.next_at,0)<=? AND coalesce(slots.value,0)<2
  AND NOT EXISTS(SELECT 1 FROM enqueue_reservations e WHERE e.delivery_id=d.id AND e.generation=d.generation AND e.state='held')
  ) SELECT id,generation,host,recipient,class FROM ranked WHERE turn<=free
@@ -87,9 +87,11 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 		used := map[enqueueWindow]int{}
 		turns := map[enqueueWindow]int{}
 		selected := map[jobqueue.Job]bool{}
-		rows, err := t.QueryContext(ctx, `SELECT e.host,e.control,e.delivery_id,e.generation,e.token,d.state,d.updated,coalesce(r.next_at,0)
+		active := s.attemptIDs()
+		rows, err := t.QueryContext(ctx, `SELECT e.host,e.control,e.delivery_id,e.generation,e.token,d.state,d.updated,coalesce(r.next_at,0),`+reverseCandidateSQL+`
  FROM enqueue_reservations e JOIN deliveries d ON d.id=e.delivery_id AND d.generation=e.generation
- LEFT JOIN enqueue_retries r ON r.delivery_id=d.id AND r.generation=d.generation WHERE e.state='held'`)
+ JOIN messages m ON m.id=d.message_id
+ LEFT JOIN enqueue_retries r ON r.delivery_id=d.id AND r.generation=d.generation WHERE e.state='held'`, active)
 		if err != nil {
 			return err
 		}
@@ -98,12 +100,13 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 			var c EnqueueCandidate
 			var state string
 			var updated, next int64
-			if err := rows.Scan(&w.Host, &w.Control, &c.Job.DeliveryID, &c.Job.Generation, &c.Token, &state, &updated, &next); err != nil {
+			var ready bool
+			if err := rows.Scan(&w.Host, &w.Control, &c.Job.DeliveryID, &c.Job.Generation, &c.Token, &state, &updated, &next, &ready); err != nil {
 				rows.Close()
 				return err
 			}
 			used[w]++
-			if len(out) < limit && state == "pending" && updated <= before && next <= before {
+			if ready && len(out) < limit && state == "pending" && updated <= before && next <= before {
 				c.Uncertain = true
 				c.control = w.Control
 				c.turn = turns[w]
@@ -141,6 +144,9 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 			turns[w]++
 			return nil
 		}
+		// Preserve held reservations and control priority, but leave the final
+		// fresh slot for normal work when both classes can make progress.
+		var fallback *candidate
 		// Wall-clock monotonic time bounds expensive control-history scans even
 		// when request commits wake the producer repeatedly within one second.
 		if len(out) < limit && time.Since(s.enqueueControlChecked) >= time.Second {
@@ -155,7 +161,7 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 			if err != nil {
 				return err
 			}
-			page, err := t.QueryContext(ctx, controlCandidatesSQL, string(encoded), before, before, s.enqueueControlAfter, limit-len(out))
+			page, err := t.QueryContext(ctx, controlCandidatesSQL, string(encoded), active, before, before, s.enqueueControlAfter, limit-len(out))
 			if err != nil {
 				return err
 			}
@@ -172,6 +178,10 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 			page.Close()
 			if err != nil {
 				return err
+			}
+			if free := limit - len(out); free >= 2 && len(candidates) == free {
+				fallback = &candidates[free-1]
+				candidates = candidates[:free-1]
 			}
 			for _, c := range candidates {
 				if err := reserve(c); err != nil {
@@ -230,6 +240,12 @@ func (s *Store) PrepareEnqueue(ctx context.Context, before int64, limit int) ([]
 					return err
 				}
 			}
+		}
+		if fallback != nil && len(out) < limit {
+			if err := reserve(*fallback); err != nil {
+				return err
+			}
+			s.enqueueControlAfter = fallback.actor
 		}
 		return nil
 	})

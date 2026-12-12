@@ -126,10 +126,32 @@ func (a Activity) UndoReference() (string, *Activity, error) {
 		return id, nil, nil
 	}
 	target, err := Parse(a.Object)
-	if err != nil || target.Actor != a.Actor || (target.Type != "Announce" && target.Type != "Follow" && target.Type != "Block") {
+	if err != nil || target.Actor != a.Actor || (target.Type != "Announce" && target.Type != "Follow" && target.Type != "Block" && target.Type != "Accept") {
 		return "", nil, fmt.Errorf("invalid Undo ownership or type")
 	}
 	return target.ID, &target, nil
+}
+
+// ReverseReference normalizes the reference without fetching its URI. The
+// ledger still has to bind the ID to this actor, Inbox and generation.
+func (a Activity) ReverseReference(local string) (string, error) {
+	if a.Type != "Accept" && a.Type != "Reject" || a.To != nil && !a.To.Has(local) {
+		return "", fmt.Errorf("invalid reverse response")
+	}
+	var id string
+	if json.Unmarshal(a.Object, &id) != nil {
+		follow, err := Parse(a.Object)
+		target, targetErr := follow.FollowTarget()
+		if err != nil || targetErr != nil || follow.Type != "Follow" || follow.Actor != local || target != a.Actor ||
+			follow.To != nil && (len(follow.To) != 1 || follow.To[0] != a.Actor) {
+			return "", fmt.Errorf("invalid embedded reverse Follow")
+		}
+		id = follow.ID
+	}
+	if ActivityHost(id) == "" || ActivityHost(id) != Host(local) {
+		return "", fmt.Errorf("invalid reverse Follow ID")
+	}
+	return id, nil
 }
 
 func Parse(body []byte) (Activity, error) {
@@ -146,6 +168,11 @@ func Parse(body []byte) (Activity, error) {
 	}
 	if e := json.Unmarshal(body, &a); e != nil {
 		return a, e
+	}
+	// Preserve explicit null for control messages whose optional audience
+	// must include the recipient whenever supplied.
+	if _, present := semantic["to"]; present && a.To == nil && (a.Type == "Accept" || a.Type == "Reject" || a.Type == "Undo" || a.Type == "Follow") {
+		a.To = IRIs{}
 	}
 	if Host(a.Actor) == "" || ActivityHost(a.ID) != Host(a.Actor) || a.Type == "" || len(a.Object) == 0 || a.Type != "Update" && (len(a.Bto) > 0 || len(a.Bcc) > 0) {
 		return a, fmt.Errorf("invalid activity envelope")

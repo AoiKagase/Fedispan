@@ -81,6 +81,7 @@ SELECT 'bounded-'||v,message_id,recipient,recipient_follow,inbox,created,updated
 	if err := s.Subscribe(ctx, member, true); err != nil {
 		t.Fatal(err)
 	}
+	finishFixtureAccepts(t, s)
 	c := incoming("bounded-new-create", "Create")
 	c.Object = "https://source.example/bounded-new-note"
 	if err := s.Ingest(ctx, c); err != nil {

@@ -87,53 +87,6 @@ func TestReview5ActorDeleteIsolationAndReplay(t *testing.T) {
 	}
 }
 
-func TestReview5LegacyOwnershipQuarantinedOnMigration(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	ctx := context.Background()
-	c := incoming("legacy", "Create")
-	if err := s.Ingest(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	jobs, err := s.Batch(ctx, "pending", now(), 20)
-	if err != nil || len(jobs) != 1 {
-		t.Fatal(jobs, err)
-	}
-	if _, err = s.db.Exec("DELETE FROM verified_objects; PRAGMA user_version=12"); err != nil {
-		t.Fatal(err)
-	}
-	path, base := s.path, s.base
-	if err = s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	restored, err := Open(ctx, path, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restored.Close()
-	d, err := restored.Delivery(ctx, jobs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := restored.Eligible(ctx, d); err != nil || ok {
-		t.Fatal("unverified legacy delivery eligible", ok, err)
-	}
-	if ok, err := restored.BeginAttempt(ctx, jobs[0]); err != nil || ok {
-		t.Fatal("unverified legacy HTTP allowed", ok, err)
-	}
-	if _, err := restored.Announcement(ctx, base+"/activities/"+Hash("reference", c.ID)); err == nil {
-		t.Fatal("legacy public GET allowed")
-	}
-	for _, kind := range []string{"Update", "Delete"} {
-		x := c
-		x.Kind = kind
-		x.ID += "-" + kind
-		if err := restored.Ingest(ctx, x); !errors.Is(err, ErrForbidden) {
-			t.Fatalf("legacy owner authorized %s: %v", kind, err)
-		}
-	}
-}
-
 func TestReview5PendingFairnessAndRetryCleanup(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()
@@ -236,18 +189,18 @@ func TestReview5OwnershipAuditIsReadOnly(t *testing.T) {
 	if err := s.Ingest(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("DELETE FROM verified_objects; DROP TABLE object_quarantine; PRAGMA user_version=12"); err != nil {
+	if _, err := s.db.Exec("DELETE FROM verified_objects"); err != nil {
 		t.Fatal(err)
 	}
 	audit, err := AuditOwnershipFile(ctx, s.path, s.base)
-	if err != nil || audit.Schema != 12 || audit.Unverified != 1 || audit.Verified != 0 {
+	if err != nil || audit.Schema != SchemaVersion || audit.Unverified != 1 || audit.Verified != 0 {
 		t.Fatal(audit, err)
 	}
 	var version, count int
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatal("audit migrated DB", version, err)
 	}
-	if err = s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='object_quarantine'").Scan(&count); err != nil || count != 0 {
+	if err = s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='object_quarantine'").Scan(&count); err != nil || count != 1 {
 		t.Fatal("audit wrote schema", count, err)
 	}
 }

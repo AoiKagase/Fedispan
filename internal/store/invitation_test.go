@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"example.com/fedispan/internal/federation"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
-
-	"example.com/fedispan/internal/federation"
 )
 
 func TestInvitationExclusionRequiresFreshFollowAndApproval(t *testing.T) {
@@ -122,41 +120,6 @@ func TestInvitationReferencePreservesThirdPartyAuthor(t *testing.T) {
 	}
 	if _, err := s.Announcement(ctx, id, map[string]bool{"origin.example": true}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("uninvited source reference exposed", err)
-	}
-}
-
-func TestInvitationV20MigrationPreservesAuditAndTriggers(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "migration.db")
-	s, err := Open(ctx, path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Reopen a v20 marker with historical audit values and referring triggers.
-	// The migration must retain historical reasons, IDs and schema object count.
-	_, err = s.db.Exec(`INSERT INTO membership_events VALUES(42,'https://source.example/actor','https://source.example/old-follow','actor_deleted',1,7); PRAGMA user_version=20;`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var before int
-	if err = s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type IN ('table','index','trigger')").Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(ctx, path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var after, n int
-	if err = s.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type IN ('table','index','trigger')").Scan(&after); err != nil || after != before {
-		t.Fatal("schema objects changed", before, after, err)
-	}
-	if err = s.db.QueryRow("SELECT cancelled FROM membership_events WHERE id=42 AND reason='actor_deleted'").Scan(&n); err != nil || n != 7 {
-		t.Fatal("historical audit changed", n, err)
-	}
-	if _, err = s.db.Exec("INSERT INTO membership_events VALUES(43,'https://source.example/actor','https://source.example/follow','allowed_hosts_removed',2,0)"); err != nil {
-		t.Fatal(err)
 	}
 }
 

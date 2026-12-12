@@ -7,25 +7,6 @@ import (
 	"time"
 )
 
-func migrateMembershipEvents(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	_, err = t.ExecContext(ctx, `CREATE TABLE membership_events (
- id INTEGER PRIMARY KEY, actor TEXT NOT NULL, follow_id TEXT NOT NULL,
- reason TEXT NOT NULL CHECK(reason IN ('inbox_gone','remote_unfollow','admin_suspend','remote_block')),
- created INTEGER NOT NULL, cancelled INTEGER NOT NULL);
- CREATE INDEX membership_events_actor ON membership_events(actor,id);
- CREATE UNIQUE INDEX membership_events_gone ON membership_events(actor,follow_id) WHERE reason='inbox_gone';
- PRAGMA user_version=11;`)
-	if err != nil {
-		return err
-	}
-	return t.Commit()
-}
-
 type MembershipEvent struct {
 	Completed               bool
 	Actor, FollowID, Reason string
@@ -119,6 +100,9 @@ func (s *Store) HandleInboxGone(ctx context.Context, snapshot Delivery) (bool, e
 		}
 		n, err := r.RowsAffected()
 		if err != nil || n != 1 {
+			return err
+		}
+		if err = closeReverse(ctx, t, follow, "inbox_gone", false); err != nil {
 			return err
 		}
 		if staged {

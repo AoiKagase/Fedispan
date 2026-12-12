@@ -8,61 +8,6 @@ import (
 	"slices"
 )
 
-// Rebuild only the existing audit table to extend its reason CHECK. The
-// transaction preserves event IDs, indices and the accounting trigger.
-func migrateInvitationExclusion(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	rows, err := t.QueryContext(ctx, "SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND instr(sql,'membership_events')>0")
-	if err != nil {
-		return err
-	}
-	type savedTrigger struct{ name, sql string }
-	var triggers []savedTrigger
-	for rows.Next() {
-		var saved savedTrigger
-		if err = rows.Scan(&saved.name, &saved.sql); err != nil {
-			rows.Close()
-			return err
-		}
-		triggers = append(triggers, saved)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, saved := range triggers {
-		if _, err = t.ExecContext(ctx, fmt.Sprintf("DROP TRIGGER %q", saved.name)); err != nil {
-			return err
-		}
-	}
-	_, err = t.ExecContext(ctx, `CREATE TABLE membership_events_v21 (
- id INTEGER PRIMARY KEY,actor TEXT NOT NULL,follow_id TEXT NOT NULL,
- reason TEXT NOT NULL CHECK(reason IN ('inbox_gone','remote_unfollow','admin_suspend','remote_block','actor_deleted','allowed_hosts_removed')),
- created INTEGER NOT NULL,cancelled INTEGER NOT NULL);
-INSERT INTO membership_events_v21 SELECT id,actor,follow_id,reason,created,cancelled FROM membership_events;
-DROP TABLE membership_events;
-ALTER TABLE membership_events_v21 RENAME TO membership_events;
-CREATE INDEX membership_events_actor ON membership_events(actor,id);
-CREATE UNIQUE INDEX membership_events_gone ON membership_events(actor,follow_id) WHERE reason='inbox_gone';`)
-	if err != nil {
-		return err
-	}
-	for _, saved := range triggers {
-		if _, err = t.ExecContext(ctx, saved.sql); err != nil {
-			return err
-		}
-	}
-	if _, err = t.ExecContext(ctx, "PRAGMA user_version=21"); err != nil {
-		return err
-	}
-	return t.Commit()
-}
-
 func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) error {
 	t, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -115,6 +60,9 @@ func (s *Store) stageInvitationExclusions(ctx context.Context, allowed map[strin
 			return ErrConflict
 		}
 		for _, m := range current.Excluded {
+			if err := closeReverse(ctx, t, m.follow, "allowed_hosts_removed", false); err != nil {
+				return err
+			}
 			if err := stageMembershipTx(ctx, t, m.actor, m.follow, "left", "allowed_hosts_removed"); err != nil {
 				return err
 			}

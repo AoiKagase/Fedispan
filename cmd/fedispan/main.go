@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"example.com/fedispan/internal/config"
 	"example.com/fedispan/internal/datalock"
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/mkqadapter"
@@ -43,6 +44,7 @@ type Config struct {
 	Workers                int                    `json:"workers"`
 	BatchSize              int                    `json:"batch_size"`
 	AllowedHosts           []string               `json:"allowed_hosts"`
+	MutualPeers            []config.MutualPeer    `json:"mutual_peers"`
 	AutoApprove            bool                   `json:"auto_approve"`
 	TerminalRetentionDays  int                    `json:"terminal_retention_days"`
 	ReceiptRetentionDays   int                    `json:"receipt_retention_days"`
@@ -116,7 +118,7 @@ func load(path string) (Config, error) {
 			return c, fmt.Errorf("invalid allowed host")
 		}
 	}
-	return c, nil
+	return c, config.ValidateMutualPeers(c.MutualPeers, c.BaseURL, c.AllowedHosts)
 }
 func initKey(path string) error {
 	if _, e := os.Stat(path); e == nil {
@@ -173,7 +175,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|discovery|serve|members|mutual COMMAND|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -221,6 +223,12 @@ func run() error {
 		return e
 	}
 	defer lock.Close()
+	if args[0] == "discovery" {
+		if len(args) != 1 {
+			return fmt.Errorf("discovery takes no arguments")
+		}
+		return serveDiscovery(c, dbPath, keyPath)
+	}
 	var review store.InvitationReport
 	resume := len(args) == 2 && args[1] == "--resume"
 	if args[0] == "check-invitations" || args[0] == "exclude-uninvited" {
@@ -312,6 +320,8 @@ func run() error {
 		return backupData(ctx, s, c.DataDir, args[1], c.BaseURL)
 	case "init":
 		return printJSON(map[string]string{"data_dir": c.DataDir, "actor": c.BaseURL + "/actor"})
+	case "mutual":
+		return mutualCommand(ctx, s, c, args[1:])
 	case "members":
 		m, e := s.Members(ctx)
 		if e != nil {
@@ -377,6 +387,9 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	allowed := invitedHosts(c)
 	checkCtx, checkDone := context.WithTimeout(context.Background(), 15*time.Second)
 	err := s.CheckInvitations(checkCtx, allowed)
+	if err == nil {
+		err = s.ValidateMutual(checkCtx, peerSettings(c))
+	}
 	checkDone()
 	if err != nil {
 		return err
@@ -395,6 +408,7 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	}
 	defer adapter.Close()
 	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
+	a.MutualPeers = c.MutualPeers
 	outbound, e := federation.NewOutboundClients(c.OutboundProxy)
 	if e != nil {
 		return e

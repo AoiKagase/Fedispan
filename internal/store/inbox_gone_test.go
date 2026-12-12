@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
+	"example.com/fedispan/internal/jobqueue"
 	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
-
-	"example.com/fedispan/internal/jobqueue"
 )
 
 type goneHandler interface {
@@ -89,37 +88,6 @@ func TestInboxGoneLifecycleScopeAndRestore(t *testing.T) {
 	events, err := restored.MembershipEvents(ctx)
 	if err != nil || len(events) != 1 || events[0].Reason != "inbox_gone" || events[0].FollowID != d.RecipientFollow || events[0].Created.IsZero() {
 		t.Fatal(events, err)
-	}
-}
-
-func TestInboxGoneMigrationV10(t *testing.T) {
-	s := lifecycleStore(t)
-	dropReview9FixtureSchema(t, s)
-	ctx := context.Background()
-	path := s.path
-	if _, err := s.db.Exec("DROP TABLE membership_events; PRAGMA user_version=10"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	migrated, err := Open(ctx, path, "https://relay.example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer migrated.Close()
-	events, err := migrated.MembershipEvents(ctx)
-	if err != nil || len(events) != 0 {
-		t.Fatal("migration fabricated history", events, err)
-	}
-	members, err := migrated.Members(ctx)
-	if err != nil || len(members) != 2 {
-		t.Fatal(members, err)
-	}
-	for _, m := range members {
-		if m.State != "approved" {
-			t.Fatal("migration changed membership", m)
-		}
 	}
 }
 

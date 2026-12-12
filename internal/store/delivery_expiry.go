@@ -59,16 +59,13 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 	more := false
 	freed := false
 	err := s.tx(OutboxContext(ctx), func(t *sql.Tx) error {
-		var legacyQueued *deliveryExpiryCursor
+
 		for _, state := range []string{"pending", "queued"} {
 			key := "delivery_expiry_cursor"
 			if state == "queued" {
 				key = "delivery_expiry_queued_cursor"
 			}
 			cursor := deliveryExpiryCursor{State: state, Updated: -1}
-			if state == "queued" && legacyQueued != nil {
-				cursor = *legacyQueued
-			}
 			var saved string
 			err := t.QueryRowContext(ctx, "SELECT value FROM metadata WHERE key=?", key).Scan(&saved)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -79,15 +76,8 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 					return ErrConflict
 				}
 			}
-			if cursor.State != "pending" && cursor.State != "queued" {
-				return ErrConflict
-			}
 			if cursor.State != state {
-				if cursor.State == "queued" {
-					old := cursor
-					legacyQueued = &old
-				}
-				cursor = deliveryExpiryCursor{State: state, Updated: -1}
+				return ErrConflict
 			}
 			rows, err := t.QueryContext(ctx, `SELECT id,generation,created,updated FROM deliveries INDEXED BY deliveries_state_updated
  WHERE state=? AND (updated,id)>(?,?) ORDER BY updated,id LIMIT ?`, cursor.State, cursor.Updated, cursor.ID, limit)
@@ -120,7 +110,8 @@ func (s *Store) CleanupExpiredDeliveriesBatch(ctx context.Context, at time.Time,
 					continue
 				}
 				r, err := t.ExecContext(ctx, `UPDATE deliveries SET state='dead',updated=?,last_error='delivery expired'
-	WHERE id=? AND generation=? AND state IN ('pending','queued') AND created<=?`, at.Unix(), c.job.DeliveryID, c.job.Generation, cutoff)
+	WHERE id=? AND generation=? AND state IN ('pending','queued') AND created<=?
+	AND NOT EXISTS(SELECT 1 FROM reverse_follows f WHERE f.undo_delivery_id=deliveries.id AND f.phase<>'closing')`, at.Unix(), c.job.DeliveryID, c.job.Generation, cutoff)
 				if err != nil {
 					return err
 				}
