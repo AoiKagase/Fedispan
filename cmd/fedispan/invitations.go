@@ -26,3 +26,17 @@ func inspectInvitations(ctx context.Context, c Config, dbPath, keyPath string) (
 	sum := sha256.Sum256([]byte(federation.PublicPEM(key)))
 	return store.AuditInvitations(ctx, dbPath, c.BaseURL, hex.EncodeToString(sum[:]), invitedHosts(c))
 }
+
+func validateExclusionArgs(hosts []string) error {
+	if len(hosts) == 0 {
+		return fmt.Errorf("exclude-uninvited requires explicit hosts")
+	}
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		if h == "" || h[0] == '-' || seen[h] || federation.Host("https://"+h) != h {
+			return fmt.Errorf("invalid or repeated exclusion host")
+		}
+		seen[h] = true
+	}
+	return nil
+}

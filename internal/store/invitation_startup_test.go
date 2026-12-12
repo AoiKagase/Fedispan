@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -10,13 +11,30 @@ import (
 func stageLegacyExclusion(t *testing.T, s *Store, allowed map[string]bool) {
 	t.Helper()
 	ctx := context.Background()
-	members, err := s.ExcludedMembers(ctx, allowed)
-	if err != nil || len(members) != 1 {
-		t.Fatal("missing legacy enrollment", err)
+	r := reviewTargets(t, s, allowed)
+	if len(r.Excluded) != 1 {
+		t.Fatal("missing legacy enrollment")
 	}
-	if err := s.stageInvitationExclusions(ctx, members); err != nil {
+	m := r.Excluded[0]
+	if err := s.tx(ctx, func(tx *sql.Tx) error {
+		return stageMembershipTx(ctx, tx, m.actor, m.follow, "left", "allowed_hosts_removed")
+	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func reviewTargets(t *testing.T, s *Store, allowed map[string]bool) InvitationReport {
+	t.Helper()
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	report, err := invitationReport(context.Background(), tx, allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
 }
 
 func TestInvitationStartupGateSurvivesInterruptedCleanupAndRestore(t *testing.T) {
@@ -50,13 +68,13 @@ func TestInvitationStartupGateSurvivesInterruptedCleanupAndRestore(t *testing.T)
 	if _, err := r.db.Exec("UPDATE membership_cancellations SET retry_after=unixepoch()+5 WHERE event_id=?", event); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ExcludeUninvited(ctx, restored); err == nil {
+	if err := r.finishInvitationExclusions(ctx); err == nil {
 		t.Fatal("backoff concealed as success")
 	}
 	if _, err := r.db.Exec("UPDATE membership_cancellations SET retry_after=0 WHERE event_id=?", event); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ExcludeUninvited(ctx, restored); err != nil {
+	if err := r.finishInvitationExclusions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.CheckInvitations(ctx, restored); err != nil {
@@ -79,7 +97,7 @@ func TestInvitationOfflineCleanupDoesNotAdvanceOtherReasons(t *testing.T) {
 	if err := s.CheckInvitations(ctx, map[string]bool{"destination.example": true}); err == nil {
 		t.Fatal("source exclusion missing")
 	}
-	if err := s.ExcludeUninvited(ctx, map[string]bool{"destination.example": true}); err != nil {
+	if err := s.ExcludeUninvited(ctx, map[string]bool{"destination.example": true}, reviewTargets(t, s, map[string]bool{"destination.example": true}), []string{"source.example"}); err != nil {
 		t.Fatal(err)
 	}
 	var n int

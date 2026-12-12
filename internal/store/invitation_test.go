@@ -30,10 +30,10 @@ func TestInvitationExclusionRequiresFreshFollowAndApproval(t *testing.T) {
 	if _, err := s.Announcement(ctx, ref, allowed); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("uninvited reference published", err)
 	}
-	if err := s.ExcludeUninvited(ctx, allowed); err != nil {
+	if err := s.ExcludeUninvited(ctx, allowed, reviewTargets(t, s, allowed), []string{"source.example"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ExcludeUninvited(ctx, allowed); err != nil {
+	if err := s.finishInvitationExclusions(ctx); err != nil {
 		t.Fatal("not idempotent", err)
 	}
 	if err := s.CheckInvitations(ctx, allowed); err != nil {
@@ -189,7 +189,7 @@ func TestInvitationStagedCancellationPreservesNewEnrollment(t *testing.T) {
 	if err := s.Approve(ctx, m.Actor); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ExcludeUninvited(ctx, map[string]bool{"source.example": true, "destination.example": true}); err != nil {
+	if err := s.finishInvitationExclusions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.ApprovedHost(ctx, m.Host); !ok {

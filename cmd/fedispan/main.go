@@ -173,7 +173,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -221,6 +221,24 @@ func run() error {
 		return e
 	}
 	defer lock.Close()
+	var review store.InvitationReport
+	if args[0] == "exclude-uninvited" {
+		if err := validateExclusionArgs(args[1:]); err != nil {
+			return err
+		}
+		review, e = inspectInvitations(ctx, c, dbPath, keyPath)
+		if e != nil {
+			return e
+		}
+		if err := review.ValidateTargets(args[1:]); err != nil {
+			return err
+		}
+		for _, target := range review.Excluded {
+			if _, err := fmt.Fprintf(os.Stdout, "Ending membership for %s permanently. Eligible prior recipients may receive reference Undo after restart. Remote removal is not guaranteed.\n", target.Host); err != nil {
+				return err
+			}
+		}
+	}
 	if args[0] == "check-invitations" {
 		if len(args) != 1 {
 			return fmt.Errorf("check-invitations takes no arguments")
@@ -269,14 +287,10 @@ func run() error {
 	}
 	switch args[0] {
 	case "exclude-uninvited":
-		if len(args) != 1 {
-			return fmt.Errorf("exclude-uninvited takes no arguments")
+		if err := s.ExcludeUninvited(ctx, invitedHosts(c), review, args[1:]); err != nil {
+			return fmt.Errorf("exclusion incomplete; run check-invitations before retrying")
 		}
-		allowed := map[string]bool{}
-		for _, host := range c.AllowedHosts {
-			allowed[host] = true
-		}
-		return s.ExcludeUninvited(ctx, allowed)
+		return nil
 	case "backup":
 		if len(args) != 2 {
 			return fmt.Errorf("backup destination required")
@@ -346,10 +360,7 @@ func run() error {
 	}
 }
 func serve(c Config, s *store.Store, keyPath string) error {
-	allowed := map[string]bool{}
-	for _, h := range c.AllowedHosts {
-		allowed[h] = true
-	}
+	allowed := invitedHosts(c)
 	checkCtx, checkDone := context.WithTimeout(context.Background(), 15*time.Second)
 	err := s.CheckInvitations(checkCtx, allowed)
 	checkDone()

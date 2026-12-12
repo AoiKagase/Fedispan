@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Rebuild only the existing audit table to extend its reason CHECK. The
@@ -62,21 +63,6 @@ CREATE UNIQUE INDEX membership_events_gone ON membership_events(actor,follow_id)
 	return t.Commit()
 }
 
-// ExcludedMembers is also the fail-closed startup gate. It exposes no inboxes.
-func (s *Store) ExcludedMembers(ctx context.Context, allowed map[string]bool) ([]Member, error) {
-	members, err := s.Members(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var excluded []Member
-	for _, m := range members {
-		if !allowed[m.Host] && (m.State == "approved" || m.State == "pending") {
-			excluded = append(excluded, m)
-		}
-	}
-	return excluded, nil
-}
-
 func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) error {
 	t, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -90,35 +76,51 @@ func (s *Store) CheckInvitations(ctx context.Context, allowed map[string]bool) e
 	return r.Gate()
 }
 
-// ExcludeUninvited is an offline, data-lock protected CLI operation. Each
-// enrollment is committed independently; a partial failure keeps serve barred.
-func (s *Store) ExcludeUninvited(ctx context.Context, allowed map[string]bool) error {
-	members, err := s.ExcludedMembers(ctx, allowed)
-	if err != nil {
-		return err
+// ValidateTargets is used before opening a writable database and inside the transaction.
+func (r InvitationReport) ValidateTargets(hosts []string) error {
+	if r.Pending != 0 {
+		return r.Gate()
 	}
-	if err := s.stageInvitationExclusions(ctx, members); err != nil {
+	if len(hosts) == 0 || len(hosts) != len(r.Excluded) {
+		return fmt.Errorf("specify exactly the hosts reported by check-invitations")
+	}
+	ordered := slices.Clone(hosts)
+	slices.Sort(ordered)
+	for i, m := range r.Excluded {
+		if m.Host != ordered[i] {
+			return fmt.Errorf("target mismatch; run check-invitations")
+		}
+	}
+	return nil
+}
+
+// ExcludeUninvited commits the entire reviewed set before bounded cleanup.
+func (s *Store) ExcludeUninvited(ctx context.Context, allowed map[string]bool, review InvitationReport, hosts []string) error {
+	if err := s.stageInvitationExclusions(ctx, allowed, review, hosts); err != nil {
 		return err
 	}
 	return s.finishInvitationExclusions(ctx)
 }
 
-func (s *Store) stageInvitationExclusions(ctx context.Context, members []Member) error {
-	for _, m := range members {
-		if err := s.tx(ctx, func(t *sql.Tx) error {
-			var follow, state string
-			if err := t.QueryRowContext(ctx, "SELECT follow_id,state FROM members WHERE actor=?", m.Actor).Scan(&follow, &state); err != nil {
-				return err
-			}
-			if follow != m.FollowID || (state != "approved" && state != "pending") {
-				return ErrConflict
-			}
-			return stageMembershipTx(ctx, t, m.Actor, follow, "left", "allowed_hosts_removed")
-		}); err != nil {
+func (s *Store) stageInvitationExclusions(ctx context.Context, allowed map[string]bool, review InvitationReport, hosts []string) error {
+	return s.tx(ctx, func(t *sql.Tx) error {
+		current, err := invitationReport(ctx, t, allowed)
+		if err != nil {
 			return err
 		}
-	}
-	return nil
+		if err := current.ValidateTargets(hosts); err != nil {
+			return err
+		}
+		if review.Pending != 0 || !slices.Equal(current.Excluded, review.Excluded) {
+			return ErrConflict
+		}
+		for _, m := range current.Excluded {
+			if err := stageMembershipTx(ctx, t, m.actor, m.follow, "left", "allowed_hosts_removed"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Use the existing bounded runner only for invitation exclusions. Lack of

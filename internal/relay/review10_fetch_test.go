@@ -23,7 +23,7 @@ func TestReview10UnapprovedCreateSkipsOriginalFetch(t *testing.T) {
 	}
 	for _, m := range members {
 		if m.Host == "source.example" {
-			if err := a.Store.ExcludeUninvited(context.Background(), map[string]bool{"destination.example": true}); err != nil {
+			if err := a.Store.Undo(context.Background(), "https://source.example/undo-test", m.Actor, m.FollowID, m.Target); err != nil {
 				t.Fatal(err)
 			}
 			m.FollowID += "-new"
