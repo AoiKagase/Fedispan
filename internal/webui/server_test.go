@@ -46,7 +46,7 @@ func TestPublicStatusPrivacyAndDisabledAdmin(t *testing.T) {
 	if err := s.SetPublicListing(ctx, m.Actor, true); err != nil {
 		t.Fatal(err)
 	}
-	h, err = New(s, "https://fedispan.example", nil, func(context.Context) error { return nil }, "", http.NotFoundHandler())
+	h, err = New(s, "https://fedispan.example", map[string]bool{"hidden.example": true}, func(context.Context) error { return nil }, "", http.NotFoundHandler())
 	if err != nil {
 		t.Fatal(err)
 	}

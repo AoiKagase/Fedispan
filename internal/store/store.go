@@ -32,7 +32,7 @@ func (e RetryRefusal) Error() string { return string(e) }
 func (e RetryRefusal) Unwrap() error { return ErrConflict }
 
 const MaxOutstanding = 100000
-const SchemaVersion = 20
+const SchemaVersion = 21
 const schema = `
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS members(actor TEXT PRIMARY KEY, host TEXT NOT NULL UNIQUE, inbox TEXT NOT NULL, follow_id TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','suspended','left')));
@@ -369,6 +369,12 @@ PRAGMA user_version=7;`)
 			return nil, e
 		}
 	}
+	if version <= 20 {
+		if e = migrateInvitationExclusion(ctx, db); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
 	if _, e = db.ExecContext(ctx, "INSERT INTO metadata VALUES('base_url',?) ON CONFLICT(key) DO NOTHING", base); e != nil {
 		db.Close()
 		return nil, e
@@ -546,7 +552,7 @@ func (s *Store) Subscribe(ctx context.Context, m Member, auto bool) error {
 			return e
 		}
 		var gone int
-		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM membership_events WHERE actor=? AND reason='inbox_gone'", m.Actor).Scan(&gone); e != nil {
+		if e = t.QueryRowContext(ctx, "SELECT count(*) FROM membership_events WHERE actor=? AND reason IN ('inbox_gone','allowed_hosts_removed')", m.Actor).Scan(&gone); e != nil {
 			return e
 		}
 		if auto && gone == 0 {
@@ -931,12 +937,20 @@ AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM question_attempts q
 AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind='Reject' THEN 'left' ELSE 'approved' END)
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 
-func (s *Store) Announcement(ctx context.Context, id string) ([]byte, error) {
+func (s *Store) Announcement(ctx context.Context, id string, allowed ...map[string]bool) ([]byte, error) {
 	var b []byte
-	var actor, author string
-	err := s.db.QueryRowContext(ctx, "SELECT m.body,"+partyColumnsSQL+" FROM messages m LEFT JOIN objects o ON o.id=m.object_ref LEFT JOIN activity_sources a ON a.id=m.source_activity WHERE m.id=? AND m.kind='Announce' AND m.mode='reference' AND "+messagePolicySQL, id).Scan(&b, &actor, &author)
+	var actor, author, source string
+	err := s.db.QueryRowContext(ctx, "SELECT m.body,"+partyColumnsSQL+",m.source_actor FROM messages m LEFT JOIN objects o ON o.id=m.object_ref LEFT JOIN activity_sources a ON a.id=m.source_activity WHERE m.id=? AND m.kind='Announce' AND m.mode='reference' AND "+messagePolicySQL, id).Scan(&b, &actor, &author, &source)
 	if err != nil {
 		return nil, err
+	}
+	if len(allowed) > 0 {
+		// Invitation is a policy on the participating source. A third-party
+		// object author is not required to join the relay; its block/opt-out
+		// policy is still checked independently below and in messagePolicySQL.
+		if !allowed[0][federation.Host(source)] {
+			return nil, sql.ErrNoRows
+		}
 	}
 	if ok, err := partiesAllowed(ctx, s.db, actor, author); err != nil {
 		return nil, err

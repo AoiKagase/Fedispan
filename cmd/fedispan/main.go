@@ -255,6 +255,15 @@ func run() error {
 		return e
 	}
 	switch args[0] {
+	case "exclude-uninvited":
+		if len(args) != 1 {
+			return fmt.Errorf("exclude-uninvited takes no arguments")
+		}
+		allowed := map[string]bool{}
+		for _, host := range c.AllowedHosts {
+			allowed[host] = true
+		}
+		return s.ExcludeUninvited(ctx, allowed)
 	case "backup":
 		if len(args) != 2 {
 			return fmt.Errorf("backup destination required")
@@ -324,6 +333,16 @@ func run() error {
 	}
 }
 func serve(c Config, s *store.Store, keyPath string) error {
+	allowed := map[string]bool{}
+	for _, h := range c.AllowedHosts {
+		allowed[h] = true
+	}
+	checkCtx, checkDone := context.WithTimeout(context.Background(), 15*time.Second)
+	err := s.CheckInvitations(checkCtx, allowed)
+	checkDone()
+	if err != nil {
+		return err
+	}
 	k, e := readKey(keyPath)
 	if e != nil {
 		return e
@@ -337,10 +356,6 @@ func serve(c Config, s *store.Store, keyPath string) error {
 		return e
 	}
 	defer adapter.Close()
-	allowed := map[string]bool{}
-	for _, h := range c.AllowedHosts {
-		allowed[h] = true
-	}
 	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
 	outbound, e := federation.NewOutboundClients(c.OutboundProxy)
 	if e != nil {

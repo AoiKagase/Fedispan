@@ -47,8 +47,9 @@ func (s *Store) SaveMetadata(ctx context.Context, m Member, data federation.Serv
 		return err
 	})
 }
-func (s *Store) PublicIcon(ctx context.Context, hash string) ([]byte, error) {
+func (s *Store) PublicIcon(ctx context.Context, hash string, allowed ...map[string]bool) ([]byte, error) {
 	var body []byte
-	err := s.db.QueryRowContext(ctx, `SELECT i.body FROM icons i WHERE i.hash=? AND EXISTS(SELECT 1 FROM server_metadata n JOIN members m ON m.actor=n.actor AND m.follow_id=n.follow_id JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id WHERE n.icon_hash=i.hash AND m.state='approved' AND p.consented=1)`, hash).Scan(&body)
+	policy := publicHostPolicy(allowed)
+	err := s.db.QueryRowContext(ctx, `SELECT i.body FROM icons i WHERE i.hash=? AND EXISTS(SELECT 1 FROM server_metadata n JOIN members m ON m.actor=n.actor AND m.follow_id=n.follow_id JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id WHERE n.icon_hash=i.hash AND m.state='approved' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))))`, hash, policy, policy).Scan(&body)
 	return body, err
 }

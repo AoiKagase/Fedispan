@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -15,8 +16,24 @@ type PublicMember struct {
 	Icon         string `json:"icon"`
 }
 
-func (s *Store) PublicMembers(ctx context.Context) ([]PublicMember, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND p.consented=1 ORDER BY m.host`)
+// An explicit empty policy denies all hosts. Omission is for store-only callers.
+func publicHostPolicy(allowed []map[string]bool) any {
+	if len(allowed) == 0 {
+		return nil
+	}
+	hosts := []string{}
+	for h, ok := range allowed[0] {
+		if ok {
+			hosts = append(hosts, h)
+		}
+	}
+	b, _ := json.Marshal(hosts)
+	return string(b)
+}
+
+func (s *Store) PublicMembers(ctx context.Context, allowed ...map[string]bool) ([]PublicMember, error) {
+	policy := publicHostPolicy(allowed)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.host,coalesce(n.name,''),coalesce(n.software,''),coalesce(n.version,''),coalesce(n.registration,'unknown'),coalesce(n.icon_hash,'') FROM members m JOIN public_listing p ON p.actor=m.actor AND p.follow_id=m.follow_id LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND p.consented=1 AND (? IS NULL OR m.host IN (SELECT value FROM json_each(?))) ORDER BY m.host`, policy, policy)
 	if err != nil {
 		return nil, err
 	}

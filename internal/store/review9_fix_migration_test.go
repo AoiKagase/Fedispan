@@ -90,7 +90,7 @@ func TestReview9FixMigrationAndCancellation(t *testing.T) {
 			}
 			defer r.Close()
 			var got int
-			if err := r.db.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != 20 {
+			if err := r.db.QueryRow("PRAGMA user_version").Scan(&got); err != nil || got != SchemaVersion {
 				t.Fatalf("schema=%d error=%v", got, err)
 			}
 			if _, err := r.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000)

@@ -14,8 +14,8 @@ type PublicSource struct {
 	Total         int   `json:"total"`
 }
 
-func (s *Store) SourceHistory(ctx context.Context, at time.Time) ([]PublicSource, error) {
-	members, err := s.PublicMembers(ctx)
+func (s *Store) SourceHistory(ctx context.Context, at time.Time, allowed ...map[string]bool) ([]PublicSource, error) {
+	members, err := s.PublicMembers(ctx, allowed...)
 	if err != nil {
 		return nil, err
 	}

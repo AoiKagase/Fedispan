@@ -107,7 +107,7 @@ func TestPublicSnapshotRevocationAndFailureBackoff(t *testing.T) {
 	if err = s.SetPublicListing(ctx, m.Actor, true); err != nil {
 		t.Fatal(err)
 	}
-	v := &server{s: s}
+	v := &server{s: s, allowed: map[string]bool{"source.example": true}}
 	data, err := v.snapshot(ctx)
 	if err != nil || len(data.Participants) != 1 {
 		t.Fatal("missing participant", err)

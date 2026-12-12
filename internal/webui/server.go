@@ -125,7 +125,7 @@ func New(s *store.Store, base string, allowed map[string]bool, ready func(contex
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		body, err := v.s.PublicIcon(ctx, hash)
+		body, err := v.s.PublicIcon(ctx, hash, v.allowed)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -217,7 +217,7 @@ func (v *server) snapshot(ctx context.Context) (PublicData, error) {
 		// the small public member list, without rerunning historical aggregates.
 		query, cancel := context.WithTimeout(ctx, ledgerQueryBudget)
 		defer cancel()
-		members, err := v.s.PublicMembers(query)
+		members, err := v.s.PublicMembers(query, v.allowed)
 		if err != nil {
 			v.cachedAt, v.cachedErr = now, err
 			return PublicData{}, err
@@ -241,7 +241,7 @@ func (v *server) snapshot(ctx context.Context) (PublicData, error) {
 	defer cancel()
 	v.cachedAt = now
 	var err error
-	data.Participants, err = v.s.SourceHistory(query, now)
+	data.Participants, err = v.s.SourceHistory(query, now, v.allowed)
 	if err != nil {
 		v.cachedErr = err
 		return data, err
@@ -446,7 +446,8 @@ func (v *server) validateAction(r *http.Request) (string, string, error) {
 	op, arg := r.PostForm.Get("action"), r.PostForm.Get("argument")
 	switch op {
 	case "approve", "reject", "suspend", "unblock", "listing-show", "listing-hide":
-		if !v.allowed[federation.Host(arg)] {
+		host := federation.Host(arg)
+		if host == "" || (!v.allowed[host] && op != "suspend" && op != "listing-hide") {
 			return "", "", fmt.Errorf("not invited")
 		}
 	case "retry":

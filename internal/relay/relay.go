@@ -83,7 +83,7 @@ func (a *App) Routes() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		b, e := a.Store.Announcement(r.Context(), a.Base+"/activities/"+id)
+		b, e := a.Store.Announcement(r.Context(), a.Base+"/activities/"+id, a.Allowed)
 		if errors.Is(e, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
