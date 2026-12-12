@@ -63,3 +63,9 @@ fedispan -config <CONFIG> mutual abandon <ACTOR> <INBOX> <TARGET> <MODE> <FOLLOW
 Linuxの隔離Redisを使った全体試験は通常・raceともに各727件合格、失敗0、スキップ14。対象を絞ったraceも23件合格。さらに[Redis交換試験](../internal/mkqadapter/mutual_redis_test.go)を追加し、通常とraceで各1件合格。別の空のRedisと再オープンしたSQLiteでqueuedの逆Followを復旧し、模擬Inboxへの署名付きPOSTが同じIDで1回だけ行われ、202の後もawaitingを保つことを確認した。照合猶予は試験DBの時刻だけを変更して経過させた。全体試験と追加試験の合計は通常・race各728件合格。実際の障害時にHTTPの重複が起きないことを保証する試験ではない。
 
 Linux・FreeBSD amd64のCGO無効ビルド、go vet、go mod tidy -diff、go mod verify、govulncheck、gofmtと空白検査は合格。FreeBSD上の実行、Windowsのraceは今回の検証に含めていない。
+
+## 追加修正1　相互契約の終了と再試行
+
+[詳細設計](REVIEW16-FIX1-DESIGN.md)を実装。署名付き応答のfragmentを保持する。逆Undoの満杯時Retryはclosingの当該世代だけに限定し、実数に加算する。予約行の取消を同期差分または段階処理トリガーで計上する。HTTP 410とActor Deleteも対象。既存DBの過去件数は再計算しない。
+
+通常除外でclosingを自動終了する従来の扱いを廃止した。既存abandonの条件は維持し、再招待できない場合だけ別の[停止中の例外操作](REVIEW10-OPERATIONS.md)を用いる。独立レビューを受け、実数上限、同一世代の同時Retry、Reject確定、WALの有無の検査を追加。固定版Mastodonの応答ID形式を参照したローカル検証であり、実サーバーでの成立は未確認。

@@ -651,7 +651,12 @@ func (s *Store) retry(ctx context.Context, id string, generation int, follow, re
 			if stale > 0 {
 				return RetryRefusal("newer version already attempted, accepted over HTTP, or has an unknown legacy outcome")
 			}
-			if e := s.capacity(ctx, t, 1); e != nil {
+			// Only the current closing contract can pass deliveryPolicySQL below.
+			if kind == "ReverseUndo" {
+				if f == "" || rid == "" || generation < 0 {
+					return ErrConflict
+				}
+			} else if e := s.capacity(ctx, t, 1); e != nil {
 				return e
 			}
 		} else if kind == "Delete" {
@@ -664,6 +669,9 @@ func (s *Store) retry(ctx context.Context, id string, generation int, follow, re
 		n, e := r.RowsAffected()
 		if e == nil && n == 0 {
 			return RetryRefusal("delivery is not dead at this generation, or lifecycle, membership, block, or expiry policy prevents retry")
+		}
+		if e == nil && kind == "ReverseUndo" {
+			s.noteControlCapacity(1)
 		}
 		return e
 	})
@@ -715,7 +723,7 @@ AND (m.kind IN ('Delete','Undo') OR NOT EXISTS(SELECT 1 FROM question_attempts q
 AND EXISTS(SELECT 1 FROM members r WHERE r.actor=deliveries.recipient AND r.follow_id=deliveries.recipient_follow AND r.inbox=deliveries.inbox AND r.state=CASE WHEN m.kind IN ('Reject','ReverseUndo') THEN 'left' ELSE 'approved' END
  AND (m.kind IN ('Reject','Delete','Undo') OR (m.kind='Accept' AND r.accept_delivery_id=deliveries.id AND (r.mode='one_way' OR m.created>unixepoch()-604800))
  OR (m.kind='ReverseFollow' AND EXISTS(SELECT 1 FROM reverse_follows x JOIN peer_contracts c USING(follow_id) WHERE x.follow_id=r.follow_id AND c.actor=r.actor AND c.mode=r.mode AND c.inbox=r.inbox AND x.follow_delivery_id=deliveries.id AND x.id=m.id AND ((x.phase='ready' AND m.created>unixepoch()-604800) OR (x.phase='awaiting' AND x.deadline>unixepoch())) AND ` + acceptStateSQL + `='sent'))
- OR (m.kind='ReverseUndo' AND EXISTS(SELECT 1 FROM reverse_follows x JOIN peer_contracts c USING(follow_id) WHERE x.follow_id=r.follow_id AND c.actor=r.actor AND c.mode=r.mode AND c.inbox=r.inbox AND x.undo_delivery_id=deliveries.id AND x.phase='closing'))
+ OR (m.kind='ReverseUndo' AND EXISTS(SELECT 1 FROM reverse_follows x JOIN peer_contracts c USING(follow_id) WHERE x.follow_id=r.follow_id AND c.actor=r.actor AND c.mode=r.mode AND c.inbox=r.inbox AND c.target=r.target AND x.undo_delivery_id=deliveries.id AND x.phase='closing'))
  OR (m.kind IN ('Announce','Update','Create') AND ` + readyRecipientSQL + `)))
 AND NOT EXISTS(SELECT 1 FROM communication_blocks b WHERE b.actor=deliveries.recipient)`
 

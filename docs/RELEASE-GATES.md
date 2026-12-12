@@ -107,3 +107,7 @@ Service/Application/Bot Announce、Article/Page、実サーバーでの双方向
 ## 第13次 通信制御
 
 直結時はDNSと全接続候補で5秒を共有する。[全178項目のチェックリスト](REVIEW12-CHECKLIST.md)と[測定条件・残作業](REVIEW13-REPORT.md)を参照。Mitraを含む実接続と双方向Followの相手側の反映は未確認のため、一般公開の判定は保留する。
+
+## 第16次追加修正1の判定条件
+
+[詳細設計](REVIEW16-FIX1-DESIGN.md)の応答ID、容量上限、取消会計、招待除外を回帰試験対象とする。相互接続時は署名付き応答のIDと参照先、逆Undoの到達と実際の購読解除を別々に確認する。強制終了やHTTP成功を遠隔解除の証拠にしない。Mitraを含む7実装、実プロキシ、FreeBSD実機、長時間負荷の判定は保留。

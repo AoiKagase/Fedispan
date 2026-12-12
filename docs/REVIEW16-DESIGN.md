@@ -1,5 +1,7 @@
 # 第16次詳細設計　双方向FollowとMitraの個人購読
 
+> 2026-12-12 追加修正1の実装は [R16-01〜04 詳細設計](REVIEW16-FIX1-DESIGN.md) を参照。以下の許可除外時に closing を自動終了する記述と試験条件 D は変更前の履歴として残す。現行は通常除外を拒否し、停止中の明示操作 `exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION` のみで招待外の対象1契約を強制終了する。
+
 > 本文は実装前の設計記録。採用結果、変更点、現行v23の操作と試験結果は[第16次報告](REVIEW16-REPORT.md)を参照。
 
 

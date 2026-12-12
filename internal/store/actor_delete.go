@@ -28,15 +28,6 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
 	if known == 0 {
 		return nil
 	}
-	var membership string
-	if err := t.QueryRowContext(ctx, "SELECT coalesce((SELECT follow_id FROM members WHERE actor=?),'')", c.Actor).Scan(&membership); err != nil {
-		return err
-	}
-	if membership != "" {
-		if err := closeReverse(ctx, t, membership, "actor_deleted", false); err != nil {
-			return err
-		}
-	}
 	staged, err := actorDeleteNeedsStaging(ctx, t)
 	if err != nil {
 		return err
@@ -80,6 +71,9 @@ func (s *Store) deleteActorTx(ctx context.Context, t *sql.Tx, c IncomingActivity
 		before, e := cancelledCount(ctx, t)
 		if e != nil {
 			return e
+		}
+		if err = closeReverse(ctx, t, follow, "actor_deleted", false); err != nil {
+			return err
 		}
 		// The target enrollment, not the HTTP forwarder's generation. An empty
 		// follow would activate the legacy object-wide withdrawal path.

@@ -102,13 +102,15 @@ func (s *Store) HandleInboxGone(ctx context.Context, snapshot Delivery) (bool, e
 		if err != nil || n != 1 {
 			return err
 		}
-		if err = closeReverse(ctx, t, follow, "inbox_gone", false); err != nil {
-			return err
-		}
 		if staged {
 			if err := stageMembershipTx(ctx, t, actor, follow, "left", "inbox_gone"); err != nil {
 				return err
 			}
+		}
+		if err = closeReverse(ctx, t, follow, "inbox_gone", false); err != nil {
+			return err
+		}
+		if staged {
 			changed = true
 			return nil
 		}

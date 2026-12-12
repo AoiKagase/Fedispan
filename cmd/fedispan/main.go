@@ -175,7 +175,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|discovery|serve|members|mutual COMMAND|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|discovery|serve|members|mutual COMMAND|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -230,6 +230,7 @@ func run() error {
 		return serveDiscovery(c, dbPath, keyPath)
 	}
 	var review store.InvitationReport
+	var force *store.ReverseAbandonment
 	resume := len(args) == 2 && args[1] == "--resume"
 	if args[0] == "check-invitations" || args[0] == "exclude-uninvited" {
 		check := args[0] == "check-invitations"
@@ -237,8 +238,14 @@ func run() error {
 			return fmt.Errorf("check-invitations takes no arguments")
 		}
 		if !check && !resume {
-			if err := validateExclusionArgs(args[1:]); err != nil {
-				return err
+			force, e = parseReverseAbandonment(args[1:])
+			if e != nil {
+				return e
+			}
+			if force == nil {
+				if err := validateExclusionArgs(args[1:]); err != nil {
+					return err
+				}
 			}
 		}
 		review, e = inspectInvitations(ctx, c, dbPath, keyPath)
@@ -254,7 +261,14 @@ func run() error {
 			}
 			return review.Gate()
 		}
-		if resume {
+		if force != nil {
+			if _, err := review.ForceTarget(*force); err != nil {
+				return fmt.Errorf("unresolved contract mismatch or pending cleanup; run check-invitations")
+			}
+			if _, err := fmt.Fprintln(os.Stderr, "Warning: remote removal is unverified. The Follow may remain on the remote server."); err != nil {
+				return err
+			}
+		} else if resume {
 			if review.Pending == 0 {
 				return nil
 			}
@@ -304,6 +318,9 @@ func run() error {
 	}
 	switch args[0] {
 	case "exclude-uninvited":
+		if force != nil {
+			return s.ForceAbandonReverse(ctx, invitedHosts(c), review, *force)
+		}
 		if resume {
 			e = s.ResumeInvitationExclusions(ctx)
 		} else {

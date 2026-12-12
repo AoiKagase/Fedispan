@@ -3,13 +3,46 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
 )
 
 type InvitationTarget struct {
-	Host          string `json:"host"`
-	State         string `json:"state"`
-	actor, follow string
+	Host                            string `json:"host"`
+	State                           string `json:"state"`
+	actor, follow                   string
+	phase, reverse, undo, undoState string
+	generation                      sql.NullInt64
+}
+
+// Keep contract identifiers out of ordinary invitation reports.
+func (m InvitationTarget) MarshalJSON() ([]byte, error) {
+	type target InvitationTarget
+	if m.phase != "closing" {
+		return json.Marshal(target(m))
+	}
+	var generation *int64
+	if m.generation.Valid {
+		generation = &m.generation.Int64
+	}
+	return json.Marshal(struct {
+		target
+		Phase       string `json:"phase"`
+		Follow      string `json:"follow_id"`
+		Reverse     string `json:"reverse_id"`
+		Undo        string `json:"undo_delivery_id"`
+		StateOfUndo string `json:"undo_state"`
+		Generation  *int64 `json:"undo_generation"`
+	}{target(m), m.phase, m.follow, m.reverse, m.undo, m.undoState, generation})
+}
+func (r InvitationReport) hasClosing() bool {
+	for _, m := range r.Excluded {
+		if m.phase == "closing" {
+			return true
+		}
+	}
+	return false
 }
 
 type InvitationReport struct {
@@ -24,6 +57,9 @@ func (r InvitationReport) Gate() error {
 	if r.Pending > 0 {
 		return fmt.Errorf("unfinished invitation cancellations: count=%d; stop service, run check-invitations and exclude-uninvited --resume", r.Pending)
 	}
+	if r.hasClosing() {
+		return fmt.Errorf("uninvited reverse Undo unresolved; run check-invitations and restore the original peer settings if safe")
+	}
 	if len(r.Excluded) > 0 {
 		return fmt.Errorf("uninvited memberships: count=%d; stop service, run check-invitations and review configuration before exclude-uninvited <host> ...", len(r.Excluded))
 	}
@@ -36,14 +72,17 @@ func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (
 	if err := t.QueryRowContext(ctx, "SELECT count(*) FROM membership_cancellations c JOIN membership_events e ON e.id=c.event_id WHERE c.completed=0 AND e.reason='allowed_hosts_removed'").Scan(&r.Pending); err != nil {
 		return r, err
 	}
-	rows, err := t.QueryContext(ctx, "SELECT host,state,actor,follow_id FROM members WHERE state IN ('approved','pending') OR EXISTS(SELECT 1 FROM reverse_follows x WHERE x.follow_id=members.follow_id AND x.phase='closing') ORDER BY host")
+	rows, err := t.QueryContext(ctx, `SELECT m.host,m.state,m.actor,m.follow_id,coalesce(x.phase,''),coalesce(x.id,''),coalesce(x.undo_delivery_id,''),coalesce(d.state,'unknown'),d.generation
+ FROM members m LEFT JOIN reverse_follows x ON x.follow_id=m.follow_id
+ LEFT JOIN deliveries d ON d.id=x.undo_delivery_id AND x.phase='closing'
+ WHERE m.state IN ('approved','pending') OR x.phase='closing' ORDER BY m.host`)
 	if err != nil {
 		return r, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m InvitationTarget
-		if err := rows.Scan(&m.Host, &m.State, &m.actor, &m.follow); err != nil {
+		if err := rows.Scan(&m.Host, &m.State, &m.actor, &m.follow, &m.phase, &m.reverse, &m.undo, &m.undoState, &m.generation); err != nil {
 			return r, err
 		}
 		if !allowed[m.Host] {
@@ -59,10 +98,20 @@ func invitationReport(ctx context.Context, t *sql.Tx, allowed map[string]bool) (
 	return r, rows.Err()
 }
 
+// AuditInvitations requires the offline data lock. Avoid creating an empty
+// WAL on a clean shutdown. Never ignore existing WAL or recovery data.
 func AuditInvitations(ctx context.Context, path, base, fingerprint string, allowed map[string]bool) (InvitationReport, error) {
 	var empty InvitationReport
 	unavailable := fmt.Errorf("invitation check unavailable")
-	db, err := openAuditDB(path)
+	immutable := true
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if _, err := os.Lstat(path + suffix); err == nil {
+			immutable = false
+		} else if !os.IsNotExist(err) {
+			return empty, unavailable
+		}
+	}
+	db, err := openReadOnlyDB(path, immutable)
 	if err != nil {
 		return empty, unavailable
 	}

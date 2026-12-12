@@ -113,6 +113,9 @@ func (s *Store) stageActorDeleteTx(ctx context.Context, t *sql.Tx, c IncomingAct
 		return err
 	}
 	if follow != "" {
+		if err = closeReverse(ctx, t, follow, "actor_deleted", false); err != nil {
+			return err
+		}
 		if _, err = t.ExecContext(ctx, "UPDATE members SET state='left' WHERE actor=? AND follow_id=?", c.Actor, follow); err != nil {
 			return err
 		}

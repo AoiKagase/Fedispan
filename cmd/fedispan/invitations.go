@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/store"
@@ -39,4 +40,19 @@ func validateExclusionArgs(hosts []string) error {
 		seen[h] = true
 	}
 	return nil
+}
+
+func parseReverseAbandonment(args []string) (*store.ReverseAbandonment, error) {
+	if len(args) == 0 || args[0] != "--force-abandon-reverse" {
+		return nil, nil
+	}
+	usage := fmt.Errorf("usage: exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION")
+	if len(args) != 6 || validateExclusionArgs(args[1:2]) != nil || args[2] == "" || args[3] == "" || args[4] == "" {
+		return nil, usage
+	}
+	g, err := strconv.ParseUint(args[5], 10, strconv.IntSize-1)
+	if err != nil {
+		return nil, usage
+	}
+	return &store.ReverseAbandonment{Host: args[1], Follow: args[2], Reverse: args[3], Delivery: args[4], Generation: int(g)}, nil
 }

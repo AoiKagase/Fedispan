@@ -61,6 +61,9 @@ func AuditOwnershipFile(ctx context.Context, path, base string) (OwnershipAudit,
 }
 
 func openAuditDB(path string) (*sql.DB, error) {
+	return openReadOnlyDB(path, false)
+}
+func openReadOnlyDB(path string, immutable bool) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -72,6 +75,9 @@ func openAuditDB(path string) (*sql.DB, error) {
 	uri := &url.URL{Scheme: "file", Path: normalized}
 	q := uri.Query()
 	q.Set("mode", "ro")
+	if immutable {
+		q.Set("immutable", "1")
+	}
 	uri.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
