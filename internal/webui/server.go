@@ -261,6 +261,10 @@ func (v *server) snapshot(ctx context.Context) (PublicData, error) {
 	return data, nil
 }
 func (v *server) render(w http.ResponseWriter, status int, p page) {
+	if p.Login || p.Admin {
+		// no-referrer can turn the Origin of a same-origin form POST into null.
+		w.Header().Set("Referrer-Policy", "same-origin")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

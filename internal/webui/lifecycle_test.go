@@ -34,7 +34,25 @@ func TestLifecycleOverviewAndMetricsRequireAuthentication(t *testing.T) {
 			t.Fatal("aggregate authentication missing", w.Code)
 		}
 	}
+	loginURL := "https://relay.example/admin/login"
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequest("GET", loginURL, nil))
+	if page.Code != 200 || page.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Fatalf("login page: %d policy %q", page.Code, page.Header().Get("Referrer-Policy"))
+	}
 	form := url.Values{"password": {password}}
+	for _, origin := range []string{"", "null", "https://other.example"} {
+		req := httptest.NewRequest("POST", loginURL, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden || len(resp.Result().Cookies()) != 0 {
+			t.Fatalf("login origin %q: %d", origin, resp.Code)
+		}
+	}
 	r := httptest.NewRequest("POST", "https://relay.example/admin/login", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Origin", "https://relay.example")
@@ -53,6 +71,9 @@ func TestLifecycleOverviewAndMetricsRequireAuthentication(t *testing.T) {
 			t.Fatalf("%s lacks aggregate: %d", tc.path, w.Code)
 		}
 		if tc.path == "/admin" {
+			if w.Header().Get("Referrer-Policy") != "same-origin" {
+				t.Fatal("admin forms must preserve same-origin POST Origin")
+			}
 			for _, expected := range []string{"最古の未完了指示", "最大連続失敗", "投入枠", "なし"} {
 				if !strings.Contains(w.Body.String(), expected) {
 					t.Fatalf("admin missing %s", expected)
