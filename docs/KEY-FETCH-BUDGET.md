@@ -1,7 +1,15 @@
 # HTTP署名鍵の取得予算
 
 第6次の再評価と未実装cache/制御予約の先行設計は[REVIEW6-DESIGN](REVIEW6-DESIGN.md)に記録した。
-今回もcacheなし・全体8枠・host2枠/8秒を維持し、低速本文/複数host占有の未達を残す。
+第10次もcacheなし・全体8枠・host2枠/8秒を維持し、低速本文/複数host占有の未達を残す。追加の定数token bucketと検証は[第10次報告](REVIEW10-REPORT.md)を参照する。
+
+## 第10次の共有取得rate
+
+productionの取得clientへ、ホスト別2 req/s・burst 4と全取得先合算8 req/s・burst 16を追加した。HTTP鍵・原本署名鍵・正規Object・metadataを共有対象とし、配送POSTは別clientのまま。管理状態は最大100ホストで、tokenが完全補充されていないentryを退去させてburstを復活させない。
+
+制限は固定sentinelで各取得層へ伝播し、受信は429/Retry-After: 5となる。receipt/202を作らない。固定名の`fedispan_fetch_requests_total`、`fedispan_fetch_limited_total`、`fedispan_fetch_failures_total`を管理認証下のmetricsへ出し、接続先ラベルを付けない。前者は基底transportへ許可した呼出し、失敗はtransport errorまたは非2xx応答である。文書内容の不正や署名エラーは既存の検証counterで区別する。
+
+transport認証の後、未承認参加元からの通常Create/Announce/公開Updateを原本検証前に拒否する。ここで「外部取得0」はtransport鍵のfresh取得後の追加取得0件を意味し、認証前の鍵cacheを導入したものではない。未認証Activity種別への優先枠やX-Forwarded-Forによるアプリ内IP判定は追加しない。
 
 受信全体8枠を1つの低速な鍵取得先だけで占有できる問題を軽減する。
 鍵の所有関係とHTTP署名は毎回取得・検証し、取得先への資源予算を追加する。

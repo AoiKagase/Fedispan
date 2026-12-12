@@ -1,10 +1,10 @@
 # 第10次・承認待ち設計
 
-対象: SQLite v20。A/Bは調査のみで、承認前に実装しない。表・索引・設定キー・状態機械を追加する場合も、その項目を停止する。
+対象: 開始時SQLite v20。初回commitではA/Bを調査のみとして停止した。その後、所有者がAの既存audit reason拡張＋v21移行と、Bの定数方式を承認した。追加の表・索引・設定キー・状態機械が必要になれば、その項目を停止する。
 
 ## A. allowed_hosts除外の永続記録
 
-現状は設定だけを戻すとapprovedが復活する。Followは`follow_history`に永続記録され、既知IDの再送は参加を再開しない。`membership_events.reason`はCHECKで4種類に限定され、再参加のauto_approve抑止はinbox_goneだけである。従って「leftへ更新するだけ」では要件を満たさない。
+開始時点では設定だけを戻すとapprovedが復活する。Followは`follow_history`に永続記録され、既知IDの再送は参加を再開しない。`membership_events.reason`はCHECKで5種類に限定され、再参加のauto_approve抑止はinbox_goneだけである。従って「leftへ更新するだけ」では要件を満たさない。初回調査の4種類という記載はv11の定義だけを見た誤りであり、v14で加わったactor_deletedもv21で維持する。
 
 | 案 | 移行と整合性 | 判断 |
 | --- | --- | --- |
@@ -38,3 +38,9 @@ RED案: 匿名偽keyIdの逐次要求、正当な署名の逐次要求、ホス�
 ## 追加依頼: mkq更新
 
 公式v1.8.0のCHANGELOG/APIを確認し更新する。Goの最低値は依存の要求する1.27.5へ合わせる。EnqueueBatchと既存公式AddBulkを維持し、追加のstatus APIや内部Redis操作へ切り替えない。Job ID検証強化とdecode error分類を回帰試験する。A/Bに依存しない更新として個別commitする。
+
+## 最終レビューで見つかったAの設計不足
+
+起動検査が読み取り専用のままでは、一度除外を検出して停止しても、CLIを実行せず設定を元へ戻すだけで旧approvedが有効になる。単に「CLIを先に実行する」と手順書へ書く方法は永続保証ではない。
+
+補強案は、起動時に未招待approved/pendingを検出したら既存stageMembershipTxで対象Followをleftとし、allowed_hosts_removed auditとmembership_cancellationsを同一Txでcommitして、起動を拒否する方式。以後は設定を戻しても、このreasonの未完了取消がある間は起動拒否を継続する。停止中exclude-uninvited CLIは対象の段階取消だけを既存の有界runnerで完了させる。新Followとapproveは従来どおり必須で、通信遮断/opt-outを変更しない。起動時DB変更を所有者が追加承認し実装した。新しい表・索引・設定・状態は追加しない。容量/backoff等で進まない場合はCLIを未完了で終了し、起動拒否を維持する。CLIの整理完了は遠隔Undo成功を意味しない。

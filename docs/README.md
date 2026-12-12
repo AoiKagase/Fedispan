@@ -1,6 +1,6 @@
 # ドキュメント案内
 
-現行はSQLite v20・mkq v1.7.0（公式AddBulk）です。文書ごとの役割を以下に示します。レビュー報告・計画・実験結果は対象時点の記録であり、現行TODOや公開許可を意味しません。[第9次レビュー](REVIEW9-REPORT.md)と[mkq精査](MKQ-REVIEW.md)を参照してください。
+現行はSQLite v21・mkq v1.8.0（公式AddBulk）です。文書ごとの役割を以下に示します。レビュー報告・計画・実験結果は対象時点の記録であり、現行TODOや公開許可を意味しません。[第10次レビュー](REVIEW10-REPORT.md)と[mkq精査](MKQ-REVIEW.md)を参照してください。
 
 ## 現行仕様と運用
 
@@ -22,6 +22,9 @@
 | 用途 | 文書 |
 | --- | --- |
 | 未達条件と所有者判断 | [RELEASE-GATES](RELEASE-GATES.md) |
+| 第10次の承認済み設計と追加判断 | [REVIEW10-PLAN](REVIEW10-PLAN.md) |
+| 第10次のローカル結果・CI未実施・残存RED | [REVIEW10-REPORT](REVIEW10-REPORT.md) |
+| 運用段階・OS緊急停止・機能15/障害9の受入 | [REVIEW10-OPERATIONS](REVIEW10-OPERATIONS.md) |
 | 証拠の対象・実行方法・過去記録 | [VALIDATION](VALIDATION.md) |
 | 上流調査と実通信手順 | [ACTIVITYPUB-COMPATIBILITY](ACTIVITYPUB-COMPATIBILITY.md) |
 | 第6次の設計差と実環境手順 | [REVIEW6-DESIGN](REVIEW6-DESIGN.md)、[REVIEW6-OPERATIONS](REVIEW6-OPERATIONS.md) |

@@ -2,7 +2,17 @@
 
 ## 現行の読み方
 
-現行仕様はSQLite v20・mkq v1.7.0です。正式公開・公開リレー運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+現行仕様はSQLite v21・mkq v1.8.0・Go 1.27.5以上です。公開・招待運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。第10次のローカル検証・対照RED/GREEN・初回失敗・GitHub Actions未実施は[REVIEW10-REPORT](REVIEW10-REPORT.md)で分けます。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
+
+第10次Aの「起動拒否後に設定だけを差し戻すと旧approvedが有効になる」REDは、起動検査の永続取消を所有者が追加承認し修正しました。検出後の設定差戻し・CLI途中停止/復元・backoff・他reasonの非干渉を通常suiteで検証します。ローカル成功を段階1の受入合格と混同しません。
+
+## 第10次の確定結果（2026-12-12）
+
+Go 1.27.5・Linux・使い捨てRedis 8.0.2で、通常/raceは各673成功・失敗0・skip12（subtest込みのpassイベント。トップレベル416成功）。既存性能測定のskip条件は増やしていません。最終契約のfocused raceは5パッケージ18試験成功。独立したmkqadapter実Redis -vは40成功イベント・失敗0・性能測定skip2でした。
+
+gofmt、go mod tidy後のtidy -diff差分なし・verify、vet、govulncheck v1.10.0、Linux/FreeBSD amd64のCGO無効trimpathビルド、Python9件が成功しました。最終raceのstoreは701.538秒で30分以内です。失敗していた旧10分timeoutのままでは足りず、CIはrace専用45分jobとGoの30分timeoutへ分離しました。
+
+push禁止に従いGitHub Actionsは未実施です。過去CIの結果を今回へ流用していません。実機・相互接続・独立proxy・長時間負荷と段階1受入は未達。[第10次報告](REVIEW10-REPORT.md)と[運用・受入項目](REVIEW10-OPERATIONS.md)を参照してください。
 
 第9次の結果・RED/GREEN・残存事項は[REVIEW9-REPORT](REVIEW9-REPORT.md)へ集約します。投入窓と配送期限保守を一体で検証し、Linux実Redisの通常/race各627成功・失敗0・skip9、未署名のLinux/FreeBSD候補・SBOM/checksum検証を記録しました。第8次の571成功・失敗0・skip6は過去証拠として保全します。
 
@@ -28,7 +38,7 @@
 
 ## 再実行する検査
 
-Go 1.27.4以上を使用し、依存バージョンは根拠なく更新しません。
+Go 1.27.5以上を使用し、依存バージョンは根拠なく更新しません。mkq v1.8.0のGo最低要件・公式API差分を確認して更新しました。
 
 ```sh
 gofmt -l .
