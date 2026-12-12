@@ -99,7 +99,7 @@ func (s *Store) ExcludeUninvited(ctx context.Context, allowed map[string]bool, r
 	if err := s.stageInvitationExclusions(ctx, allowed, review, hosts); err != nil {
 		return err
 	}
-	return s.finishInvitationExclusions(ctx)
+	return s.ResumeInvitationExclusions(ctx)
 }
 
 func (s *Store) stageInvitationExclusions(ctx context.Context, allowed map[string]bool, review InvitationReport, hosts []string) error {
@@ -125,7 +125,7 @@ func (s *Store) stageInvitationExclusions(ctx context.Context, allowed map[strin
 
 // Use the existing bounded runner only for invitation exclusions. Lack of
 // progress (including capacity/backoff) is an error, never successful cleanup.
-func (s *Store) finishInvitationExclusions(ctx context.Context) error {
+func (s *Store) ResumeInvitationExclusions(ctx context.Context) error {
 	for {
 		var event, cursor, retry int64
 		var phase, recipient string

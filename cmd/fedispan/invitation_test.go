@@ -20,7 +20,7 @@ func TestServeRejectsExcludedBeforeKeyAndRedis(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = serve(Config{}, s, filepath.Join(t.TempDir(), "missing-key"))
-	if err == nil || !strings.Contains(err.Error(), "count=1") || !strings.Contains(err.Error(), "excluded.example") || strings.Contains(err.Error(), "/actor") {
-		t.Fatal("startup gate failed or exposed actor", err)
+	if err == nil || !strings.Contains(err.Error(), "count=1") || strings.Contains(err.Error(), "excluded.example") || !strings.Contains(err.Error(), "check-invitations") || strings.Contains(err.Error(), "/actor") {
+		t.Fatal("startup gate failed or exposed membership details", err)
 	}
 }

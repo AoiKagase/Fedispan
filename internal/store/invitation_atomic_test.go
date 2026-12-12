@@ -63,3 +63,31 @@ func TestInvitationExactSetAndGeneration(t *testing.T) {
 		t.Fatal("incomplete commit")
 	}
 }
+
+func TestInvitationResumeOnlyPriorWork(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	stageLegacyExclusion(t, s, map[string]bool{"destination.example": true})
+	if err := s.BindIdentityKey(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	review, err := AuditInvitations(ctx, s.path, s.base, "fixture", nil)
+	if err != nil || review.Pending != 1 || review.Result != "resume_required" || len(review.Excluded) != 1 || review.Gate() == nil {
+		t.Fatal("pending work not reported", err)
+	}
+	if err := s.ExcludeUninvited(ctx, nil, review, []string{"destination.example"}); err == nil {
+		t.Fatal("mixed batches")
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.ResumeInvitationExclusions(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := reviewTargets(t, s, nil)
+	if current.Pending != 0 || !slices.Equal(review.Excluded, current.Excluded) || current.Gate() == nil {
+		t.Fatal("new exclusion confirmed on resume")
+	}
+	if err := s.CheckInvitations(ctx, map[string]bool{"destination.example": true}); err != nil {
+		t.Fatal(err)
+	}
+}

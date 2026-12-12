@@ -113,7 +113,7 @@ func load(path string) (Config, error) {
 	}
 	for _, h := range c.AllowedHosts {
 		if federation.Host("https://"+h) != h || h == u.Hostname() {
-			return c, fmt.Errorf("invalid allowed host %q", h)
+			return c, fmt.Errorf("invalid allowed host")
 		}
 	}
 	return c, nil
@@ -173,7 +173,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|serve|members|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -222,35 +222,41 @@ func run() error {
 	}
 	defer lock.Close()
 	var review store.InvitationReport
-	if args[0] == "exclude-uninvited" {
-		if err := validateExclusionArgs(args[1:]); err != nil {
-			return err
+	resume := len(args) == 2 && args[1] == "--resume"
+	if args[0] == "check-invitations" || args[0] == "exclude-uninvited" {
+		check := args[0] == "check-invitations"
+		if check && len(args) != 1 {
+			return fmt.Errorf("check-invitations takes no arguments")
+		}
+		if !check && !resume {
+			if err := validateExclusionArgs(args[1:]); err != nil {
+				return err
+			}
 		}
 		review, e = inspectInvitations(ctx, c, dbPath, keyPath)
 		if e != nil {
 			return e
 		}
-		if err := review.ValidateTargets(args[1:]); err != nil {
-			return err
-		}
-		for _, target := range review.Excluded {
-			if _, err := fmt.Fprintf(os.Stdout, "Ending membership for %s permanently. Eligible prior recipients may receive reference Undo after restart. Remote removal is not guaranteed.\n", target.Host); err != nil {
+		if check {
+			if err := printJSON(review); err != nil {
 				return err
 			}
+			return review.Gate()
 		}
-	}
-	if args[0] == "check-invitations" {
-		if len(args) != 1 {
-			return fmt.Errorf("check-invitations takes no arguments")
+		if resume {
+			if review.Pending == 0 {
+				return nil
+			}
+		} else {
+			if err := review.ValidateTargets(args[1:]); err != nil {
+				return err
+			}
+			for _, target := range review.Excluded {
+				if _, err := fmt.Fprintf(os.Stdout, "Ending membership for %s permanently. Eligible prior recipients may receive reference Undo after restart. Remote removal is not guaranteed.\n", target.Host); err != nil {
+					return err
+				}
+			}
 		}
-		report, err := inspectInvitations(ctx, c, dbPath, keyPath)
-		if err != nil {
-			return err
-		}
-		if err := printJSON(report); err != nil {
-			return err
-		}
-		return report.Gate()
 	}
 	if args[0] == "audit-ownership" {
 		if len(args) != 1 {
@@ -287,7 +293,12 @@ func run() error {
 	}
 	switch args[0] {
 	case "exclude-uninvited":
-		if err := s.ExcludeUninvited(ctx, invitedHosts(c), review, args[1:]); err != nil {
+		if resume {
+			e = s.ResumeInvitationExclusions(ctx)
+		} else {
+			e = s.ExcludeUninvited(ctx, invitedHosts(c), review, args[1:])
+		}
+		if e != nil {
 			return fmt.Errorf("exclusion incomplete; run check-invitations before retrying")
 		}
 		return nil

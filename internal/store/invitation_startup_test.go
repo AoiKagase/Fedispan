@@ -68,13 +68,13 @@ func TestInvitationStartupGateSurvivesInterruptedCleanupAndRestore(t *testing.T)
 	if _, err := r.db.Exec("UPDATE membership_cancellations SET retry_after=unixepoch()+5 WHERE event_id=?", event); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.finishInvitationExclusions(ctx); err == nil {
+	if err := r.ResumeInvitationExclusions(ctx); err == nil {
 		t.Fatal("backoff concealed as success")
 	}
 	if _, err := r.db.Exec("UPDATE membership_cancellations SET retry_after=0 WHERE event_id=?", event); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.finishInvitationExclusions(ctx); err != nil {
+	if err := r.ResumeInvitationExclusions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.CheckInvitations(ctx, restored); err != nil {

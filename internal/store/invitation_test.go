@@ -33,7 +33,7 @@ func TestInvitationExclusionRequiresFreshFollowAndApproval(t *testing.T) {
 	if err := s.ExcludeUninvited(ctx, allowed, reviewTargets(t, s, allowed), []string{"source.example"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.finishInvitationExclusions(ctx); err != nil {
+	if err := s.ResumeInvitationExclusions(ctx); err != nil {
 		t.Fatal("not idempotent", err)
 	}
 	if err := s.CheckInvitations(ctx, allowed); err != nil {
@@ -189,7 +189,7 @@ func TestInvitationStagedCancellationPreservesNewEnrollment(t *testing.T) {
 	if err := s.Approve(ctx, m.Actor); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.finishInvitationExclusions(ctx); err != nil {
+	if err := s.ResumeInvitationExclusions(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.ApprovedHost(ctx, m.Host); !ok {
