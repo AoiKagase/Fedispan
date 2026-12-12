@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -81,9 +82,12 @@ func TestInvitationCommand(t *testing.T) {
 	}
 	check := func(code int, result string) {
 		t.Helper()
-		var r store.InvitationReport
+		var r struct {
+			store.InvitationReport
+			Count *int `json:"excluded_count"`
+		}
 		data := call(code, "check-invitations")
-		if err := json.Unmarshal([]byte(data), &r); err != nil || r.Result != result || r.Schema != 21 || r.Base != base {
+		if err := json.Unmarshal([]byte(data), &r); err != nil || r.Count == nil || *r.Count != len(r.Excluded) || r.Result != result || r.Schema != 21 || r.Base != base {
 			t.Fatal("incorrect audit result", err, r.Result)
 		}
 		if code == 1 && (len(r.Excluded) != 1 || r.Excluded[0].State != "pending" || r.Excluded[0].Host != "peer.example") {
@@ -115,6 +119,26 @@ func TestInvitationCommand(t *testing.T) {
 	if hash() != before {
 		t.Fatal("unexpected database change")
 	}
+	// A legacy startup already committed another exclusion. Resume it without
+	// touching the new pending enrollment, even with an empty allow list.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO membership_events(actor,follow_id,reason,created,cancelled)
+ VALUES('https://old.example/actor','https://old.example/follow','allowed_hosts_removed',unixepoch(),0);
+ INSERT INTO membership_cancellations(event_id,actor,follow_id,phase,max_delivery,max_message,max_source)
+ SELECT id,actor,follow_id,'deliveries',0,0,0 FROM membership_events WHERE reason='allowed_hosts_removed'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "resume_required")
+	call(1, "exclude-uninvited", "peer.example")
+	call(0, "exclude-uninvited", "--resume")
+	check(1, "review_exclusions")
 	if !strings.Contains(call(0, "exclude-uninvited", "peer.example"), "reference Undo") {
 		t.Fatal("missing warning")
 	}

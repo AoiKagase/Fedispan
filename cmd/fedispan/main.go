@@ -238,7 +238,10 @@ func run() error {
 			return e
 		}
 		if check {
-			if err := printJSON(review); err != nil {
+			if err := printJSON(struct {
+				store.InvitationReport
+				Count int `json:"excluded_count"`
+			}{review, len(review.Excluded)}); err != nil {
 				return err
 			}
 			return review.Gate()
