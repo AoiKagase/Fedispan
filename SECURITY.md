@@ -16,7 +16,7 @@ records can disclose it separately. Use a firewall allowlist for defense in dept
 see [OUTBOUND-PROXY](docs/OUTBOUND-PROXY.md). External egress privacy is unverified.
 
 FediSpan is pre-release software. No production-readiness claim is made.
-Known release blockers and validation limits are in docs/RELEASE-GATES.md.
+See [known limitations](docs/LIMITATIONS.md) for deployment and interoperability constraints.
 
 SQLite v13 quarantines legacy Objects without matching verified ownership.
 Quarantine never grants a new owner or reuses old recipient/control history.

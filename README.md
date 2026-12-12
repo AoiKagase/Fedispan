@@ -8,9 +8,9 @@
 
 FediSpan は Go 製の招待制 ActivityPub リレーです。許可したサーバー間で公開投稿を中継します。配送状況は SQLite に記録し、Redis と mkq で配送を処理します。
 
-**開発中・一般運用は未承認です。** ソースは公開済みです。案内ページの公開、協力先との接続試験、招待運用にはそれぞれ確認条件があります。
+**開発中・一般運用は未承認です。** ソースは公開済みです。案内公開後、合意した協力先ごとに[ActivityPubの接続・配送・取消](docs/OPERATIONS.md#限定接続試験)を確認します。性能試験は継続課題です。
 
-[公開条件](docs/RELEASE-GATES.md) · [運用手順](docs/REVIEW10-OPERATIONS.md) · [検証記録](docs/VALIDATION.md) · [文書一覧](docs/README.md)
+[既知の制限](docs/LIMITATIONS.md) · [運用手順](docs/OPERATIONS.md) · [構成とデータフロー](docs/ARCHITECTURE.md) · [文書一覧](docs/README.md)
 
 ## 動作環境
 
@@ -46,13 +46,13 @@ cp config.example.json config.json
 | 案内・探索の確認 | `./fedispan -config config.json discovery` | 案内と探索用の GET / HEAD のみ。Inbox、管理画面、Redis、配送処理は起動しません。 |
 | 招待制の連合試験 | `./fedispan -config config.json serve` | 指定した参加先との受信・配送を処理します。 |
 
-案内用には数値ループバックで待ち受け、`allowed_hosts` と `mutual_peers` を空、`auto_approve` を無効にします。[案内専用の入口](deploy/nginx/discovery-only.inc)と[通常用の入口](deploy/nginx/fedispan.conf)は分けてください。切り替える前に稼働中のプロセスを停止します。
+案内用には数値ループバックで待ち受け、`allowed_hosts` と `mutual_peers` を空、`auto_approve` を無効にします。[案内専用の入口](deploy/nginx/discovery-only.inc)と[通常用の入口](deploy/nginx/fedispan.conf)は分けてください。通常用の例は管理経路も転送します。限定接続では管理・監視を外部から遮断し、切り替える前に稼働中のプロセスを停止します。
 
 サービス設定例は [systemd](deploy/systemd/fedispan.service) と [FreeBSD rc.d](deploy/freebsd/fedispan) を参照してください。
 
 ## 参加と配送
 
-参加先に案内するハンドルは `handler@<PUBLIC_HOST>` です。接続方式は[7実装の比較](docs/REVIEW12-COMPATIBILITY.md)と[相互購読の設定](docs/REVIEW16-REPORT.md)で確認してください。Mitra を含む実サーバーとの互換性は未確認です。
+参加先に案内するハンドルは `handler@<PUBLIC_HOST>` です。接続方式は[7実装の比較](docs/ACTIVITYPUB-COMPATIBILITY.md)と[相互購読の設定](docs/MUTUAL-FOLLOW.md)で確認してください。Mitra を含む実サーバーとの互換性は未確認です。
 
 - **片方向**　管理者の承認後、登録 Inbox への Accept の HTTP 成功を記録してから、新着投稿を配送します。
 - **相互購読**　`mutual_peers` で指定した相手には、逆 Follow に対する署名付き Accept も必要です。
@@ -91,9 +91,9 @@ Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のイン�
 
 ## 運用資料
 
-- [招待の変更・緊急停止・障害復旧](docs/REVIEW10-OPERATIONS.md)
+- [招待の変更・緊急停止・障害復旧](docs/OPERATIONS.md)
 - [外部通信プロキシ](docs/OUTBOUND-PROXY.md)と[データの保持・容量](docs/RETENTION.md)
-- [公開前チェックリスト](docs/REVIEW12-CHECKLIST.md)と[実装状況](docs/IMPLEMENTATION.md)
+- [対応範囲と未検証事項](docs/LIMITATIONS.md)・[トラブルシューティング](docs/TROUBLESHOOTING.md)
 
 脆弱性は公開 Issue に書かず、[非公開の報告手順](SECURITY.md)に従ってください。
 

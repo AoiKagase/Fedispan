@@ -14,3 +14,8 @@
 /test-results/
 .env.*
 !.env.example
+
+# Local development instructions and session state
+/AGENTS.md
+/.agent-state/
+/.claude/

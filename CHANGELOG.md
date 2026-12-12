@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — eighth review
+## Unreleased — SQLite v23
+
+- Start with a new database. Older databases and backups cannot be upgraded in place.
+- Use discovery mode for public information before opening the federation inbox.
+- Start normal delivery after successful Accept delivery. Explicit mutual subscriptions also require an authenticated reverse Accept.
+- See [operating instructions](docs/OPERATIONS.md) for invitation changes and shutdown.
+
+## Earlier development — membership cancellation
 
 - SQLite v18 stages large membership cancellation after committing the membership barrier, durable instruction and audit event. Preserve POST identity validation and old Follow isolation.
 - Bound physical cancellation, recipient Undo expansion and source cleanup with persistent cursors, retry backoff and durable outcome accounting.
@@ -10,7 +17,7 @@
 - Keep new Actor Delete candidates only in their frozen task snapshot; preserve confirmed audience evidence and legacy unknown results.
 - Add independent mkq fault probes and opt-in expiry, membership, Delay and SharedWaiter measurements. Keep formal release and public relay gates closed.
 
-## Unreleased — seventh review
+## Earlier development — retention
 
 - Adopt the MIT product license and include LICENSE in unsigned candidates.
 - SQLite v17 preserves frozen Actor Delete notification results independently of payload GC.
@@ -21,7 +28,7 @@
 - Alternate deadline-priority Actor Delete work with ordinary cleanup.
 
 
-## Unreleased — sixth review
+## Earlier development — cancellation accounting
 
 - Keep ambiguous CONNECT/SOCKS target responses separate from the shared proxy
   breaker; preserve retries across validated destination IPs and CONNECT 410 isolation.
@@ -53,12 +60,12 @@ uses bounded independent deadlines, drains bounded batches, reserves ordinary
 delivery capacity and continues reconciliation past individual failures.
 Admission and bounded cleanup cover tentative metadata and unknown control
 claims. Bulk cancellation avoids per-source SQL loops for membership removal.
-See docs/REVIEW5-REPORT.md for current validation and remaining release gates.
+See [known limitations](docs/LIMITATIONS.md) for the current status.
 
 SQLite v12 adds durable Follow identity history, bounded tentative ownership,
 verified canonical metadata, Announce observation barriers and enqueue backoff.
 Inbox control handling, stored queue identity validation and storage admission
-checks are hardened. See docs/REVIEW4-REPORT.md for tests and limitations.
+checks are hardened.
 
 Release remains blocked by legacy poisoned ownership repair and outstanding
 interoperability, FreeBSD operation and long-running validation gates.
