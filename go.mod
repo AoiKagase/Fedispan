@@ -1,10 +1,10 @@
 module example.com/fedispan
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
-	github.com/elythia-network/mkq v1.7.0
+	github.com/elythia-network/mkq v1.8.0
 	github.com/piprate/json-gold v0.9.1
 	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/crypto v0.60.0

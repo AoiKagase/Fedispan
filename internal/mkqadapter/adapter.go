@@ -94,7 +94,7 @@ type retryAfter struct {
 func storedDecodeError(err error) bool {
 	var syntax *json.SyntaxError
 	var mismatch *json.UnmarshalTypeError
-	return errors.As(err, &syntax) || errors.As(err, &mismatch)
+	return errors.Is(err, mkq.ErrJobDecode) || errors.As(err, &syntax) || errors.As(err, &mismatch)
 }
 
 func (e *retryAfter) Error() string { return e.cause.Error() }

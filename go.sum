@@ -11,8 +11,8 @@ github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2/g
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
-github.com/elythia-network/mkq v1.7.0 h1:wb+JRRFfxOLy6BvDX0sq7r2DEPB0W3kj2n+a/huA2KI=
-github.com/elythia-network/mkq v1.7.0/go.mod h1:HGMJ8pONVkZ1LlgPNpbVQ/wS1h+NjW254KLaqpyCDU0=
+github.com/elythia-network/mkq v1.8.0 h1:QkDL1jZK/qnuVDN5fFe7wsmqDZAsf/g1D3S/MOdaIgI=
+github.com/elythia-network/mkq v1.8.0/go.mod h1:T6i/IBEhOcIUp+eDQ8DRSQP8MFDT9iPgAmsj0FnbHO8=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
