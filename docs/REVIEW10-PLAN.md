@@ -44,3 +44,7 @@ RED案: 匿名偽keyIdの逐次要求、正当な署名の逐次要求、ホス�
 起動検査が読み取り専用のままでは、一度除外を検出して停止しても、CLIを実行せず設定を元へ戻すだけで旧approvedが有効になる。単に「CLIを先に実行する」と手順書へ書く方法は永続保証ではない。
 
 補強案は、起動時に未招待approved/pendingを検出したら既存stageMembershipTxで対象Followをleftとし、allowed_hosts_removed auditとmembership_cancellationsを同一Txでcommitして、起動を拒否する方式。以後は設定を戻しても、このreasonの未完了取消がある間は起動拒否を継続する。停止中exclude-uninvited CLIは対象の段階取消だけを既存の有界runnerで完了させる。新Followとapproveは従来どおり必須で、通信遮断/opt-outを変更しない。起動時DB変更を所有者が追加承認し実装した。新しい表・索引・設定・状態は追加しない。容量/backoff等で進まない場合はCLIを未完了で終了し、起動拒否を維持する。CLIの整理完了は遠隔Undo成功を意味しない。
+
+### 第10次追加修正1による判断の変更
+
+所有者は設定ミスで参加終了が確定する危険を避けるため、上記の起動時自動確定を廃止した。確定前の設定差戻しで旧承認を維持する。停止中CLIで対象を明示し、全件を単一Txで確定した後は旧承認を復活させない。[現行手順](REVIEW10-OPERATIONS.md)を参照する。

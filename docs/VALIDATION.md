@@ -4,6 +4,20 @@
 
 現行仕様はSQLite v21・mkq v1.8.0・Go 1.27.5以上です。公開・招待運用の判定は[RELEASE-GATES](RELEASE-GATES.md)に集約します。この文書は検証の入口です。第10次のローカル検証・対照RED/GREEN・初回失敗・GitHub Actions未実施は[REVIEW10-REPORT](REVIEW10-REPORT.md)で分けます。成功は記録されたソースと環境に限り、別コミット・実相互接続・FreeBSD実機・遠隔削除反映へ流用しません。
 
+## 第10次追加修正1
+
+起動時の自動除外を廃止した。確定前に設定だけ戻した場合は旧承認を維持し、明示確定後は設定を戻しても旧世代を復活させない。[対照試験と結果](REVIEW10-REPORT.md)および[停止・再開手順](REVIEW10-OPERATIONS.md)を参照する。
+
+```sh
+go test -count=1 -run 'TestInvitation|TestServeRejectsExcluded|TestReview10Unapproved' ./cmd/fedispan ./internal/store ./internal/relay
+```
+
+通常起動の招待検査は参加状態の不変を確認する。停止中の読み取り専用検査はDB・WALのハッシュ、schema、鍵metadataも確認する。複数対象の最終行で失敗した場合は全件未確定、確定後の停止では既存指示だけを再開できることを条件とする。
+
+追加修正1のLinux通常・raceは各676成功・失敗0・skip15。最終のCLI表示変更後にLinuxの変更パッケージを再検証し、通常・raceとも12成功・失敗0・skip1。Windows通常は649成功・失敗0・skip33、Windows raceはビルド時に停止した。旧結果と集計範囲は[検証報告](REVIEW10-REPORT.md)を参照する。
+
+## 第10次Aの旧判断（履歴）
+
 第10次Aの「起動拒否後に設定だけを差し戻すと旧approvedが有効になる」REDは、起動検査の永続取消を所有者が追加承認し修正しました。検出後の設定差戻し・CLI途中停止/復元・backoff・他reasonの非干渉を通常suiteで検証します。ローカル成功を段階1の受入合格と混同しません。
 
 ## 第10次の確定結果（2026-12-12）

@@ -14,7 +14,9 @@ Go製の招待制ActivityPubリレーです。
 
 ## 必要環境
 
-Go 1.27.4以上、Redis 7以上、HTTPSリバースプロキシ、SQLite用のローカルディスクが必要です。対象OSはLinux / FreeBSDです。
+Go 1.27.5以上、Redis 7以上、HTTPSリバースプロキシ、SQLite用のローカルディスクが必要です。対象OSはLinux / FreeBSDです。
+
+**招待設定の変更**　誤記による参加終了を防ぐため、設定変更の前後に停止中の `check-invitations` で確認します。起動時は招待外の参加者を検出すると停止します。除外は `exclude-uninvited <host> ...` で全対象を明示したときに確定します。中断時は [再開手順](docs/REVIEW10-OPERATIONS.md) を確認してください。
 
 ## ビルドと起動
 

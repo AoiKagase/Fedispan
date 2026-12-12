@@ -88,3 +88,13 @@ REVIEW5-REPORT/RELEASE-GATESを参照し、相互接続・実機・長時間負�
 現行SQLiteはv20。v19移行を保持し、source予約triggerだけを差し替える。新しい表・索引・設定を追加しない。投入は宛先/制御区分の空き枠、held不明結果の再照合、backoff、既存EnqueueBatchと公式AddBulkを維持する。新規Undoは有界Txで直接pending配送へ展開し、Undo件数上限と新規未展開台帳を廃止する。既存deferred_undosとundo_waitは排出完了まで残す。期限保守はpending/queuedの独立cursorと予算を持つ。容量見積り上限では実数を確認し、集計失敗を受付許可へ変えない。検証と未達はdocs/REVIEW9-REPORT.mdを参照。R9-02、R9-03、R9-07、同期Undo経路の段階化は今回の対象外。v19以前の現在表記は履歴。
 
 追加承認により、readyバッチは制御優先で宛先の1件目、2件目の順に並べる。待機管理は新設しない。候補SQLは既存部分索引の条件を維持したままpendingへ絞る。返却候補件数は有界だが、queued先行行のSQL内部走査に生行数の固定上限は保証しない。この区別を検証・報告で隠さない。
+
+## 第10次追加修正1の現行契約（v21）
+
+SQLite v21、mkq v1.8.0、Go 1.27.5以上。v20以前の現在表記は履歴。
+招待制・手動承認を維持。serveの招待検査は参加状態を変更しない。
+停止中のcheck-invitationsは移行・鍵登録なしで確認する。
+exclude-uninvitedは招待外のapproved/pendingの全ホストを明示し、対象世代を再照合して単一Txでleft・監査・取消指示を確定する。
+確定前の設定差戻しは旧承認を維持し、確定後は新Followと承認を必須とする。
+未完了中は起動・新規除外を拒否し、--resumeで確定済みの招待除外だけを進める。
+取得予算・停止予算と既存配送契約を維持。現行手順はdocs/REVIEW10-OPERATIONS.mdを参照する。
