@@ -17,6 +17,9 @@ import (
 )
 
 func discoveryHandler(ctx context.Context, c Config, dbPath, keyPath string) (http.Handler, error) {
+	if c.Friendica.Enabled {
+		return nil, errors.New("Friendica unavailable in discovery mode")
+	}
 	addr, err := netip.ParseAddrPort(c.Listen)
 	if err != nil || !addr.Addr().IsLoopback() || addr.Addr().Zone() != "" || addr.Port() == 0 || len(c.AllowedHosts) != 0 || len(c.MutualPeers) != 0 || c.AutoApprove || c.manualApproval() {
 		return nil, errors.New("discovery requires a numeric loopback listener and no invitations")

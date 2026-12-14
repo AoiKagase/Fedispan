@@ -40,6 +40,26 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
 	host := federation.Host(parts[0])
+	peer := a.FriendicaPeers[host]
+	dedicated := r.URL.Path == "/friendica/inbox"
+	if dedicated != (peer != "") || dedicated && (a.FriendicaKey == nil || !a.Allowed[host]) {
+		return federation.RemoteActor{}, nil, "", store.ErrForbidden
+	}
+	// A member's users may authenticate their own posts, never a Follow.
+	authorPost := dedicated && parts[0] != peer
+	if authorPost {
+		if !lifecycleKind(act.Type) || parts[0] != act.Actor {
+			return federation.RemoteActor{}, nil, "", store.ErrForbidden
+		}
+		ok, err := a.Store.FriendicaSource(ctx, host, peer, act.Type)
+		if err != nil {
+			return federation.RemoteActor{}, nil, "", errTransportUnavailable
+		}
+		if !ok {
+			return federation.RemoteActor{}, nil, "", store.ErrForbidden
+		}
+	}
+	localKeyID, localKey := a.fetchIdentity(host)
 	if host == localHost {
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
@@ -80,7 +100,7 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	defer a.releaseKeyFetch(host)
 	fetchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	remote, key, err := federation.FetchActorWithFormat(fetchCtx, a.HTTP, parts[0], keyID, a.keyID(), a.Key, a.SignatureFormat)
+	remote, key, err := federation.FetchActorWithFormat(fetchCtx, a.HTTP, parts[0], keyID, localKeyID, localKey, a.SignatureFormat)
 	if err != nil {
 		if errors.Is(err, federation.ErrFetchLimited) {
 			return remote, nil, "", federation.ErrFetchLimited
@@ -89,6 +109,9 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	}
 	if err = federation.Verify(r, body, keyID, key, time.Now()); err != nil {
 		return remote, nil, "", err
+	}
+	if authorPost && remote.Type != "Person" {
+		return remote, nil, "", store.ErrForbidden
 	}
 	return remote, key, host, nil
 }
@@ -162,7 +185,8 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 			return
 		}
 	}
-	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: a.keyID(), Key: a.Key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
+	keyID, key := a.fetchIdentity(host)
+	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: keyID, Key: key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
 	if err != nil {
 		if errors.Is(err, federation.ErrFetchLimited) {
 			w.Header().Set("Retry-After", "5")
@@ -293,6 +317,7 @@ func (a *App) releaseIncoming(host, actor string) {
 }
 
 func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+	keyID, key := a.fetchIdentity(host)
 	c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: act.Type, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
 	var n federation.Note
 	var err error
@@ -319,7 +344,7 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 		// activities retain receipt IDs, which bound duplicates between relays.
 		kind := remote.Type
 		if remote.ID != act.Actor {
-			doc, e := federation.FetchDocument(ctx, a.HTTP, act.Actor, a.keyID(), a.Key, a.SignatureFormat)
+			doc, e := federation.FetchDocument(ctx, a.HTTP, act.Actor, keyID, key, a.SignatureFormat)
 			if e != nil {
 				return e
 			}
@@ -333,7 +358,7 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 			telemetry.LifecycleLoop.Add(1)
 			return store.ErrForbidden
 		}
-		n, err = federation.FetchPublicNote(ctx, a.HTTP, id, a.keyID(), a.Key, a.SignatureFormat)
+		n, err = federation.FetchPublicNote(ctx, a.HTTP, id, keyID, key, a.SignatureFormat)
 		if err != nil {
 			if errors.Is(err, federation.ErrFetchLimited) {
 				return err
@@ -420,7 +445,7 @@ func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, bod
 			return store.ErrForbidden
 		}
 		if known == "" || c.AtomURI != "" {
-			canonical, err := federation.FetchPublicNote(ctx, a.HTTP, c.Object, a.keyID(), a.Key, a.SignatureFormat)
+			canonical, err := federation.FetchPublicNote(ctx, a.HTTP, c.Object, keyID, key, a.SignatureFormat)
 			if err != nil {
 				if errors.Is(err, federation.ErrFetchLimited) {
 					return err
@@ -686,6 +711,15 @@ func safeAtomURI(s string) bool {
 }
 
 func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+	local := a.actor()
+	peer := a.FriendicaPeers[host]
+	if peer != "" {
+		ownUndo := act.Type == "Undo" && remote.ID == act.Actor && remote.Type == "Person"
+		if (remote.ID != peer && !ownUndo) || a.FriendicaKey == nil || !a.Allowed[host] || act.Type == "Accept" || act.Type == "Reject" {
+			return store.ErrForbidden
+		}
+		local = a.friendicaActor()
+	}
 	switch act.Type {
 	case "Accept", "Reject":
 		ref, err := act.ReverseReference(a.actor())
@@ -702,15 +736,21 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 			return errInvalidActivity
 		}
 		if act.Type == "Block" {
-			if target != a.actor() {
+			if target != local {
 				return errInvalidActivity
 			}
 			return a.Store.Block(ctx, act.ID, act.Actor)
 		}
-		if target != a.actor() && target != federation.Public {
+		if target != local && (peer != "" || target != federation.Public) {
 			return errInvalidActivity
 		}
 		member := store.Member{Actor: act.Actor, Host: host, Inbox: remote.Inbox, FollowID: act.ID, Target: target}
+		if peer != "" {
+			if act.Actor != peer || remote.Type != "Application" && remote.Type != "Service" {
+				return store.ErrForbidden
+			}
+			return a.Store.Subscribe(ctx, member, false)
+		}
 		for _, p := range a.MutualPeers {
 			if federation.Host(p.Actor) != host {
 				continue
@@ -731,6 +771,20 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		id, target, err := act.UndoReference()
 		if err != nil {
 			return errInvalidActivity
+		}
+		if peer != "" && remote.ID != peer {
+			if target != nil && target.Type != "Announce" {
+				return store.ErrForbidden
+			}
+			if target == nil {
+				known, e := a.Store.KnownAnnounce(ctx, id)
+				if e != nil && !errors.Is(e, sql.ErrNoRows) {
+					return e
+				}
+				if e != nil || known.Actor != act.Actor {
+					return store.ErrForbidden
+				}
+			}
 		}
 		undoAccept := target != nil && target.Type == "Accept"
 		if target == nil {
@@ -770,7 +824,7 @@ func (a *App) receiveControl(ctx context.Context, act federation.Activity, body 
 		}
 		if target != nil && (target.Type == "Follow" || target.Type == "Block") {
 			object, e := target.FollowTarget()
-			if e != nil || object != a.actor() && (target.Type != "Follow" || object != federation.Public) {
+			if e != nil || object != local && (peer != "" || target.Type != "Follow" || object != federation.Public) {
 				return errInvalidActivity
 			}
 			if target.Type == "Block" {

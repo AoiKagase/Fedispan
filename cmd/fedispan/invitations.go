@@ -20,6 +20,13 @@ func invitedHosts(c Config) map[string]bool {
 }
 
 func inspectInvitations(ctx context.Context, c Config, dbPath, keyPath string) (store.InvitationReport, error) {
+	saved, err := store.SnapshotFriendicaKey(ctx, dbPath)
+	if err != nil {
+		return store.InvitationReport{}, err
+	}
+	if _, err = checkedFriendicaKey(c.DataDir, saved); err != nil {
+		return store.InvitationReport{}, err
+	}
 	key, err := readKey(keyPath)
 	if err != nil {
 		return store.InvitationReport{}, fmt.Errorf("invitation check unavailable: actor key unreadable")

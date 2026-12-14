@@ -33,6 +33,7 @@ import (
 )
 
 type Config struct {
+	Friendica              friendicaConfig        `json:"friendica_relay"`
 	OutboundProxy          federation.ProxyConfig `json:"outbound_proxy"`
 	DiskMinFreeMB          int                    `json:"disk_min_free_mb"`
 	DiskWarnFreeMB         int                    `json:"disk_warn_free_mb"`
@@ -125,6 +126,9 @@ func load(path string) (Config, error) {
 			return c, fmt.Errorf("invalid allowed host")
 		}
 	}
+	if err := c.validateFriendica(); err != nil {
+		return c, err
+	}
 	return c, config.ValidateMutualPeers(c.MutualPeers, c.BaseURL, c.AllowedHosts)
 }
 func initKey(path string) error {
@@ -182,7 +186,7 @@ func run() error {
 	}
 	args := flags.Args()
 	if len(args) == 0 {
-		return fmt.Errorf("usage: fedispan -config config.json version|init|discovery|serve|members|mutual COMMAND|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
+		return fmt.Errorf("usage: fedispan -config config.json version|init|init-friendica|discovery|serve|members|mutual COMMAND|approve ACTOR|suspend ACTOR|unblock ACTOR|stats|audit-ownership|check-invitations|exclude-uninvited HOST...|exclude-uninvited --resume|exclude-uninvited --force-abandon-reverse HOST FOLLOW_ID REVERSE_ID UNDO_DELIVERY_ID UNDO_GENERATION|deliveries STATE|retry DELIVERY_ID|backup DIRECTORY|restore DIRECTORY")
 	}
 	if args[0] == "version" {
 		if len(args) != 1 {
@@ -330,6 +334,11 @@ func run() error {
 		return e
 	}
 	switch args[0] {
+	case "init-friendica":
+		if len(args) != 1 {
+			return fmt.Errorf("init-friendica takes no arguments")
+		}
+		return initFriendica(ctx, s, c)
 	case "exclude-uninvited":
 		if force != nil {
 			return s.ForceAbandonReverse(ctx, invitedHosts(c), review, *force)
@@ -418,6 +427,10 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	if err == nil {
 		err = s.ValidateMutual(checkCtx, peerSettings(c))
 	}
+	var friendicaKey *rsa.PrivateKey
+	if err == nil {
+		friendicaKey, err = c.servingFriendicaKey(checkCtx, s)
+	}
 	checkDone()
 	if err != nil {
 		return err
@@ -437,6 +450,8 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	defer adapter.Close()
 	a := relay.New(s, c.BaseURL, k, allowed, c.AutoApprove)
 	a.MutualPeers = c.MutualPeers
+	a.FriendicaKey = friendicaKey
+	a.FriendicaPeers = c.friendicaPeers()
 	outbound, e := federation.NewOutboundClients(c.OutboundProxy)
 	if e != nil {
 		return e

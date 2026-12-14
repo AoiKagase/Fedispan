@@ -1,5 +1,7 @@
 # 初期設定
 
+任意の `friendica_relay` は既定で無効です。招待済みホストとシステムActorの組、専用鍵の初期化、停止手順は [Friendica 互換 Actor](FRIENDICA.md) を参照してください。
+
 [設定例](../config.example.json)をコピーし、運用値はリポジトリ外で管理します。設定ファイルは起動時に `-config` で指定します。
 
 | 設定 | 確認すること |

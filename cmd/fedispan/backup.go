@@ -16,11 +16,12 @@ import (
 )
 
 type backupManifest struct {
-	Version  int    `json:"version"`
-	Base     string `json:"base_url"`
-	Database string `json:"database_sha256"`
-	Key      string `json:"key_sha256"`
-	Schema   int    `json:"schema_version,omitempty"`
+	Friendica string `json:"friendica_key_sha256,omitempty"`
+	Version   int    `json:"version"`
+	Base      string `json:"base_url"`
+	Database  string `json:"database_sha256"`
+	Key       string `json:"key_sha256"`
+	Schema    int    `json:"schema_version,omitempty"`
 }
 
 func fileHash(path string) (string, error) {
@@ -96,6 +97,23 @@ func backupData(ctx context.Context, s *store.Store, data, destination, base str
 		return err
 	}
 	m := backupManifest{Version: 1, Base: base, Database: db, Key: k, Schema: store.SchemaVersion}
+	saved, err := s.FriendicaKey(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = checkedFriendicaKey(data, saved); err != nil {
+		return err
+	}
+	if saved != "" {
+		path := filepath.Join(destination, friendicaFile)
+		if err = copyExclusive(filepath.Join(data, friendicaFile), path); err != nil {
+			return err
+		}
+		m.Friendica, err = fileHash(path)
+		if err != nil {
+			return err
+		}
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -130,7 +148,11 @@ func restoreData(ctx context.Context, source, destination, base string) error {
 	if err != nil || m.Version != 1 || m.Base != base {
 		return fmt.Errorf("invalid backup manifest or identity")
 	}
-	for name, want := range map[string]string{"fedispan.sqlite3": m.Database, "actor.pem": m.Key} {
+	files := map[string]string{"fedispan.sqlite3": m.Database, "actor.pem": m.Key}
+	if m.Friendica != "" {
+		files[friendicaFile] = m.Friendica
+	}
+	for name, want := range files {
 		got, err := fileHash(filepath.Join(source, name))
 		if err != nil || got != want {
 			return fmt.Errorf("backup checksum mismatch")
@@ -145,6 +167,13 @@ func restoreData(ctx context.Context, source, destination, base string) error {
 	}
 	if m.Schema != store.SchemaVersion || m.Schema != schema {
 		return fmt.Errorf("backup schema metadata mismatch")
+	}
+	saved, err := store.SnapshotFriendicaKey(ctx, filepath.Join(source, "fedispan.sqlite3"))
+	if err != nil || (saved == "") != (m.Friendica == "") {
+		return fmt.Errorf("Friendica backup identity mismatch")
+	}
+	if _, err = checkedFriendicaKey(source, saved); err != nil {
+		return err
 	}
 	key, err := readKey(filepath.Join(source, "actor.pem"))
 	if err != nil {
@@ -164,7 +193,7 @@ func restoreData(ctx context.Context, source, destination, base string) error {
 		return err
 	}
 	defer lock.Close()
-	for _, name := range []string{"fedispan.sqlite3", "actor.pem"} {
+	for name := range files {
 		if err := copyExclusive(filepath.Join(source, name), filepath.Join(destination, name)); err != nil {
 			return err
 		}

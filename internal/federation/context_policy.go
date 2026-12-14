@@ -61,7 +61,27 @@ var inlineVariants = map[string]string{
 	"featured": "toot:featured", "_misskey_quote": "misskey:_misskey_quote",
 }
 
+// Friendica's fixed inline vocabulary differs from the other profiles for
+// quote. Accept the complete definition only, without aliases or overrides.
+var friendicaContext = func() map[string]any {
+	m := map[string]any{
+		"dfrn":          "http://purl.org/macgirvin/dfrn/1.0/",
+		"diaspora":      "https://diasporafoundation.org/ns/",
+		"litepub":       "http://litepub.social/ns#",
+		"quote":         "https://w3id.org/fep/044f#quote",
+		"directMessage": "litepub:directMessage", "EmojiReact": "litepub:EmojiReact",
+		"emojiReactions": map[string]any{"@id": "http://fedibird.com/ns#emojiReactions", "@type": "@id"},
+	}
+	for _, name := range strings.Fields("ostatus vcard toot quoteUri quoteAuthorization QuoteAuthorization QuoteRequest gts interactingObject interactionTarget interactionPolicy canQuote automaticApproval manualApproval featured schema manuallyApprovesFollowers sensitive Hashtag quoteUrl conversation discoverable indexable votersCount PropertyValue value") {
+		m[name] = inlineTerms[name]
+	}
+	return m
+}()
+
 func inlineOriginalContext(m map[string]any) error {
+	if reflect.DeepEqual(m, friendicaContext) {
+		return nil
+	}
 	if len(m) > 96 {
 		return fmt.Errorf("original inline context limit")
 	}
@@ -94,6 +114,9 @@ func originalSemantics(ctx context.Context, doc any) error {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, val := range x {
+				if k == "directMessage" && val != false {
+					return fmt.Errorf("direct messages unsupported")
+				}
 				if k == "@context" {
 					if err := originalContext(val); err != nil {
 						return err

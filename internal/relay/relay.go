@@ -25,6 +25,8 @@ import (
 )
 
 type App struct {
+	FriendicaKey       *rsa.PrivateKey
+	FriendicaPeers     map[string]string
 	Store              *store.Store
 	Base               string
 	Key                *rsa.PrivateKey
@@ -69,6 +71,7 @@ func (a *App) Routes() http.Handler {
 		fmt.Fprintf(w, "FediSpan\nBridging the Fediverse.\nActor: %s\nInbox: %s/inbox\nInvitation only; no production guarantee.\n", a.actor(), a.Base)
 	})
 	a.registerDiscovery(m)
+	a.registerFriendica(m)
 	m.HandleFunc("POST /inbox", a.inbox)
 	for _, p := range []string{"/inbox", "/outbox", "/followers", "/following"} {
 		path := p
@@ -112,6 +115,10 @@ func (a *App) webfinger(w http.ResponseWriter, r *http.Request) {
 	resource := r.URL.Query().Get("resource")
 	u, _ := url.Parse(a.Base)
 	acct := "acct:" + federation.RelayUsername + "@" + u.Hostname()
+	if compat := "acct:friendica-relay@" + u.Hostname(); a.FriendicaKey != nil && (resource == compat || resource == a.friendicaActor()) {
+		jsonResponse(w, 200, "application/jrd+json", map[string]any{"subject": compat, "aliases": []string{a.friendicaActor()}, "links": []any{map[string]string{"rel": "self", "type": federation.MediaType, "href": a.friendicaActor()}}})
+		return
+	}
 	// Preserve the old discovery alias without changing the persistent actor ID.
 	if resource == "acct:relay@"+u.Hostname() || resource == "acct:fedispan@"+u.Hostname() {
 		acct = resource
@@ -275,13 +282,17 @@ func (a *App) Deliver(ctx context.Context, j jobqueue.Job) (out jobqueue.Outcome
 		return jobqueue.Outcome{Delay: 2 * time.Second}
 	}
 	defer a.release(host)
+	keyID, key, e := a.deliveryIdentity(&d)
+	if e != nil {
+		return retry(e)
+	}
 	r, e := http.NewRequestWithContext(ctx, "POST", d.Inbox, bytes.NewReader(d.Body))
 	if e != nil {
 		return terminal("dead", "invalid destination")
 	}
 	r.Header.Set("Content-Type", federation.MediaType)
 	r.Header.Set("User-Agent", version.UserAgent)
-	if e = federation.SignWithFormat(r, d.Body, a.keyID(), a.Key, time.Now(), a.SignatureFormat); e != nil {
+	if e = federation.SignWithFormat(r, d.Body, keyID, key, time.Now(), a.SignatureFormat); e != nil {
 		return retry(e)
 	}
 	if a.Outbound != nil {

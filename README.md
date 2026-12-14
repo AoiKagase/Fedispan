@@ -95,6 +95,8 @@ Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のイン�
 
 ## 運用資料
 
+[Friendica 互換 Actor の設定と復旧](docs/FRIENDICA.md)を追加しました。既定では無効です。既存の購読・鍵・SQLite v23を維持し、指定した招待先だけに専用Actorを提供します。実サーバーでの購読と投稿反映は未確認です。検証範囲は[検証記録](docs/VALIDATION.md)を参照してください。
+
 - [招待の変更・緊急停止・障害復旧](docs/OPERATIONS.md)
 - [外部通信プロキシ](docs/OUTBOUND-PROXY.md)と[データの保持・容量](docs/RETENTION.md)
 - [対応範囲と未検証事項](docs/LIMITATIONS.md)・[トラブルシューティング](docs/TROUBLESHOOTING.md)

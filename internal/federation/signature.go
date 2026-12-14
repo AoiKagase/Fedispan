@@ -62,6 +62,11 @@ func signingString(r *http.Request, names []string) (string, error) {
 				return "", fmt.Errorf("missing or repeated signed header")
 			}
 			v = vals[0]
+		case "content-length":
+			v = fmt.Sprint(r.ContentLength)
+			if r.ContentLength < 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values(n)) > 1 || len(r.Header.Values(n)) == 1 && r.Header.Get(n) != v {
+				return "", fmt.Errorf("invalid signed length")
+			}
 		default:
 			return "", fmt.Errorf("unsupported signed header %s", n)
 		}
@@ -160,6 +165,11 @@ func Preflight(r *http.Request, body []byte, now time.Time) (string, error) {
 		return "", fmt.Errorf("stale signature")
 	}
 	names := strings.Fields(m["headers"])
+	for _, name := range names {
+		if name == "content-length" && r.ContentLength != int64(len(body)) {
+			return "", fmt.Errorf("signed length mismatch")
+		}
+	}
 	for _, req := range []string{"(request-target)", "host", "date", "digest"} {
 		found := false
 		for _, n := range names {

@@ -60,6 +60,7 @@ type Store struct {
 }
 type Member struct{ Actor, Host, Inbox, FollowID, Target, State string }
 type Delivery struct {
+	LocalTarget                                                                          string
 	Job                                                                                  jobqueue.Job
 	State, Inbox, Recipient, RecipientFollow, SourceActor, SourceFollow, Kind, ObjectRef string
 	Body                                                                                 []byte
@@ -291,7 +292,10 @@ func (s *Store) subscribe(ctx context.Context, m Member, auto bool, mode string)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
-		if e == nil && (old.Actor != m.Actor || old.State == "approved" || old.State == "pending") {
+		// A later Undo may address an earlier Announce. Keep the same local
+		// signing identity across re-subscriptions.
+		if e == nil && (old.Actor != m.Actor || old.State == "approved" || old.State == "pending" ||
+			(old.Target == s.base+"/friendica/actor") != (m.Target == s.base+"/friendica/actor")) {
 			return ErrConflict
 		}
 		if s.manualApproval {
@@ -689,7 +693,9 @@ func (s *Store) retry(ctx context.Context, id string, generation int, follow, re
 }
 func (s *Store) Delivery(ctx context.Context, j jobqueue.Job) (Delivery, error) {
 	d := Delivery{Job: j}
-	e := s.db.QueryRowContext(ctx, `SELECT d.state,d.inbox,d.recipient,d.recipient_follow,m.source_actor,m.source_follow,m.body,d.created,m.kind,m.object_ref,m.mode,m.original_expires FROM deliveries d JOIN messages m ON m.id=d.message_id WHERE d.id=? AND d.generation=?`, j.DeliveryID, j.Generation).Scan(&d.State, &d.Inbox, &d.Recipient, &d.RecipientFollow, &d.SourceActor, &d.SourceFollow, &d.Body, &d.Created, &d.Kind, &d.ObjectRef, &d.Mode, &d.OriginalExpires)
+	e := s.db.QueryRowContext(ctx, `SELECT d.state,d.inbox,d.recipient,d.recipient_follow,m.source_actor,m.source_follow,m.body,d.created,m.kind,m.object_ref,m.mode,m.original_expires,coalesce(h.target,'')
+ FROM deliveries d JOIN messages m ON m.id=d.message_id LEFT JOIN follow_history h ON h.id=d.recipient_follow AND h.actor=d.recipient
+ WHERE d.id=? AND d.generation=?`, j.DeliveryID, j.Generation).Scan(&d.State, &d.Inbox, &d.Recipient, &d.RecipientFollow, &d.SourceActor, &d.SourceFollow, &d.Body, &d.Created, &d.Kind, &d.ObjectRef, &d.Mode, &d.OriginalExpires, &d.LocalTarget)
 	return d, e
 }
 func (s *Store) Eligible(ctx context.Context, d Delivery) (bool, error) {

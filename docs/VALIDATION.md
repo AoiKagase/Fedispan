@@ -1,3 +1,18 @@
+# Friendica 互換 Actor の検証
+
+設定とロールバック条件は [Friendica 互換 Actor](FRIENDICA.md) を参照。SQLite v23の既存列とmetadataを利用し、移行や鍵の再生成を行わない。
+
+1. 模擬HTTPで通常Actorの公開文書が変わらないこと、専用URLと署名鍵の分離、宛先の取り違え拒否、Accept送信前の配送抑止、承認後の新着の双方向振り分けを確認した。承認済みホストの本人署名Createを受理し、個人によるFollow・Block・他者のUndoと署名者の詐称を拒否した。
+2. 署名対象の本文長、固定JSON-LD定義、生成したRsaSignature2017付きFollowと改変拒否を検査した。署名を生成するテストは同じRDF正規化実装を使用する。Friendica実機の署名検証は未実施。
+3. 再起動後の再試行、HTTP 410、古いジョブの無効化、再参加時の手動承認、参照UndoのID維持を確認した。Linux用テストをWSLで実行し、専用鍵の復元・紛失・差し替えを検査した。
+4. 実環境では既存の購読を残して1ホストを追加し、登録、Accept、双方の新着表示、編集・削除、解除、再参加を順に確認する。HTTP成功と投稿反映は別々に記録し、変更前後のキュー滞留・署名失敗・重複配送・配送遅延を比較する。実サーバー間の結果と長時間負荷は未確認。
+
+```sh
+go test ./internal/federation ./internal/relay ./cmd/fedispan -run Friendica -count=1
+```
+
+Go 1.27.5で通常テスト、Friendica関連のrace検査、go vet、govulncheck、CGO無効のLinux・FreeBSD amd64ビルドが成功した。WSLで招待CLIと鍵のバックアップ・復元試験が成功した。mkqadapterは使い捨てのMemuraiで試験した。Redis本体やFreeBSD実機での検証は別途必要。
+
 # 時刻表示の検証
 
 公開画面と管理画面はJST、アプリケーションログは同じ時刻をオフセット付きで表示する。SQLiteの保存値、集計区間、公開JSON、HTTP署名用の日時は変更しない。

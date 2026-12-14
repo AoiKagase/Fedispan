@@ -107,18 +107,21 @@ func invitationReportWithPolicy(ctx context.Context, t *sql.Tx, allowed map[stri
 func AuditInvitations(ctx context.Context, path, base, fingerprint string, allowed map[string]bool) (InvitationReport, error) {
 	return AuditInvitationsWithPolicy(ctx, path, base, fingerprint, allowed, false)
 }
-func AuditInvitationsWithPolicy(ctx context.Context, path, base, fingerprint string, allowed map[string]bool, manual bool) (InvitationReport, error) {
-	var empty InvitationReport
-	unavailable := fmt.Errorf("invitation check unavailable")
+func openInvitationAuditDB(path string) (*sql.DB, error) {
 	immutable := true
 	for _, suffix := range []string{"-wal", "-journal"} {
 		if _, err := os.Lstat(path + suffix); err == nil {
 			immutable = false
 		} else if !os.IsNotExist(err) {
-			return empty, unavailable
+			return nil, fmt.Errorf("invitation check unavailable")
 		}
 	}
-	db, err := openReadOnlyDB(path, immutable)
+	return openReadOnlyDB(path, immutable)
+}
+func AuditInvitationsWithPolicy(ctx context.Context, path, base, fingerprint string, allowed map[string]bool, manual bool) (InvitationReport, error) {
+	var empty InvitationReport
+	unavailable := fmt.Errorf("invitation check unavailable")
+	db, err := openInvitationAuditDB(path)
 	if err != nil {
 		return empty, unavailable
 	}
