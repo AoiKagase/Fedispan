@@ -105,7 +105,7 @@ func TestStatusAndConsolePresentation(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{"時間別の集計", "リレーの稼働状況", `aria-labelledby="tab-delivery"`}},
+		{"/", []string{"時間別の集計", "リレーの稼働状況", "時刻 JST", `aria-labelledby="tab-delivery"`}},
 		{"/admin?view=members", []string{"承認待ち 1 件", "<details><summary>参加解除履歴", `href="/admin?view=members" aria-current="page"`}},
 		{"/admin?view=deliveries", []string{`state=dead" aria-current="page"`}},
 		{"/admin?view=deliveries&state=sent", []string{`state=sent" aria-current="page"`}},

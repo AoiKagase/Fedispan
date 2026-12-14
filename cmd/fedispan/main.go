@@ -10,6 +10,7 @@ import (
 	"errors"
 	"example.com/fedispan/internal/config"
 	"example.com/fedispan/internal/datalock"
+	"example.com/fedispan/internal/displaytime"
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/mkqadapter"
 	"example.com/fedispan/internal/relay"
@@ -499,7 +500,20 @@ func serve(c Config, s *store.Store, keyPath string) error {
 	}
 	return errors.Join(serverErr, shutdownErr)
 }
+
+func logHandler(w io.Writer) slog.Handler {
+	return slog.NewTextHandler(w, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Value.Kind() == slog.KindTime {
+				return slog.Time(a.Key, displaytime.JST(a.Value.Time()))
+			}
+			return a
+		},
+	})
+}
+
 func main() {
+	slog.SetDefault(slog.New(logHandler(os.Stderr)))
 	if e := run(); e != nil {
 		slog.Error("relay", "error", e)
 		os.Exit(1)

@@ -66,6 +66,8 @@ cp config.example.json config.json
 
 Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のインスタンスで Redis を共有する場合は、インスタンスごとに異なる `redis_prefix` を指定してください。
 
+公開画面・管理画面の日時とグラフは日本標準時（JST、UTC+09:00）で表示します。アプリケーションログにも `+09:00` が付きます。サーバーのタイムゾーン設定は不要です。[時刻表示の検証](docs/VALIDATION.md)
+
 管理画面`/admin`は`FEDISPAN_ADMIN_PASSWORD_HASH`を設定すると有効になります。秘密管理手段から`FEDISPAN_ADMIN_PASSWORD`を供給して`./fedispan hash-password`を実行し、生成したハッシュを同じ手段で保管・注入してください。秘密値をソース・コマンド引数・履歴・ログへ保存しないでください。
 
 片方向の参加を CLI で承認する場合はサービスを停止してから実行します。

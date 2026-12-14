@@ -28,7 +28,7 @@
 {{else if eq .View "overview"}}
 <h1>概要</h1>{{if .Error}}
 <p role="status" class="warning">{{.Error}}</p>{{end}}{{if not .LedgerObserved.IsZero}}
-<p>台帳観測：{{.LedgerObserved.Format "2006-01-02 15:04:05 UTC"}}{{if .LedgerStale}}（古い観測値）{{end}}</p>{{end}}{{if index .Stats "dead"}}
+<p>台帳観測：{{dateTime .LedgerObserved}}{{if .LedgerStale}}（古い観測値）{{end}}</p>{{end}}{{if index .Stats "dead"}}
 <section class="alert">
 <h2>確認が必要な配送があります</h2>
 <p>終端失敗の原因を確認してから対象の配送を再投入してください。</p><a href="/admin?view=deliveries&state=dead"{{if eq .DeliveryState "dead"}} aria-current="page"{{end}}>失敗した配送を確認</a></section>{{end}}{{if .Stats}}
@@ -110,7 +110,7 @@ fedispan -config restore.json restore &lt;BACKUP_DIRECTORY&gt;</pre>
 {{else}}
 <main class="public">
 <div class="statusbar">
-<h1>リレーの稼働状況</h1><span class="{{if and .Healthy (not .Error)}}good{{else}}warning{{end}}">{{if and .Healthy (not .Error)}}正常稼働{{else}}状態を確認できません{{end}}</span><span class="muted fine">{{if not .Observed.IsZero}}観測 {{.Observed.Format "2006-01-02 15:04:05 UTC"}}{{end}}</span></div>{{if .Error}}
+<h1>リレーの稼働状況</h1><span class="{{if and .Healthy (not .Error)}}good{{else}}warning{{end}}">{{if and .Healthy (not .Error)}}正常稼働{{else}}状態を確認できません{{end}}</span><span class="muted fine">{{if not .Observed.IsZero}}観測 {{dateTime .Observed}}{{end}}</span></div>{{if .Error}}
 <p role="status" class="warning">{{.Error}}</p>{{else}}{{template "overall" .}}
 <div class="public-toolbar">
 <h2>参加サーバー <small class="muted">掲載 {{len .Participants}} 件</small></h2><span class="muted fine">{{if .ManualApproval}}手動承認制{{else}}招待制{{end}} · 公開に同意したサーバーのみ掲載</span></div>
@@ -132,7 +132,7 @@ fedispan -config restore.json restore &lt;BACKUP_DIRECTORY&gt;</pre>
 <svg viewBox="0 0 340 82" role="img" aria-label="{{.Host}}の受信と配送の推移。受信合計{{.ReceivedTotal}}件、配送完了合計{{.Total}}件。"><path d="M10 66H330" stroke="#2c4052"/><polyline vector-effect="non-scaling-stroke" points="{{points .Received $.Scale}}" fill="none" stroke="#9abbff" stroke-width="2.5"/><polyline vector-effect="non-scaling-stroke" points="{{points .Hourly $.Scale}}" fill="none" stroke="#6cdec5" stroke-width="2.5"/></svg>
 <div class="sr-only">
 <table>
-<tr><th>時刻 UTC</th><th>受信</th><th>配送</th></tr>{{$received:=.Received}}{{range $i,$n:=.Hourly}}
+<tr><th>時刻 JST</th><th>受信</th><th>配送</th></tr>{{$received:=.Received}}{{range $i,$n:=.Hourly}}
 <tr>
 <td>{{hours $.Start $i}}</td>
 <td>{{index $received $i}}</td>
@@ -158,7 +158,7 @@ fedispan -config restore.json restore &lt;BACKUP_DIRECTORY&gt;</pre>
 {{define "overall"}}
 <section class="overall">
 <div class="top">
-<h2>リレー全体の推移</h2><span class="fine muted">直近24時間枠 · 1時間ごと（UTC）</span></div>
+<h2>リレー全体の推移</h2><span class="fine muted">直近24時間枠 · 1時間ごと（JST）</span></div>
 
 <div class="totals"><span><span>受信</span> <strong class="incoming">{{.TotalReceived}}</strong> 件</span>
 <span><span>配送完了</span> <strong class="good">{{.TotalSent}}</strong> 件</span>
@@ -169,22 +169,22 @@ fedispan -config restore.json restore &lt;BACKUP_DIRECTORY&gt;</pre>
 <button role="tab" id="tab-backlog" aria-selected="false" aria-controls="chart-backlog" data-metric="backlog">滞留</button>
 <button role="tab" id="tab-latency" aria-selected="false" aria-controls="chart-latency" data-metric="latency">遅延</button></div>
 <div id="chart-delivery" role="tabpanel" tabindex="0" aria-labelledby="tab-delivery" data-metric-panel="delivery">
-<svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="全体の配送完了と終端失敗。直近24個の時間枠、UTC。"><path d="M10 10H330M10 38H330M10 66H330" stroke="#2c4052"/><polyline vector-effect="non-scaling-stroke" points="{{.SentPoints}}" fill="none" stroke="#6cdec5" stroke-width="2"/><polyline vector-effect="non-scaling-stroke" points="{{.FailedPoints}}" fill="none" stroke="#f2c783" stroke-width="2"/></svg>{{template "axis" .}}
-<p class="fine muted"><span class="good">配送完了</span> / <span class="warning">終端失敗</span> · 0〜{{.GlobalScale}} 件 / 時 · UTC</p></div>
+<svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="全体の配送完了と終端失敗。直近24個の時間枠、JST。"><path d="M10 10H330M10 38H330M10 66H330" stroke="#2c4052"/><polyline vector-effect="non-scaling-stroke" points="{{.SentPoints}}" fill="none" stroke="#6cdec5" stroke-width="2"/><polyline vector-effect="non-scaling-stroke" points="{{.FailedPoints}}" fill="none" stroke="#f2c783" stroke-width="2"/></svg>{{template "axis" .}}
+<p class="fine muted"><span class="good">配送完了</span> / <span class="warning">終端失敗</span> · 0〜{{.GlobalScale}} 件 / 時 · JST</p></div>
 <div id="chart-received" role="tabpanel" tabindex="0" aria-labelledby="tab-received" data-metric-panel="received" hidden>
-<svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="受理した活動の件数。UTC。"><path d="M10 10H330M10 38H330M10 66H330" stroke="#2c4052"/><polyline vector-effect="non-scaling-stroke" points="{{.ReceivedPoints}}" fill="none" stroke="#9abbff" stroke-width="2"/></svg>{{template "axis" .}}
-<p class="fine muted">受理した活動 · 0〜{{.ReceiveScale}} 件 / 時 · UTC</p></div>
+<svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="受理した活動の件数。JST。"><path d="M10 10H330M10 38H330M10 66H330" stroke="#2c4052"/><polyline vector-effect="non-scaling-stroke" points="{{.ReceivedPoints}}" fill="none" stroke="#9abbff" stroke-width="2"/></svg>{{template "axis" .}}
+<p class="fine muted">受理した活動 · 0〜{{.ReceiveScale}} 件 / 時 · JST</p></div>
 <div id="chart-backlog" role="tabpanel" tabindex="0" aria-labelledby="tab-backlog" data-metric-panel="backlog" hidden>
 <svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="待機中とキュー登録済み。未計測の時間帯は空白。各時間枠の最終観測値。">{{range .PendingSegments}}<polyline vector-effect="non-scaling-stroke" points="{{.}}" fill="none" stroke="#6cdec5" stroke-width="2" stroke-linecap="round"/>{{end}}{{range .QueuedSegments}}<polyline vector-effect="non-scaling-stroke" points="{{.}}" fill="none" stroke="#9abbff" stroke-width="2" stroke-linecap="round"/>{{end}}</svg>{{template "axis" .}}
-<p class="fine muted"><span class="good">待機中</span> / <span class="incoming">キュー登録済み</span> · 0〜{{.QueueScale}} 件 · UTC{{if not .PendingSegments}} · 未計測{{end}}</p></div>
+<p class="fine muted"><span class="good">待機中</span> / <span class="incoming">キュー登録済み</span> · 0〜{{.QueueScale}} 件 · JST{{if not .PendingSegments}} · 未計測{{end}}</p></div>
 <div id="chart-latency" role="tabpanel" tabindex="0" aria-labelledby="tab-latency" data-metric-panel="latency" hidden>
 <svg preserveAspectRatio="none" class="overall-chart" viewBox="0 0 340 82" role="img" aria-label="配送完了までの平均時間。完了記録のない時間帯は空白。">{{range .LatencySegments}}<polyline vector-effect="non-scaling-stroke" points="{{.}}" fill="none" stroke="#6cdec5" stroke-width="2" stroke-linecap="round"/>{{end}}</svg>{{template "axis" .}}
-<p class="fine muted">配送完了までの平均時間 · 0〜{{printf "%.1f" .LatencyScale}} 秒 · UTC{{if not .LatencySegments}} · 未計測{{end}}</p></div>
+<p class="fine muted">配送完了までの平均時間 · 0〜{{printf "%.1f" .LatencyScale}} 秒 · JST{{if not .LatencySegments}} · 未計測{{end}}</p></div>
 <details>
 <summary>時間別の集計</summary>
 <div class="overflow">
 <table>
-<tr><th>時刻 UTC</th><th>配送完了</th><th>終端失敗</th><th>受信</th><th>待機中</th><th>登録済み</th><th>平均完了時間</th></tr>{{range .History}}
+<tr><th>時刻 JST</th><th>配送完了</th><th>終端失敗</th><th>受信</th><th>待機中</th><th>登録済み</th><th>平均完了時間</th></tr>{{range .History}}
 <tr>
 <td>{{timestamp .Hour}}</td>
 <td>{{.Sent}}</td>
