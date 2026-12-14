@@ -61,7 +61,7 @@
 <tr><th>サーバー / Actor</th><th>参加状態</th><th>公開一覧</th><th>操作</th></tr>{{range .Members}}{{$peer := index $.Mutual .Actor}}
 <tr>
 <td>{{.Host}}
-<div class="fine identifier muted">{{.Actor}}</div></td>
+<div class="fine identifier muted">{{.Actor}}</div>{{if eq .Target (printf "%s/friendica/actor" $.Base)}}<div class="fine">Friendica 専用 Actor</div>{{end}}</td>
 <td>{{if eq .State "pending"}}<span class="warning">参加申請中</span>{{else if eq .State "approved"}}承認済み{{else if eq .State "left"}}退会済み・再参加待ち{{else}}参加停止中{{end}}
 <div class="fine">{{if eq .State "pending"}}承認待ち{{else if eq .State "approved"}}{{$status := index $.AcceptStates .Actor}}{{if eq $status "sent"}}{{if and $peer.Mode (ne $peer.Phase "accepted")}}Accept HTTP成功・通常配送待機中{{else}}配送可能（Accept HTTP成功）{{end}}{{else if or (eq $status "pending") (eq $status "queued")}}Accept配送中{{else if eq $status "dead"}}<a class="warning" href="/admin?view=deliveries&state=dead">Accept配送失敗（失敗台帳から再試行）</a>{{else}}配送停止{{end}}{{else}}配送停止{{end}}</div>{{if $peer.Mode}}{{template "peer" $peer}}{{else}}<span class="fine muted">片方向</span>{{end}}{{if eq .State "suspended"}}{{with index $.Restrictions .Actor}}{{if and (not .Administrator) (not .Remote)}}
 <div class="fine muted">通信遮断解除済み・再申請待ち</div>{{end}}{{end}}{{end}}{{with index $.Restrictions .Actor}}{{if .Administrator}}

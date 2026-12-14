@@ -1,6 +1,6 @@
 # 初期設定
 
-任意の `friendica_relay` は既定で無効です。招待済みホストとシステムActorの組、専用鍵の初期化、停止手順は [Friendica 互換 Actor](FRIENDICA.md) を参照してください。
+任意の `friendica_relay` は既定で無効です。`manual_approval` では `friendica_relay.enabled` を有効にして専用鍵を初期化すると、招待や `peers` の事前登録なしで申請を受け付けます。`invite_only` では両方の登録が必要です。[設定例と鍵の初期化手順](FRIENDICA.md)を参照してください。
 
 [設定例](../config.example.json)をコピーし、運用値はリポジトリ外で管理します。設定ファイルは起動時に `-config` で指定します。
 

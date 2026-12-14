@@ -11,6 +11,14 @@ import (
 )
 
 func TestFriendicaPeerConstraints(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manual.json")
+	if err := os.WriteFile(path, []byte(`{"base_url":"https://relay.example","participation_policy":"manual_approval","friendica_relay":{"enabled":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manual, err := load(path)
+	if err != nil || !manual.manualApproval() || !manual.Friendica.Enabled || len(manual.friendicaPeers()) != 0 || len(manual.AllowedHosts) != 0 {
+		t.Fatal("manual approval without invitation", err)
+	}
 	p := friendicaPeer{Host: "friend.example", Actor: "https://friend.example/friendica"}
 	c := Config{BaseURL: "https://relay.example", AllowedHosts: []string{p.Host}, Friendica: friendicaConfig{Enabled: true, Peers: []friendicaPeer{p}}}
 	if c.validateFriendica() != nil || c.friendicaPeers()[p.Host] != p.Actor {
@@ -69,6 +77,20 @@ func TestFriendicaKeyBackup(t *testing.T) {
 	if err != nil || key == nil {
 		t.Fatal("missing key", err)
 	}
+	c.ParticipationPolicy = "manual_approval"
+	s.EnableManualApproval()
+	m := store.Member{Host: "apply.example", Actor: "https://apply.example/actor", Inbox: "https://apply.example/inbox", FollowID: "https://apply.example/follow", Target: c.BaseURL + "/friendica/actor"}
+	if err = s.Subscribe(ctx, m, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.servingFriendicaKey(ctx, s); err != nil {
+		t.Fatal("pending manual member blocked startup", err)
+	}
+	c.Friendica.Enabled = false
+	if _, err = c.servingFriendicaKey(ctx, s); err == nil {
+		t.Fatal("disabled pending dedicated member")
+	}
+	c.Friendica.Enabled = true
 	backup := filepath.Join(t.TempDir(), "backup")
 	restored := filepath.Join(t.TempDir(), "restore")
 	if err = backupData(ctx, s, data, backup, c.BaseURL); err != nil {

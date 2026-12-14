@@ -74,7 +74,7 @@ func initFriendica(ctx context.Context, s *store.Store, c Config) error {
 	if !c.Friendica.Enabled {
 		return errors.New("enable friendica_relay before initialization")
 	}
-	if err := s.ValidateFriendica(ctx, c.friendicaPeers()); err != nil {
+	if err := s.ValidateFriendica(ctx, c.friendicaPeers(), c.Friendica.Enabled); err != nil {
 		return err
 	}
 	saved, err := s.FriendicaKey(ctx)
@@ -104,7 +104,7 @@ func (c Config) servingFriendicaKey(ctx context.Context, s *store.Store) (*rsa.P
 	if !c.Friendica.Enabled && saved == "" {
 		return nil, nil
 	}
-	if err = s.ValidateFriendica(ctx, c.friendicaPeers()); err != nil {
+	if err = s.ValidateFriendica(ctx, c.friendicaPeers(), c.Friendica.Enabled); err != nil {
 		return nil, err
 	}
 	key, err := checkedFriendicaKey(c.DataDir, saved)

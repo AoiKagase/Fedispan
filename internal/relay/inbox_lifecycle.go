@@ -40,10 +40,13 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
 	}
 	host := federation.Host(parts[0])
-	peer := a.FriendicaPeers[host]
 	dedicated := r.URL.Path == "/friendica/inbox"
-	if dedicated != (peer != "") || dedicated && (a.FriendicaKey == nil || !a.Allowed[host]) {
+	if host == localHost {
 		return federation.RemoteActor{}, nil, "", store.ErrForbidden
+	}
+	peer, err := a.inboxPeer(ctx, dedicated, host, parts[0], act)
+	if err != nil {
+		return federation.RemoteActor{}, nil, "", err
 	}
 	// A member's users may authenticate their own posts, never a Follow.
 	authorPost := dedicated && parts[0] != peer
@@ -59,17 +62,18 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 			return federation.RemoteActor{}, nil, "", store.ErrForbidden
 		}
 	}
-	localKeyID, localKey := a.fetchIdentity(host)
-	if host == localHost {
-		return federation.RemoteActor{}, nil, "", store.ErrForbidden
-	}
-	if !a.Allowed[host] {
+	localKeyID, localKey := a.fetchIdentity(peer)
+	if !a.Allowed[host] || dedicated && a.FriendicaPeers[host] == "" {
 		if !a.Store.ManualApproval() {
 			return federation.RemoteActor{}, nil, "", store.ErrForbidden
 		}
 		if act.Type == "Follow" {
 			target, e := act.FollowTarget()
-			if e != nil || (target != a.actor() && target != federation.Public) || parts[0] != act.Actor {
+			validTarget := target == a.actor() || target == federation.Public
+			if dedicated {
+				validTarget = target == a.friendicaActor()
+			}
+			if e != nil || !validTarget || parts[0] != act.Actor {
 				return federation.RemoteActor{}, nil, "", store.ErrForbidden
 			}
 			if !a.acquireApplication() {
@@ -113,7 +117,7 @@ func (a *App) authenticateTransport(ctx context.Context, r *http.Request, body [
 	if authorPost && remote.Type != "Person" {
 		return remote, nil, "", store.ErrForbidden
 	}
-	return remote, key, host, nil
+	return remote, key, peer, nil
 }
 
 func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federation.Activity, body []byte, localHost string) {
@@ -144,7 +148,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		http.Error(w, "source communication blocked", 403)
 		return
 	}
-	remote, _, host, err := a.authenticateTransport(ctx, r, body, localHost, act)
+	remote, _, peer, err := a.authenticateTransport(ctx, r, body, localHost, act)
 	if err != nil {
 		code := 401
 		if errors.Is(err, store.ErrForbidden) {
@@ -161,6 +165,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		http.Error(w, "transport authentication failed", code)
 		return
 	}
+	host := federation.Host(remote.ID)
 	// Only the verified transport identity can consume an individual budget.
 	// Claimed activity.actor/keyId alone never reserves another actor's slot.
 	if !a.acquireIncoming(host, remote.ID) {
@@ -185,7 +190,7 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 			return
 		}
 	}
-	keyID, key := a.fetchIdentity(host)
+	keyID, key := a.fetchIdentity(peer)
 	verification, err := (federation.OriginalVerifier{HTTP: a.HTTP, KeyID: keyID, Key: key, SignatureFormat: a.SignatureFormat}).Verify(ctx, body, act.Actor, time.Now())
 	if err != nil {
 		if errors.Is(err, federation.ErrFetchLimited) {
@@ -219,9 +224,9 @@ func (a *App) acceptActivity(w http.ResponseWriter, r *http.Request, act federat
 		return
 	}
 	if lifecycleKind(act.Type) && act.Type != "Undo" {
-		err = a.receiveLifecycle(ctx, act, body, host, remote, verification)
+		err = a.receiveLifecycle(ctx, act, body, host, peer, remote, verification)
 	} else {
-		err = a.receiveControl(ctx, act, body, host, remote, verification)
+		err = a.receiveControl(ctx, act, body, host, peer, remote, verification)
 	}
 	if err != nil {
 		switch {
@@ -316,8 +321,8 @@ func (a *App) releaseIncoming(host, actor string) {
 	}
 }
 
-func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
-	keyID, key := a.fetchIdentity(host)
+func (a *App) receiveLifecycle(ctx context.Context, act federation.Activity, body []byte, host, peer string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+	keyID, key := a.fetchIdentity(peer)
 	c := store.IncomingActivity{ID: act.ID, Actor: act.Actor, Host: host, Kind: act.Type, Mode: "reference", Signature: v.Kind, Retention: a.OriginalRetention}
 	var n federation.Note
 	var err error
@@ -710,12 +715,11 @@ func safeAtomURI(s string) bool {
 	return false
 }
 
-func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host string, remote federation.RemoteActor, v federation.OriginalVerification) error {
+func (a *App) receiveControl(ctx context.Context, act federation.Activity, body []byte, host, peer string, remote federation.RemoteActor, v federation.OriginalVerification) error {
 	local := a.actor()
-	peer := a.FriendicaPeers[host]
 	if peer != "" {
 		ownUndo := act.Type == "Undo" && remote.ID == act.Actor && remote.Type == "Person"
-		if (remote.ID != peer && !ownUndo) || a.FriendicaKey == nil || !a.Allowed[host] || act.Type == "Accept" || act.Type == "Reject" {
+		if (remote.ID != peer && !ownUndo) || a.FriendicaKey == nil || act.Type == "Accept" || act.Type == "Reject" {
 			return store.ErrForbidden
 		}
 		local = a.friendicaActor()

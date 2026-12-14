@@ -52,7 +52,7 @@ func TestReview3EmbeddedUndoMustMatchRecordedObject(t *testing.T) {
 	}
 	embedded, _ := json.Marshal(map[string]any{"id": c.ID, "type": "Announce", "actor": actor, "object": "https://origin.example/different-note", "to": []string{federation.Public}})
 	act := federation.Activity{ID: "https://source.example/undo", Type: "Undo", Actor: actor, Object: embedded, To: federation.IRIs{federation.Public}}
-	if err := a.receiveControl(ctx, act, nil, "source.example", federation.RemoteActor{}, federation.OriginalVerification{}); !errors.Is(err, store.ErrForbidden) {
+	if err := a.receiveControl(ctx, act, nil, "source.example", "", federation.RemoteActor{}, federation.OriginalVerification{}); !errors.Is(err, store.ErrForbidden) {
 		t.Fatal("mismatched embedded Undo accepted", err)
 	}
 }

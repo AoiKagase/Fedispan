@@ -18,6 +18,122 @@ import (
 )
 
 func TestFriendicaIsolatedDelivery(t *testing.T) {
+	t.Run("invited", func(t *testing.T) { testFriendicaDelivery(t, false) })
+	t.Run("manual", func(t *testing.T) { testFriendicaDelivery(t, true) })
+}
+
+func TestFriendicaManualApplicationAndRejectAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	const base = "https://relay.example"
+	const host = "applicant.example"
+	const actor = "https://applicant.example/service"
+	path := filepath.Join(t.TempDir(), "ledger.sqlite3")
+	open := func() *store.Store {
+		s, err := store.Open(ctx, path, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	defer s.Close()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(s, base, nil, map[string]bool{}, false)
+	a.FriendicaKey = k
+	kind := "Person"
+	gets, posts := 0, 0
+	a.HTTP = &http.Client{Transport: inboxTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			gets++
+			if r.URL.String() != actor || !strings.Contains(r.Header.Get("Signature"), a.friendicaActor()+"#main-key") {
+				t.Fatal("wrong key fetch")
+			}
+			b, _ := json.Marshal(map[string]any{"id": actor, "type": kind, "inbox": actor + "/inbox", "publicKey": map[string]string{"id": actor + "#key", "owner": actor, "publicKeyPem": federation.PublicPEM(k)}})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b))}, nil
+		}
+		posts++
+		b, e := io.ReadAll(r.Body)
+		if e != nil || r.URL.String() != actor+"/inbox" || federation.Verify(r, b, a.friendicaActor()+"#main-key", &k.PublicKey, time.Now()) != nil {
+			t.Fatal("wrong Reject signature or destination")
+		}
+		var msg struct{ Actor, Type string }
+		if json.Unmarshal(b, &msg) != nil || msg.Actor != a.friendicaActor() || msg.Type != "Reject" {
+			t.Fatal("wrong Reject actor")
+		}
+		return &http.Response{StatusCode: 202, Body: http.NoBody}, nil
+	})}
+	post := func(target string) int {
+		b, _ := json.Marshal(map[string]any{"type": "Follow", "id": actor + "/f", "actor": actor, "object": target})
+		r := httptest.NewRequest("POST", base+"/friendica/inbox", bytes.NewReader(b))
+		r.Header.Set("Content-Type", federation.MediaType)
+		if err := federation.Sign(r, b, actor+"#key", k, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		a.Routes().ServeHTTP(w, r)
+		return w.Code
+	}
+	if post(a.friendicaActor()) != 403 || gets != 0 {
+		t.Fatal("invite_only opened")
+	}
+	s.EnableManualApproval()
+	if post(federation.Public) != 403 || post(a.actor()) != 403 || gets != 0 {
+		t.Fatal("invalid target consumed fetch budget")
+	}
+	a.FriendicaPeers = map[string]string{host: actor + "/other"}
+	a.Allowed[host] = true
+	if post(a.friendicaActor()) != 403 || gets != 0 {
+		t.Fatal("configured actor bypass")
+	}
+	delete(a.Allowed, host)
+	a.FriendicaPeers = nil
+	if post(a.friendicaActor()) < 400 || gets != 1 {
+		t.Fatal("personal membership")
+	}
+	kind = "Service"
+	if post(a.friendicaActor()) != 202 || gets != 2 {
+		t.Fatal("manual application")
+	}
+	if err = s.Reject(ctx, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	defer s.Close()
+	a.Store = s
+	if err = s.ValidateFriendica(ctx, nil, true); err == nil {
+		t.Fatal("invite_only silently accepted unlisted delivery")
+	}
+	s.EnableManualApproval()
+	if err = s.ValidateFriendica(ctx, nil, false); err == nil {
+		t.Fatal("disabled with pending Reject")
+	}
+	if err = s.ValidateFriendica(ctx, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.Batch(ctx, "pending", time.Now().Unix(), 5)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal("missing Reject", err)
+	}
+	if result := a.Deliver(ctx, jobs[0]); result.Err != nil || posts != 1 {
+		t.Fatal("reject failed", result.Err)
+	}
+	if err = s.ValidateFriendica(ctx, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	a.applicationWindow = time.Now()
+	a.applicationCount = 4
+	if post(a.friendicaActor()) != 429 || gets != 2 {
+		t.Fatal("application budget bypass")
+	}
+}
+
+func testFriendicaDelivery(t *testing.T, manual bool) {
 	a, key := lifecycleApp(t)
 	ctx := t.Context()
 	get := func(path string, want int) []byte {
@@ -37,8 +153,12 @@ func TestFriendicaIsolatedDelivery(t *testing.T) {
 	const host = "friend.example"
 	const peer = "https://friend.example/friendica"
 	a.FriendicaKey = compat
-	a.FriendicaPeers = map[string]string{host: peer}
-	a.Allowed[host] = true
+	if manual {
+		a.Store.EnableManualApproval()
+	} else {
+		a.FriendicaPeers = map[string]string{host: peer}
+		a.Allowed[host] = true
+	}
 	if !bytes.Equal(before, get("/actor", 200)) {
 		t.Fatal("existing document changed")
 	}
@@ -90,11 +210,27 @@ func TestFriendicaIsolatedDelivery(t *testing.T) {
 	if code := post("/friendica/inbox", a.friendicaActor(), peer); code != 202 {
 		t.Fatalf("follow %d", code)
 	}
-	if err = a.Store.ValidateFriendica(ctx, nil); err == nil {
+	if err = a.Store.ValidateFriendica(ctx, nil, false); err == nil {
 		t.Fatal("disabled live membership")
 	}
-	if err = a.Store.ValidateFriendica(ctx, a.FriendicaPeers); err != nil {
+	if err = a.Store.ValidateFriendica(ctx, a.FriendicaPeers, true); err != nil {
 		t.Fatal(err)
+	}
+	if err = a.Store.CheckInvitations(ctx, a.Allowed); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Store.ValidateFriendica(ctx, map[string]string{host: peer + "2"}, true); err == nil {
+		t.Fatal("different configured representative accepted")
+	}
+	if post("/inbox", a.actor(), peer) != 403 {
+		t.Fatal("dedicated member used normal inbox")
+	}
+	if post("/friendica/inbox", a.friendicaActor(), peer) != 202 {
+		t.Fatal("duplicate Follow failed")
+	}
+	jobs, e := a.Store.Batch(ctx, "pending", time.Now().Unix(), 10)
+	if e != nil || len(jobs) != 0 {
+		t.Fatal("auto approval", e)
 	}
 	if err = a.Store.Approve(ctx, peer); err != nil {
 		t.Fatal(err)
@@ -265,14 +401,23 @@ func TestFriendicaRestartRetryAndGone(t *testing.T) {
 }
 
 func TestFriendicaPersonalPostDoesNotGrantMembership(t *testing.T) {
+	t.Run("invited", func(t *testing.T) { testFriendicaPersonalPost(t, false) })
+	t.Run("manual", func(t *testing.T) { testFriendicaPersonalPost(t, true) })
+}
+
+func testFriendicaPersonalPost(t *testing.T, manual bool) {
 	a, key := lifecycleApp(t)
 	const host = "friend.example"
 	const peer = "https://friend.example/friendica"
 	const person = "https://friend.example/profile/author"
 	const object = "https://friend.example/n"
-	a.Allowed[host] = true
 	a.FriendicaKey = key
-	a.FriendicaPeers = map[string]string{host: peer}
+	if manual {
+		a.Store.EnableManualApproval()
+	} else {
+		a.Allowed[host] = true
+		a.FriendicaPeers = map[string]string{host: peer}
+	}
 	note := map[string]any{"id": object, "type": "Note", "attributedTo": person, "to": []string{federation.Public}, "content": "example", "published": "2026-01-01T00:00:00Z"}
 	a.HTTP = &http.Client{Transport: inboxTransport(func(r *http.Request) (*http.Response, error) {
 		var doc any

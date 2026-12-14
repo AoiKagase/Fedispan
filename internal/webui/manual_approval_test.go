@@ -10,6 +10,11 @@ import (
 )
 
 func TestManualApprovalAdminActions(t *testing.T) {
+	t.Run("regular", func(t *testing.T) { testManualApprovalAdminActions(t, "https://relay.example/actor") })
+	t.Run("friendica", func(t *testing.T) { testManualApprovalAdminActions(t, "https://relay.example/friendica/actor") })
+}
+
+func testManualApprovalAdminActions(t *testing.T, target string) {
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "ledger.sqlite3"), "https://relay.example")
 	if err != nil {
@@ -21,7 +26,7 @@ func TestManualApprovalAdminActions(t *testing.T) {
 	for _, op := range []string{"approve", "reject"} {
 		host := op + ".example"
 		base := "https://" + host
-		m := store.Member{Host: host, Actor: base + "/actor", Inbox: base + "/inbox", FollowID: base + "/follow", Target: "https://relay.example/actor"}
+		m := store.Member{Host: host, Actor: base + "/actor", Inbox: base + "/inbox", FollowID: base + "/follow", Target: target}
 		r := httptest.NewRequest("POST", "https://relay.example/admin/action", nil)
 		r.PostForm = url.Values{"action": {op}, "argument": {m.Actor}}
 		if _, _, err := v.validateAction(r); err == nil {

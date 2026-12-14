@@ -1,5 +1,11 @@
 # Friendica 互換 Actor の検証
 
+## 事前登録なしの手動承認
+
+`manual_approval` で専用Actorを有効にし、未招待のService・Applicationによる署名付きFollowを模擬HTTPで検証した。事前登録なしの申請、重複時の保留、管理画面の承認・却下、再起動後のReject署名、承認後の本人署名投稿、Accept送信後の新着配送を確認した。招待制、明示指定Actor、通常Inboxと専用Inboxの分離、個人の参加拒否、申請の鍵取得上限を維持する。Friendica実機との接続は未検証。
+
+## 共通検証
+
 設定とロールバック条件は [Friendica 互換 Actor](FRIENDICA.md) を参照。SQLite v23の既存列とmetadataを利用し、移行や鍵の再生成を行わない。
 
 1. 模擬HTTPで通常Actorの公開文書が変わらないこと、専用URLと署名鍵の分離、宛先の取り違え拒否、Accept送信前の配送抑止、承認後の新着の双方向振り分けを確認した。承認済みホストの本人署名Createを受理し、個人によるFollow・Block・他者のUndoと署名者の詐称を拒否した。

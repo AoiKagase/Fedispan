@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"crypto/rsa"
 	"database/sql"
 	"encoding/json"
@@ -14,8 +15,48 @@ import (
 
 func (a *App) friendicaActor() string { return a.Base + "/friendica/actor" }
 
-func (a *App) fetchIdentity(host string) (string, *rsa.PrivateKey) {
-	if a.FriendicaPeers[host] != "" && a.FriendicaKey != nil {
+// Resolve the local inbox before fetching a key. An unregistered signer is
+// only a candidate until its Follow and remote actor have been verified.
+func (a *App) inboxPeer(ctx context.Context, dedicated bool, host, signer string, act federation.Activity) (string, error) {
+	peer := a.FriendicaPeers[host]
+	if peer != "" {
+		if !dedicated || a.FriendicaKey == nil || !a.Allowed[host] {
+			return "", store.ErrForbidden
+		}
+		return peer, nil
+	}
+	if a.FriendicaKey == nil || !a.Store.ManualApproval() {
+		if dedicated {
+			return "", store.ErrForbidden
+		}
+		return "", nil
+	}
+	registered, err := a.Store.FriendicaMember(ctx, host)
+	if err != nil {
+		return "", errTransportUnavailable
+	}
+	if !dedicated {
+		if registered != "" {
+			return "", store.ErrForbidden
+		}
+		return "", nil
+	}
+	for _, p := range a.MutualPeers {
+		if federation.Host(p.Actor) == host {
+			return "", store.ErrForbidden
+		}
+	}
+	if registered != "" {
+		return registered, nil
+	}
+	if act.Type != "Follow" || signer != act.Actor {
+		return "", store.ErrForbidden
+	}
+	return signer, nil
+}
+
+func (a *App) fetchIdentity(peer string) (string, *rsa.PrivateKey) {
+	if peer != "" && a.FriendicaKey != nil {
 		return a.friendicaActor() + "#main-key", a.FriendicaKey
 	}
 	return a.keyID(), a.Key
@@ -109,7 +150,10 @@ func (a *App) deliveryIdentity(d *store.Delivery) (string, *rsa.PrivateKey, erro
 		}
 		return a.keyID(), a.Key, nil
 	}
-	if a.FriendicaKey == nil || a.FriendicaPeers[federation.Host(d.Recipient)] != d.Recipient {
+	// LocalTarget comes from the exact recipient and Follow generation,
+	// including Reject jobs for members who have already left.
+	peer := a.FriendicaPeers[federation.Host(d.Recipient)]
+	if a.FriendicaKey == nil || (peer != "" && peer != d.Recipient) || (peer == "" && !a.Store.ManualApproval()) {
 		return "", nil, store.ErrForbidden
 	}
 	if d.Mode != "original" {

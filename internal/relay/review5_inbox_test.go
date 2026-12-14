@@ -154,7 +154,7 @@ func TestQuestionEnvelopeCannotCarryVoterMetadata(t *testing.T) {
 	}
 	// The shape check belongs before canonical I/O; the default test transport
 	// deliberately rejects this URI as a canonical Question.
-	err = a.receiveLifecycle(context.Background(), act, []byte(body), "source.example", federation.RemoteActor{ID: act.Actor, Type: "Person"}, federation.OriginalVerification{Status: "verified", Kind: "fixture"})
+	err = a.receiveLifecycle(context.Background(), act, []byte(body), "source.example", "", federation.RemoteActor{ID: act.Actor, Type: "Person"}, federation.OriginalVerification{Status: "verified", Kind: "fixture"})
 	if !errors.Is(err, errInvalidActivity) {
 		t.Fatal("voter envelope not rejected before fetch", err)
 	}

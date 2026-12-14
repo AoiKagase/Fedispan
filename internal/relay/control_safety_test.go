@@ -42,7 +42,7 @@ func TestReviewControlEnvelopeDoesNotForwardExtraneousData(t *testing.T) {
 	}
 	// The signature covers even the extra data. It is still not safe control data.
 	body := signOriginalTest(t, map[string]any{"@context": federation.AS, "id": act.ID, "actor": act.Actor, "type": "Delete", "object": json.RawMessage(act.Object), "to": act.To, "content": "unnecessary private data"}, key)
-	if err = a.receiveLifecycle(context.Background(), act, body, "source.example", federation.RemoteActor{ID: act.Actor}, federation.OriginalVerification{Status: "verified", Kind: "eddsa-jcs-2022"}); err != nil {
+	if err = a.receiveLifecycle(context.Background(), act, body, "source.example", "", federation.RemoteActor{ID: act.Actor}, federation.OriginalVerification{Status: "verified", Kind: "eddsa-jcs-2022"}); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := a.Store.Batch(context.Background(), "pending", time.Now().Unix(), 20)

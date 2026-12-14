@@ -55,9 +55,20 @@ func (s *Store) RegisterFriendicaKey(ctx context.Context, fingerprint string) er
 	return nil
 }
 
+// FriendicaMember returns the registered representative even after withdrawal.
+// The caller must check membership state separately before accepting posts.
+func (s *Store) FriendicaMember(ctx context.Context, host string) (string, error) {
+	var actor string
+	err := s.db.QueryRowContext(ctx, "SELECT actor FROM members WHERE host=? AND target=? AND mode='one_way'", host, s.base+"/friendica/actor").Scan(&actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return actor, err
+}
+
 // Check both active memberships and outstanding traffic from retired generations.
 // A configuration edit must never redirect old jobs to another signing identity.
-func (s *Store) ValidateFriendica(ctx context.Context, peers map[string]string) error {
+func (s *Store) ValidateFriendica(ctx context.Context, peers map[string]string, enabled bool) error {
 	target := s.base + "/friendica/actor"
 	rows, err := s.db.QueryContext(ctx, `SELECT host,actor,target,state FROM members
  UNION ALL SELECT DISTINCT m.host,h.actor,h.target,'outstanding' FROM deliveries d
@@ -74,6 +85,9 @@ func (s *Store) ValidateFriendica(ctx context.Context, peers map[string]string) 
 			return err
 		}
 		want, ok := peers[host]
+		if enabled && s.manualApproval && !ok && t == target {
+			continue
+		}
 		if !ok && (state == "left" || state == "suspended") {
 			continue
 		}
