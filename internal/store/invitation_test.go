@@ -72,6 +72,33 @@ func TestInvitationExclusionRequiresFreshFollowAndApproval(t *testing.T) {
 	}
 }
 
+func TestMissingIconRefreshInterval(t *testing.T) {
+	s := lifecycleStore(t)
+	ctx := context.Background()
+	ms, err := s.Members(ctx)
+	if err != nil || len(ms) < 2 {
+		t.Fatal("missing fixture", err)
+	}
+	for i, m := range ms {
+		data := federation.ServerMetadata{}
+		if i != 0 {
+			data.Icon = []byte("fixture")
+		}
+		if err := s.SaveMetadata(ctx, m, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		after time.Duration
+		count int
+	}{{30 * time.Minute, 0}, {time.Hour, 1}, {24 * time.Hour, len(ms)}} {
+		got, err := s.MetadataCandidates(ctx, time.Now().Add(tc.after), len(ms))
+		if err != nil || len(got) != tc.count || len(got) == 1 && got[0].Actor != ms[0].Actor {
+			t.Fatal(tc.after, len(got), err)
+		}
+	}
+}
+
 func TestInvitationPublicListingAndSharedIcon(t *testing.T) {
 	s := lifecycleStore(t)
 	ctx := context.Background()

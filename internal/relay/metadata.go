@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"example.com/fedispan/internal/federation"
@@ -25,11 +26,17 @@ func (a *App) RefreshMetadata(ctx context.Context) error {
 		request, cancel := context.WithTimeout(ctx, 25*time.Second)
 		metadata, err := federation.FetchServerMetadata(request, a.HTTP, m.Actor)
 		if err != nil {
-			metadata = federation.ServerMetadata{Registration: "unknown"}
+			metadata = federation.ServerMetadata{Registration: "unknown", IconFailure: "metadata_unavailable"}
 		}
 		if ctx.Err() != nil {
 			cancel()
 			return ctx.Err()
+		}
+		if len(metadata.Icon) == 0 {
+			if request.Err() != nil {
+				metadata.IconFailure = "timeout"
+			}
+			slog.Info("server icon unavailable", "reason", metadata.IconFailure)
 		}
 		cancel()
 		persist, done := context.WithTimeout(ctx, 3*time.Second)

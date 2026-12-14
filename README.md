@@ -77,6 +77,14 @@ Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のイン�
 ./fedispan -config config.json approve https://remote.example/actor
 ```
 
+### 参加サーバーのアイコン
+
+公開一覧では NodeInfo の `metadata.iconUrl`、未指定なら Mastodon の `/api/v2/instance` または Misskey の `/api/meta` から画像を探します。取得できない場合は参加 Actor の画像を試し、画像がなければホスト名の頭文字を表示します。
+
+同一ホストの HTTPS 画像だけを取得し、PNG・JPEG・GIF、256 KiB 以下、縦横各 512 px 以下に制限します。画像がない場合は1時間後、取得済みなら24時間後から更新対象になります。起動10秒後から各回最大4件を処理し、処理終了の5分後に次の確認を行います。
+
+招待用の nginx 設定例を導入済みの場合は `deploy/nginx/invitation-only.inc` の画像・CSS・JavaScript の許可パスも反映してください。ログの `server icon unavailable` の `reason` で取得失敗の種類を確認できます。実サーバーでの表示は未検証です。
+
 ## 更新とバックアップ
 
 更新前にサービスを停止し、DB・Actor 鍵・設定を一組で保全します。以下の `BACKUP_DIR` と `RESTORE_CONFIG` にはリポジトリ外のバックアップ先と復元用設定ファイルのパスを指定してください。

@@ -11,7 +11,11 @@ import (
 )
 
 func (s *Store) MetadataCandidates(ctx context.Context, at time.Time, limit int) ([]Member, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT m.actor,m.host,m.inbox,m.follow_id,m.target,m.state FROM members m LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id WHERE m.state='approved' AND m.mode<>'mutual_account' AND (n.updated IS NULL OR n.updated<?) ORDER BY coalesce(n.updated,0),m.actor LIMIT ?`, at.Add(-24*time.Hour).Unix(), limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT m.actor,m.host,m.inbox,m.follow_id,m.target,m.state
+		FROM members m LEFT JOIN server_metadata n ON n.actor=m.actor AND n.follow_id=m.follow_id
+		WHERE m.state='approved' AND m.mode<>'mutual_account'
+		AND (n.updated IS NULL OR n.updated<=? OR (n.icon_hash='' AND n.updated<=?))
+		ORDER BY coalesce(n.updated,0),m.actor LIMIT ?`, at.Add(-24*time.Hour).Unix(), at.Add(-time.Hour).Unix(), limit)
 	if err != nil {
 		return nil, err
 	}

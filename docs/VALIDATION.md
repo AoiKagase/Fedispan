@@ -4,6 +4,14 @@
 
 `manual_approval` で専用Actorを有効にし、未招待のService・Applicationによる署名付きFollowを模擬HTTPで検証した。事前登録なしの申請、重複時の保留、管理画面の承認・却下、再起動後のReject署名、承認後の本人署名投稿、Accept送信後の新着配送を確認した。招待制、明示指定Actor、通常Inboxと専用Inboxの分離、個人の参加拒否、申請の鍵取得上限を維持する。Friendica実機との接続は未検証。
 
+## 参加サーバーのアイコン
+
+Go 1.27.5 で対象テストの再実行、`go test ./...`（12パッケージ、746件）、`go vet ./...` に合格した。
+
+`go test ./internal/federation ./internal/store -run 'Metadata|Icon|FetchBudget' -count=1` で模擬応答と更新間隔を確認する。NodeInfo、Mastodon の GET、Misskey の POST（認証なし、固定本文）、Actor への代替取得を対象とする。別ホストの画像は要求せず、Actor ID 不一致や SVG は採用しない。公開可否は引き続き現在の参加世代と掲載同意などで判定する。
+
+招待用 nginx のパス正規表現は許可5件・拒否6件を確認した。実機では `nginx -t` 後、公開一覧から参照される画像の応答が PNG で、掲載同意を解除すると他の掲載者が共有していない画像が 404 になることを確認する。実サーバーの API 応答、プロキシ経由の実通信、nginx 実機は未検証。
+
 ## 共通検証
 
 設定とロールバック条件は [Friendica 互換 Actor](FRIENDICA.md) を参照。SQLite v23の既存列とmetadataを利用し、移行や鍵の再生成を行わない。
