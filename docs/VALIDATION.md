@@ -1,5 +1,17 @@
 # Friendica 互換 Actor の検証
 
+## Friendica 2026.08-rc
+
+[RC版の公開定義](https://github.com/friendica/friendica/blob/92ea6059404978cfca66799bcc71cbcaaebe6802/src/Protocol/ActivityPub.php) は開発版の EmojiReact、emojiReactions、votersCount を含まない。従来の解析処理がこのFollowを署名検証前に拒否することを再現した。修正後の `TestFriendicaRCFollow` は固定定義と生成した原本署名を検証し、定義や宛先の改変を拒否する。公開RC版のDB番号は1609で、報告の1610とは異なる。実際の投稿本文や相手の実装との完全一致は未確認。
+
+専用Inboxの解析失敗はHTTP 400で、応答は改行込みで17バイト。長さだけでは原因を確定できない。更新後に再試行し、次のコマンドで直近の診断を確認する。
+
+```sh
+journalctl -u fedispan.service --since "5 minutes ago" -o cat --no-pager | grep 'friendica inbox parse rejected'
+```
+
+`unknown_inline_context` は未知のインライン定義、`invalid_activity` はその他の解析失敗を示す。各理由はプロセスごとに1分に1回まで記録する。本文・署名・接続元情報は記録しない。診断が出ない場合は、反映したバイナリとリバースプロキシの上流応答を確認する。
+
 ## 安定版のFollowとHTTP 400
 
 [Friendica 2026.05の定義](https://github.com/friendica/friendica/blob/2026.05/src/Protocol/ActivityPub.php)は開発版にある拡張8項目を含まない。専用Actor宛のFollowを模した独立したJSONで、修正前の `Parse` が `unrecognized original context definition` を返すことを確認した。Inboxはこの段階でHTTP 400を返すためHTTP署名方式の変更では解消しない。

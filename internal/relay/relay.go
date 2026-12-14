@@ -27,6 +27,7 @@ import (
 type App struct {
 	FriendicaKey       *rsa.PrivateKey
 	FriendicaPeers     map[string]string
+	friendicaParseLog  [2]time.Time
 	Store              *store.Store
 	Base               string
 	Key                *rsa.PrivateKey
@@ -155,6 +156,9 @@ func (a *App) inbox(w http.ResponseWriter, r *http.Request) {
 	}
 	act, e := federation.Parse(body)
 	if e != nil {
+		if r.URL.Path == "/friendica/inbox" {
+			a.logFriendicaParseError(e, time.Now())
+		}
 		http.Error(w, "invalid activity", 400)
 		return
 	}

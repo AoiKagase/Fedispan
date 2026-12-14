@@ -17,6 +17,30 @@ import (
 	"example.com/fedispan/internal/store"
 )
 
+func TestFriendicaParseDiagnostics(t *testing.T) {
+	a, _ := lifecycleApp(t)
+	a.FriendicaKey = a.Key
+	post := func(body string) {
+		r := httptest.NewRequest("POST", a.Base+"/friendica/inbox", strings.NewReader(body))
+		r.Header.Set("Content-Type", federation.MediaType)
+		w := httptest.NewRecorder()
+		a.Routes().ServeHTTP(w, r)
+		if w.Code != 400 || w.Body.String() != "invalid activity\n" {
+			t.Fatal("unexpected public error")
+		}
+	}
+	post(`{"@context":{"actor":"as:object"}}`)
+	first := a.friendicaParseLog
+	if !first[0].IsZero() || first[1].IsZero() {
+		t.Fatal("missing context classification")
+	}
+	post(`{"@context":{"actor":"as:object"}}`)
+	post(`{`)
+	if a.friendicaParseLog[0].IsZero() || a.friendicaParseLog[1] != first[1] {
+		t.Fatal("diagnostic rate limit")
+	}
+}
+
 func TestFriendicaIsolatedDelivery(t *testing.T) {
 	t.Run("invited", func(t *testing.T) { testFriendicaDelivery(t, false) })
 	t.Run("manual", func(t *testing.T) { testFriendicaDelivery(t, true) })

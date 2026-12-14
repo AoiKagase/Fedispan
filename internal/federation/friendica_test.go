@@ -50,8 +50,7 @@ func TestFriendicaSignedLength(t *testing.T) {
 
 // Independent fixture for the smaller context sent by Friendica stable.
 // Do not construct it from the verifier's own allowlist.
-func TestFriendicaStableFollow(t *testing.T) {
-	const follow = `{
+const stableFollow = `{
 	  "@context":["https://www.w3.org/ns/activitystreams","https://w3id.org/security/v1",{
 	    "ostatus":"http://ostatus.org#", "vcard":"http://www.w3.org/2006/vcard/ns#",
 	    "dfrn":"http://purl.org/macgirvin/dfrn/1.0/", "diaspora":"https://diasporafoundation.org/ns/",
@@ -73,6 +72,9 @@ func TestFriendicaStableFollow(t *testing.T) {
 	  "object":"https://relay.example/friendica/actor","to":["https://relay.example/friendica/actor"],
 	  "instrument":{"id":"https://author.example/friendica","type":"Application","name":"Example","url":"https://author.example"}
 	}`
+
+func TestFriendicaStableFollow(t *testing.T) {
+	const follow = stableFollow
 	if _, err := Parse([]byte(follow)); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +87,28 @@ func TestFriendicaStableFollow(t *testing.T) {
 		bad := strings.Replace(follow, `"sensitive":"as:sensitive",`, replacement, 1)
 		if _, err := Parse([]byte(bad)); err == nil {
 			t.Fatal("accepted unrecognized context")
+		}
+	}
+}
+
+func TestFriendicaRCFollow(t *testing.T) {
+	const extra = `"QuoteAuthorization":"https://w3id.org/fep/044f#QuoteAuthorization",
+	"QuoteRequest":"https://w3id.org/fep/044f#QuoteRequest",
+	"interactingObject":{"@id":"gts:interactingObject","@type":"@id"},
+	"interactionTarget":{"@id":"gts:interactionTarget","@type":"@id"},
+	"indexable":"toot:indexable",`
+	body := strings.Replace(stableFollow, `"gts":`, extra+`"gts":`, 1)
+	if _, err := Parse([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	testFriendicaOriginal(t, doc)
+	for _, replacement := range []string{"", `"indexable":"as:actor",`, `"indexable":"toot:indexable","actor":"as:object",`} {
+		if _, err := Parse([]byte(strings.Replace(body, `"indexable":"toot:indexable",`, replacement, 1))); err == nil {
+			t.Fatal("accepted modified RC context")
 		}
 	}
 }

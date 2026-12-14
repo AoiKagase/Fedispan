@@ -6,14 +6,34 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"example.com/fedispan/internal/federation"
 	"example.com/fedispan/internal/store"
 )
 
 func (a *App) friendicaActor() string { return a.Base + "/friendica/actor" }
+
+// Pre-authentication input must never appear in logs. Bound each fixed
+// reason separately so malformed JSON cannot suppress context diagnostics.
+func (a *App) logFriendicaParseError(err error, now time.Time) {
+	slot, reason := 0, "invalid_activity"
+	if errors.Is(err, federation.ErrUnknownInlineContext) {
+		slot, reason = 1, "unknown_inline_context"
+	}
+	a.mu.Lock()
+	logNow := !now.Before(a.friendicaParseLog[slot])
+	if logNow {
+		a.friendicaParseLog[slot] = now.Add(time.Minute)
+	}
+	a.mu.Unlock()
+	if logNow {
+		slog.Warn("friendica inbox parse rejected", "reason", reason)
+	}
+}
 
 // Resolve the local inbox before fetching a key. An unregistered signer is
 // only a candidate until its Follow and remote actor have been verified.

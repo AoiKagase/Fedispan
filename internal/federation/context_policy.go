@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -89,8 +90,19 @@ var friendicaStableContext = func() map[string]any {
 	return m
 }()
 
+// Friendica 2026.08-rc, src/Protocol/ActivityPub.php at 92ea60594049.
+var friendicaRCContext = func() map[string]any {
+	m := maps.Clone(friendicaContext)
+	for _, name := range []string{"EmojiReact", "emojiReactions", "votersCount"} {
+		delete(m, name)
+	}
+	return m
+}()
+
+var ErrUnknownInlineContext = errors.New("unrecognized original context definition")
+
 func inlineOriginalContext(m map[string]any) error {
-	if reflect.DeepEqual(m, friendicaContext) || reflect.DeepEqual(m, friendicaStableContext) {
+	if reflect.DeepEqual(m, friendicaContext) || reflect.DeepEqual(m, friendicaStableContext) || reflect.DeepEqual(m, friendicaRCContext) {
 		return nil
 	}
 	if len(m) > 96 {
@@ -102,7 +114,7 @@ func inlineOriginalContext(m map[string]any) error {
 			continue
 		}
 		if !ok || !reflect.DeepEqual(expected, v) {
-			return fmt.Errorf("unrecognized original context definition")
+			return ErrUnknownInlineContext
 		}
 	}
 	return nil
