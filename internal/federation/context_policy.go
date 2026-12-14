@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 )
@@ -78,8 +79,18 @@ var friendicaContext = func() map[string]any {
 	return m
 }()
 
+// Friendica 2026.05 (stable) omits eight extensions found in develop.
+// Match each profile as a whole, never an arbitrary subset or mixture.
+var friendicaStableContext = func() map[string]any {
+	m := maps.Clone(friendicaContext)
+	for _, name := range strings.Fields("QuoteAuthorization QuoteRequest interactingObject interactionTarget EmojiReact emojiReactions indexable votersCount") {
+		delete(m, name)
+	}
+	return m
+}()
+
 func inlineOriginalContext(m map[string]any) error {
-	if reflect.DeepEqual(m, friendicaContext) {
+	if reflect.DeepEqual(m, friendicaContext) || reflect.DeepEqual(m, friendicaStableContext) {
 		return nil
 	}
 	if len(m) > 96 {

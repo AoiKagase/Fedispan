@@ -48,6 +48,47 @@ func TestFriendicaSignedLength(t *testing.T) {
 	}
 }
 
+// Independent fixture for the smaller context sent by Friendica stable.
+// Do not construct it from the verifier's own allowlist.
+func TestFriendicaStableFollow(t *testing.T) {
+	const follow = `{
+	  "@context":["https://www.w3.org/ns/activitystreams","https://w3id.org/security/v1",{
+	    "ostatus":"http://ostatus.org#", "vcard":"http://www.w3.org/2006/vcard/ns#",
+	    "dfrn":"http://purl.org/macgirvin/dfrn/1.0/", "diaspora":"https://diasporafoundation.org/ns/",
+	    "litepub":"http://litepub.social/ns#", "toot":"http://joinmastodon.org/ns#",
+	    "quote":"https://w3id.org/fep/044f#quote","quoteUri":"http://fedibird.com/ns#quoteUri",
+	    "quoteAuthorization":{"@id":"https://w3id.org/fep/044f#quoteAuthorization","@type":"@id"},
+	    "gts":"https://gotosocial.org/ns#",
+	    "interactionPolicy":{"@id":"gts:interactionPolicy","@type":"@id"},
+	    "canQuote":{"@id":"gts:canQuote","@type":"@id"},
+	    "automaticApproval":{"@id":"gts:automaticApproval","@type":"@id"},
+	    "manualApproval":{"@id":"gts:manualApproval","@type":"@id"},
+	    "featured":{"@id":"toot:featured","@type":"@id"},
+	    "schema":"http://schema.org#","manuallyApprovesFollowers":"as:manuallyApprovesFollowers",
+	    "sensitive":"as:sensitive","Hashtag":"as:Hashtag","quoteUrl":"as:quoteUrl",
+	    "conversation":"ostatus:conversation","directMessage":"litepub:directMessage",
+	    "discoverable":"toot:discoverable","PropertyValue":"schema:PropertyValue","value":"schema:value"
+	  }],
+	  "type":"Follow","actor":"https://author.example/actor","id":"https://author.example/activity/follow",
+	  "object":"https://relay.example/friendica/actor","to":["https://relay.example/friendica/actor"],
+	  "instrument":{"id":"https://author.example/friendica","type":"Application","name":"Example","url":"https://author.example"}
+	}`
+	if _, err := Parse([]byte(follow)); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(follow), &doc); err != nil {
+		t.Fatal(err)
+	}
+	testFriendicaOriginal(t, doc)
+	for _, replacement := range []string{"", `"actor":"as:object",`, `"indexable":"toot:indexable","sensitive":"as:sensitive",`} {
+		bad := strings.Replace(follow, `"sensitive":"as:sensitive",`, replacement, 1)
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Fatal("accepted unrecognized context")
+		}
+	}
+}
+
 func TestFriendicaFixedVocabulary(t *testing.T) {
 	terms := map[string]any{}
 	for k, v := range friendicaContext {

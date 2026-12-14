@@ -1,5 +1,11 @@
 # Friendica 互換 Actor の検証
 
+## 安定版のFollowとHTTP 400
+
+[Friendica 2026.05の定義](https://github.com/friendica/friendica/blob/2026.05/src/Protocol/ActivityPub.php)は開発版にある拡張8項目を含まない。専用Actor宛のFollowを模した独立したJSONで、修正前の `Parse` が `unrecognized original context definition` を返すことを確認した。Inboxはこの段階でHTTP 400を返すためHTTP署名方式の変更では解消しない。
+
+修正後の `TestFriendicaStableFollow` で安定版の解析、生成した原本署名の検証、宛先の改変拒否、定義の欠落・追加・別名の拒否を確認した。検証するのは既知の定義一式に限る。実際のリクエスト本文は未取得であり、実機の400の原因や再送結果は確定していない。再発時は相手のバージョンと応答本文の固定エラー名を確認する。署名ヘッダーや投稿本文は記録しない。
+
 ## 事前登録なしの手動承認
 
 `manual_approval` で専用Actorを有効にし、未招待のService・Applicationによる署名付きFollowを模擬HTTPで検証した。事前登録なしの申請、重複時の保留、管理画面の承認・却下、再起動後のReject署名、承認後の本人署名投稿、Accept送信後の新着配送を確認した。招待制、明示指定Actor、通常Inboxと専用Inboxの分離、個人の参加拒否、申請の鍵取得上限を維持する。Friendica実機との接続は未検証。

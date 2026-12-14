@@ -105,6 +105,8 @@ Redis 認証には `FEDISPAN_REDIS_PASSWORD` を使います。複数のイン�
 
 [Friendica 互換 Actor](docs/FRIENDICA.md) は既定で無効です。有効にすると `manual_approval` では事前登録なしで参加申請を受け付け、`invite_only` では指定した招待先だけを受け付けます。いずれも手動承認が必要です。既存の購読・鍵・SQLite v23を維持します。実サーバーでの購読と投稿反映は未確認です。検証範囲は[検証記録](docs/VALIDATION.md)を参照してください。
 
+Friendica 2026.05 の固定JSON-LD定義を追加しました。従来はこの形式のFollowが署名検証前にHTTP 400となることをローカルで再現しました。更新後は鍵を再生成せず、未登録の場合のみ参加申請を再送してください。
+
 - [招待の変更・緊急停止・障害復旧](docs/OPERATIONS.md)
 - [外部通信プロキシ](docs/OUTBOUND-PROXY.md)と[データの保持・容量](docs/RETENTION.md)
 - [対応範囲と未検証事項](docs/LIMITATIONS.md)・[トラブルシューティング](docs/TROUBLESHOOTING.md)
