@@ -770,6 +770,12 @@ func (s *Store) Announcement(ctx context.Context, id string, allowed ...map[stri
 	}
 	return b, nil
 }
+func (s *Store) PendingMemberCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM members WHERE state='pending'").Scan(&count)
+	return count, err
+}
+
 func (s *Store) Stats(ctx context.Context) (map[string]int, error) {
 	rows, e := s.db.QueryContext(ctx, "SELECT state,count(*) FROM deliveries GROUP BY state")
 	if e != nil {

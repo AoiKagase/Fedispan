@@ -1,0 +1,145 @@
+{{define "admin"}}
+<main class="console">
+<nav class="rail" aria-label="管理メニュー">
+<a class="brand" href="/">FediSpan</a>
+<a href="/admin"{{if eq .View "overview"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>概要</a>
+<a href="/admin?view=deliveries"{{if eq .View "deliveries"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8z M11 13 21 3"/></svg>配送</a>
+<a href="/admin?view=members"{{if eq .View "members"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1"/></svg>参加サーバー</a>
+<a href="/admin?view=recovery"{{if eq .View "recovery"}} aria-current="page"{{end}}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6 M3 11a9 9 0 1 1 2 7"/></svg>復旧</a>
+<a class="public-link" href="/">公開ステータス ↗</a>
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>ログアウト</button></form>
+</nav>
+<div class="desk">
+{{if .Confirm}}
+<h1>操作の確認</h1>
+<div class="panel confirm">
+<h2 class="{{if .Danger}}danger{{end}}">{{.ActionLabel}}{{if eq .Action "mutual-abandon"}}操作を続けますか？{{else}}しますか？{{end}}</h2>
+<dl>{{if eq .View "deliveries"}}<div><dt>配送ID</dt><dd>{{.Argument}}</dd></div>{{else}}
+<div><dt>対象サーバー</dt><dd><strong>{{.DetailHost}}</strong></dd></div>
+<div><dt>Actor ID</dt><dd>{{.Argument}}</dd></div>
+<div><dt>現在の状態</dt><dd>{{or .CurrentState "確認できません"}}</dd></div>{{end}}</dl>
+{{if eq .Action "suspend"}}<h3>遮断後の影響</h3>
+<ul><li>この参加者との通常配送を停止します</li><li>遮断を解除しても、再申請と管理者の承認が必要です</li></ul>
+{{else if eq .Action "listing-hide"}}<p>公開一覧から掲載を外します。参加状態は変わりません。</p>
+{{else if eq .Action "mutual-end"}}<p>通常配送を停止し、相互購読の解除処理を開始します。</p>
+{{else if eq .Action "approve"}}<p>承認通知の送信成功後、新しい投稿から配送対象になります。</p>{{end}}
+{{if eq .View "deliveries"}}
+<p class="warning">再投入は新しい世代を作り、重複配送が発生する場合があります。</p>{{else if eq .Action "unblock"}}
+<p class="warning">通信遮断解除後も、新しいFollowと管理者承認が必要です。リモートBlock・opt-outは解除しません。</p>{{end}}
+<form method="post" action="/admin/action"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="argument" value="{{.Argument}}"><input type="hidden" name="generation" value="{{.Generation}}">{{template "peer-confirm" .}}{{if eq .Action "listing-show"}}<label><input type="checkbox" name="consent" value="confirmed" required>参加サーバーから一覧・公開メタデータ・直近24時間の集計の掲載同意を得ています</label>{{end}}
+<div class="bar"><a class="control" href="/admin?view={{.View}}{{if .DetailHost}}&amp;host={{.DetailHost}}{{end}}">キャンセル</a>
+<button class="action{{if .Danger}} destructive{{end}}">{{.ActionLabel}}{{if ne .Action "mutual-abandon"}}する{{end}}</button></div></form></div>
+{{else if eq .View "overview"}}
+<div class="bar"><h1>概要</h1><a class="control" href="/admin">更新</a></div>
+{{if .Error}}<p role="status" class="warning">{{.Error}}</p>{{end}}
+{{if not .LedgerObserved.IsZero}}<p class="fine muted">台帳の最終更新　{{dateTime .LedgerObserved}}{{if .LedgerStale}}（古い観測値）{{end}}</p>{{end}}
+<h2>対応が必要な項目</h2>
+<div class="panel tasks">
+{{with index .Stats "dead"}}<div class="bar"><div><strong>配送失敗　<span class="warning">{{.}} 件</span></strong><p class="muted">原因を確認してから再投入してください</p></div><a class="control action" href="/admin?view=deliveries&state=dead">失敗した配送を見る →</a></div>{{end}}
+{{if gt .PendingRequests 0}}<div class="bar"><div><strong>承認待ち　<span class="good">{{.PendingRequests}} 件</span></strong><p class="muted">参加申請が届いています</p></div><a class="control" href="/admin?view=members&state=pending">参加申請を見る →</a></div>
+{{else if lt .PendingRequests 0}}<p class="warning">承認待ち件数を取得できません</p>
+{{else if and (ne .Stats nil) (not .LedgerStale) (not (index .Stats "dead"))}}<p>配送失敗・承認待ちはありません</p>{{end}}
+{{if eq .Stats nil}}<p class="warning">台帳の件数は取得できていません。</p>{{end}}
+</div>
+<div class="bar heading"><h2>配送状況</h2><a href="/admin?view=deliveries&state=pending">配送一覧へ →</a></div>
+{{if ne .Stats nil}}<div class="strip">
+<p>待機中<strong>{{index .Stats "pending"}} 件</strong></p>
+<p>キュー登録済み<strong>{{index .Stats "queued"}} 件</strong></p>
+<p>最も古い未完了配送<strong>{{.Oldest}} 秒</strong></p></div>{{end}}
+<h2>システム</h2>
+<details{{if or .ProxyWaiting (eq .Proxy.Scope "delivery") (eq .Proxy.Breaker "open" "half_open")}} open{{end}}><summary>外部通信プロキシ　{{if .Proxy.Enabled}}有効{{else}}無効{{end}}</summary>
+<dl>
+<div><dt>状態 / 範囲</dt><dd>{{if .Proxy.Enabled}}有効 · {{.Proxy.Scope}}{{else}}無効{{end}}</dd></div>
+<div><dt>接続観測 / 遮断状態</dt><dd>{{.Proxy.State}} / {{.Proxy.Breaker}}</dd></div>
+<div><dt>経由リクエスト / 接続</dt><dd>{{.Proxy.Requests}} / {{.Proxy.Connections}}</dd></div>
+<div><dt>共有接続失敗 / 認証失敗 / CONNECT・交渉失敗</dt><dd>{{.Proxy.Failures}} / {{.Proxy.AuthenticationFailures}} / {{.Proxy.ConnectFailures}}</dd></div>
+<div><dt>原因不明のCONNECT拒否</dt><dd>{{.Proxy.AmbiguousFailures}}</dd></div>
+<div><dt>プロキシ障害による待機配送（最大5秒前の集計）</dt><dd>{{if ne .Stats nil}}{{.ProxyWaiting}}{{else}}取得不可{{end}}</dd></div></dl>{{if eq .Proxy.Scope "delivery"}}
+<p class="warning">配送だけをプロキシ経由にしています。Actor・鍵・Object等の取得でオリジンIPが相手に見える可能性があります。</p>{{end}}</details>
+<p><a href="/readyz">稼働確認</a> · <a href="/admin/metrics">監視メトリクス</a></p>
+<details><summary>ライフサイクルの統計</summary>{{template "lifecycle" .}}</details>
+{{else if eq .View "members"}}
+{{if .DetailHost}}<a href="/admin?view=members">← 参加サーバー一覧</a>
+{{else}}
+<div class="bar"><h1>参加サーバー</h1><a class="control" href="?view=members&state={{.MemberState}}">更新</a></div>
+<nav class="filters" aria-label="参加状態">
+<a href="/admin?view=members&state="{{if eq .MemberState ""}} aria-current="page"{{end}}>すべて</a>
+<a href="/admin?view=members&state=pending"{{if eq .MemberState "pending"}} aria-current="page"{{end}}>承認待ち {{.PendingRequests}} 件</a>
+<a href="/admin?view=members&state=approved"{{if eq .MemberState "approved"}} aria-current="page"{{end}}>承認済み</a>
+<a href="/admin?view=members&state=suspended"{{if eq .MemberState "suspended"}} aria-current="page"{{end}}>参加停止中</a>
+<a href="/admin?view=members&state=left"{{if eq .MemberState "left"}} aria-current="page"{{end}}>退会済み</a>
+</nav>
+<p class="muted">承認と公開一覧への掲載は別々に管理します。掲載には参加サーバーの同意が必要です。</p>
+<div class="overflow panel"><table class="work members">
+<tr><th>サーバー</th><th>参加状態</th><th>通常配送</th><th>公開一覧</th><th>操作</th></tr>{{end}}
+{{range .Members}}{{$peer := index $.Mutual .Actor}}
+{{$detail := $.DetailHost}}
+{{if $detail}}<h1>{{.Host}}</h1><p class="muted">Actor ID　{{.Actor}}</p><div class="strip">
+<div>参加状態<strong>{{else}}<tr><td><a href="/admin?view=members&host={{.Host}}"><strong>{{.Host}}</strong></a>
+<div class="fine muted" data-phase="{{$peer.Phase}}">{{if $peer.Mode}}相互購読　{{if eq $peer.Phase "waiting_accept"}}承認待ち{{else if eq $peer.Phase "accepted"}}成立{{else if eq $peer.Phase "closing"}}解除処理中{{else if eq $peer.Phase "closed"}}終了{{else}}手続き中{{end}}{{else}}片方向{{end}}</div>
+{{if eq .Target (printf "%s/friendica/actor" $.Base)}}<div class="fine">Friendica 専用 Actor</div>{{end}}</td><td>{{end}}
+{{if eq .State "pending"}}<span class="warning">参加申請中</span>{{else if eq .State "approved"}}承認済み{{else if eq .State "left"}}退会済み・再参加待ち{{else}}参加停止中{{end}}
+{{if $detail}}</strong></div><div>通常配送{{else}}</td><td>{{end}}
+<div class="fine">{{if eq .State "pending"}}配送停止{{else if eq .State "approved"}}{{$status := index $.AcceptStates .Actor}}{{if eq $status "sent"}}{{if and $peer.Mode (ne $peer.Phase "accepted")}}Accept HTTP成功・通常配送待機中{{else}}<span class="good">配送可能（Accept HTTP成功）</span>{{end}}{{else if or (eq $status "pending") (eq $status "queued")}}Accept配送中{{else if eq $status "dead"}}<a class="warning" href="/admin?view=deliveries&state=dead">Accept配送失敗（失敗台帳から再試行）</a>{{else}}配送停止{{end}}{{else}}配送停止{{end}}</div>{{if eq .State "suspended"}}{{with index $.Restrictions .Actor}}{{if and (not .Administrator) (not .Remote)}}
+<div class="fine muted">通信遮断解除済み・再申請待ち</div>{{end}}{{end}}{{end}}{{with index $.Restrictions .Actor}}{{if .Administrator}}
+<div class="warning">管理者による通信遮断</div>{{end}}{{if .Remote}}
+<div class="fine muted">リモートBlock / opt-out（相手の解除待ち）</div>{{end}}{{end}}
+{{if $detail}}</div><div>公開一覧<strong>{{else}}</td><td>{{end}}
+{{if index $.Listing .Host}}掲載中{{else}}非掲載{{end}}
+{{if $detail}}</strong></div></div>
+{{if $peer.Mode}}<h2>相互購読　{{if eq $peer.Phase "accepted"}}<span class="good">成立</span>{{else if eq $peer.Phase "closing"}}解除処理中{{else if eq $peer.Phase "closed"}}終了{{else}}手続き中{{end}}</h2>
+<dl><div><dt>受信範囲</dt><dd>{{if eq $peer.Mode "mutual_account"}}指定本人のみ{{else}}ホスト全体{{end}}</dd></div>
+<div><dt>承認通知（Accept）</dt><dd>{{deliveryLabel (index $.AcceptStates .Actor)}}</dd></div>
+<div><dt>逆Follow</dt><dd>{{deliveryLabel $peer.FollowState}}</dd></div></dl>
+{{else}}<h2>片方向購読</h2>{{end}}
+<details><summary>接続情報と識別子</summary><p>Inbox　{{.Inbox}}</p><p>受信対象　{{.Target}}</p><p>Follow ID　{{.FollowID}}</p>{{if $peer.Mode}}{{template "peer" $peer}}{{end}}</details>
+{{template "membership-history" $}}
+<h2>管理操作</h2>
+{{else}}</td><td><a class="control" href="/admin?view=members&host={{.Host}}">詳細 →</a>{{end}}
+{{if or $detail (and (eq $peer.Phase "closing") (eq $peer.UndoState "dead")) (eq .State "pending") (eq .State "suspended")}}
+<form method="post" action="/admin/confirm"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="argument" value="{{.Actor}}">{{if $peer.Mode}}<input type="hidden" name="inbox" value="{{.Inbox}}"><input type="hidden" name="target" value="{{.Target}}"><input type="hidden" name="follow" value="{{.FollowID}}"><input type="hidden" name="mode" value="{{$peer.Mode}}"><input type="hidden" name="reverse" value="{{$peer.ReverseID}}">{{if eq .State "pending"}}
+<button name="action" value="mutual-approve">相互承認</button>
+<button name="action" value="mutual-reject">拒否</button>{{else if eq .State "approved"}}
+<button name="action" value="mutual-end">相互契約を終了</button>{{else if and (eq $peer.Phase "closing") (eq $peer.UndoState "dead")}}<input type="hidden" name="generation" value="{{$peer.UndoGeneration}}">
+<button name="action" value="mutual-abandon">逆Undo世代 {{$peer.UndoGeneration}} の解除を打ち切る</button>{{end}}{{else if eq .State "pending"}}
+<button name="action" value="approve">承認</button>
+<button name="action" value="reject">拒否</button>{{end}}{{with index $.Restrictions .Actor}}{{if .Administrator}}
+<button name="action" value="unblock">通信遮断を解除</button>{{end}}{{end}}{{if eq .State "approved"}}
+<button name="action" value="suspend">通信を遮断</button>{{if ne $peer.Mode "mutual_account"}}{{if index $.Listing .Host}}
+<button name="action" value="listing-hide">掲載を解除</button>{{else}}
+<button name="action" value="listing-show">公開同意を確認</button>{{end}}{{end}}{{end}}</form>
+{{end}}
+{{if not $detail}}</td></tr>{{end}}
+{{else}}<tr><td colspan="5">該当するサーバーはありません。</td></tr>{{end}}
+{{if not .DetailHost}}</table></div>{{template "membership-history" .}}{{end}}
+{{else if eq .View "deliveries"}}
+<div class="bar"><h1>配送</h1><a class="control" href="?view=deliveries&state={{.DeliveryState}}">更新</a></div>
+<nav class="filters" aria-label="配送状態"><a href="/admin?view=deliveries&state=pending"{{if eq .DeliveryState "pending"}} aria-current="page"{{end}}>待機中</a><a href="/admin?view=deliveries&state=queued"{{if eq .DeliveryState "queued"}} aria-current="page"{{end}}>キュー登録済み</a><a href="/admin?view=deliveries&state=sent"{{if eq .DeliveryState "sent"}} aria-current="page"{{end}}>送信済み</a><a href="/admin?view=deliveries&state=dead"{{if eq .DeliveryState "dead"}} aria-current="page"{{end}}>失敗</a><a href="/admin?view=deliveries&state=cancelled"{{if eq .DeliveryState "cancelled"}} aria-current="page"{{end}}>取消済み</a></nav>
+{{if eq .DeliveryState "dead"}}<h2>失敗した配送</h2><p>原因を確認し、必要な配送だけを再投入してください。</p>{{end}}
+<div class="overflow panel">
+<table class="work deliveries">
+<tr><th>配送先 / 配送ID</th><th>状態</th><th>世代</th><th>原因</th><th>操作</th></tr>{{range .Deliveries}}
+<tr>
+<td class="identifier">{{.Inbox}}
+<div class="fine muted">{{.ID}}</div></td>
+<td>{{deliveryLabel .State}}</td>
+<td>{{.Generation}}</td>
+<td>{{.LastError}}</td>
+<td>{{if eq .State "dead"}}
+<form method="post" action="/admin/confirm"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{if .FollowID}}<input type="hidden" name="action" value="mutual-retry"><input type="hidden" name="follow" value="{{.FollowID}}"><input type="hidden" name="reverse" value="{{.ReverseID}}">{{else}}<input type="hidden" name="action" value="retry">{{end}}<input type="hidden" name="argument" value="{{.ID}}"><input type="hidden" name="generation" value="{{.Generation}}">
+<button>再投入を確認</button></form>{{end}}</td></tr>{{else}}
+<tr>
+<td colspan="5">この状態の配送はありません。</td></tr>{{end}}</table></div>
+
+<p class="fine muted">直近100件を表示します。配送の本文は表示しません。</p>
+{{else if eq .View "recovery"}}
+<h1>復旧</h1>
+<h2 class="warning">作業前にサービスを停止してください</h2>
+<p>バックアップと復元は端末で実行します。</p>
+<h2>バックアップ</h2><p>アクセスを制限した保存先を指定します。</p>
+<pre>fedispan -config config.json backup &lt;BACKUP_DIRECTORY&gt;</pre>
+<h2>復元</h2><p>新しいデータディレクトリを指定します。</p>
+<pre>fedispan -config restore.json restore &lt;BACKUP_DIRECTORY&gt;</pre>
+<h2>復元時の注意点</h2><ul><li>元の base_url と Actor 鍵を維持します</li><li>バックアップ後に受け付けた配送は復元できません</li><li>HTTP成功直後に停止した場合、再配送されることがあります</li></ul>
+{{end}}</div></main>
+{{end}}

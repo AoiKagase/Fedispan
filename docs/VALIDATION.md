@@ -58,3 +58,8 @@ Go 1.27.5で通常テスト、Friendica関連のrace検査、go vet、govulnchec
 ```sh
 go test ./internal/webui ./cmd/fedispan -run 'Test(JSTMidnight|LogTimeJST|StatusAndConsolePresentation)$'
 ```
+
+
+## 管理画面の構成と確認手順
+
+`TestAdminNavigation` で空の台帳、承認待ち件数、参加状態の絞り込み、詳細の対象限定、未知の対象・状態、確認表示だけでは遮断しないことを検査。全体の `go test ./...` と `go vet ./internal/webui ./internal/store` が成功。架空データを使った6画面の静的レンダリングをヘッドレスEdgeで確認し、幅1366px・390pxでページ全体に横方向のはみ出しなし。実端末・実サーバー接続、全状態での視覚検査は未実施。詳細の履歴は全体の直近取得分から対象Actorを抽出するため、過去の全件を保証しません。

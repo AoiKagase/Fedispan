@@ -36,15 +36,17 @@ type PublicData struct {
 	History      []store.DeliveryHour `json:"history"`
 }
 type page struct {
-	DeliveryState                  string
-	PendingRequests, TotalReceived int
-	ManualApproval                 bool
-	Mutual                         map[string]store.MutualState
-	MutualForm                     mutualForm
-	LedgerObserved                 time.Time
-	LedgerStale                    bool
-	Proxy                          federation.ProxySnapshot
-	ProxyWaiting                   int
+	MemberState, DetailHost, ActionLabel, CurrentState string
+	Danger                                             bool
+	DeliveryState                                      string
+	PendingRequests, TotalReceived                     int
+	ManualApproval                                     bool
+	Mutual                                             map[string]store.MutualState
+	MutualForm                                         mutualForm
+	LedgerObserved                                     time.Time
+	LedgerStale                                        bool
+	Proxy                                              federation.ProxySnapshot
+	ProxyWaiting                                       int
 	PublicData
 	Base, Handle, CSRF, View, Error, Action, Argument, Generation        string
 	Admin, Login, Confirm, Enabled                                       bool
@@ -99,7 +101,7 @@ func New(s *store.Store, base string, allowed map[string]bool, ready func(contex
 			return nil, err
 		}
 	}
-	v.template, err = template.New("page.html").Funcs(template.FuncMap{"points": chartPoints, "hours": chartHours, "join": func(h string) string { return "https://" + h }, "initial": func(s string) string {
+	v.template, err = template.New("page.html").Funcs(template.FuncMap{"deliveryLabel": deliveryLabel, "points": chartPoints, "hours": chartHours, "join": func(h string) string { return "https://" + h }, "initial": func(s string) string {
 		r := []rune(s)
 		if len(r) == 0 {
 			return "?"
@@ -193,6 +195,25 @@ func New(s *store.Store, base string, allowed map[string]bool, ready func(contex
 		m.ServeHTTP(w, r)
 	}), nil
 }
+func deliveryLabel(state string) string {
+	switch state {
+	case "pending":
+		return "待機中"
+	case "queued":
+		return "キュー登録済み"
+	case "sent":
+		return "送信済み"
+	case "dead":
+		return "失敗"
+	case "cancelled":
+		return "取消済み"
+	case "":
+		return "未作成"
+	default:
+		return state
+	}
+}
+
 func chartPoints(values []int, scale int) string {
 	var b strings.Builder
 	scale = max(scale, 1)
@@ -393,11 +414,28 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch p.View {
 	case "members":
+		p.MemberState = r.URL.Query().Get("state")
+		p.DetailHost = r.URL.Query().Get("host")
+		switch p.MemberState {
+		case "", "pending", "approved", "suspended", "left":
+		default:
+			http.Error(w, "invalid state", 400)
+			return
+		}
 		p.Members, err = v.s.Members(ctx)
+		selected := p.Members[:0]
 		for _, member := range p.Members {
 			if member.State == "pending" {
 				p.PendingRequests++
 			}
+			if (p.DetailHost == "" || member.Host == p.DetailHost) && (p.MemberState == "" || member.State == p.MemberState) {
+				selected = append(selected, member)
+			}
+		}
+		p.Members = selected
+		if err == nil && p.DetailHost != "" && len(selected) != 1 {
+			http.NotFound(w, r)
+			return
 		}
 		if err == nil {
 			p.Mutual, err = v.s.MutualStates(ctx)
@@ -410,6 +448,23 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil {
 			p.ActorCancellations, err = v.s.ActorCancellations(ctx)
+		}
+		if err == nil && p.DetailHost != "" {
+			actor := selected[0].Actor
+			events := p.MembershipEvents[:0]
+			for _, event := range p.MembershipEvents {
+				if event.Actor == actor {
+					events = append(events, event)
+				}
+			}
+			p.MembershipEvents = events
+			cancellations := p.ActorCancellations[:0]
+			for _, event := range p.ActorCancellations {
+				if event.Actor == actor {
+					cancellations = append(cancellations, event)
+				}
+			}
+			p.ActorCancellations = cancellations
 		}
 		if err == nil {
 			p.Restrictions, err = v.s.MemberRestrictions(ctx)
@@ -439,6 +494,11 @@ func (v *server) admin(w http.ResponseWriter, r *http.Request) {
 		p.View = "overview"
 		fallthrough
 	case "overview":
+		if count, countErr := v.s.PendingMemberCount(ctx); countErr == nil {
+			p.PendingRequests = count
+		} else {
+			p.PendingRequests = -1
+		}
 		if v.outbound != nil {
 			p.Proxy = v.outbound.Snapshot()
 		}
@@ -507,7 +567,33 @@ func (v *server) confirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid operation", 400)
 		return
 	}
-	v.render(w, 200, page{Admin: true, Confirm: true, Base: v.base, CSRF: CSRF(r), Action: op, Argument: arg, Generation: r.PostForm.Get("generation"), MutualForm: readMutualForm(r), PublicData: PublicData{Version: version.Version}})
+	p := page{Admin: true, Confirm: true, Base: v.base, CSRF: CSRF(r), Action: op, Argument: arg, Generation: r.PostForm.Get("generation"), MutualForm: readMutualForm(r), PublicData: PublicData{Version: version.Version}}
+	p.ActionLabel = map[string]string{
+		"approve": "参加を承認", "reject": "参加を拒否", "suspend": "通信を遮断", "unblock": "通信遮断を解除",
+		"listing-show": "公開一覧に掲載", "listing-hide": "掲載を解除", "retry": "配送を再投入", "mutual-retry": "配送を再投入",
+		"mutual-approve": "相互購読を承認", "mutual-reject": "相互購読を拒否", "mutual-end": "相互購読を終了", "mutual-abandon": "解除処理を打ち切る",
+	}[op]
+	p.Danger = op == "suspend" || op == "reject" || op == "mutual-reject" || op == "mutual-end" || op == "mutual-abandon"
+	p.View = "members"
+	if op == "retry" || op == "mutual-retry" {
+		p.View = "deliveries"
+	} else {
+		p.DetailHost = federation.Host(arg)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		members, e := v.s.Members(ctx)
+		if e != nil {
+			http.Error(w, "administration temporarily unavailable", 503)
+			return
+		}
+		for _, m := range members {
+			if m.Actor == arg {
+				p.CurrentState = map[string]string{"pending": "承認待ち", "approved": "承認済み", "left": "退会済み", "suspended": "参加停止中"}[m.State]
+				break
+			}
+		}
+	}
+	v.render(w, 200, p)
 }
 func (v *server) action(w http.ResponseWriter, r *http.Request) {
 	op, arg, err := v.validateAction(r)
