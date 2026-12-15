@@ -51,10 +51,15 @@ button[value="suspend"], button[value="mutual-abandon"] { color: var(--warning) 
   button, nav a, summary { transition: background-color 140ms ease-out, color 140ms ease-out }
 }
 .statusbar { padding-block: 24px }
-.statusbar > span:first-of-type { font-weight: 600 }
-.statusbar > span:first-of-type::before {
-  display: inline-block; content: ""; background: currentColor; border-radius: 50%; width: 8px; height: 8px; margin-right: 8px;
+header nav a[aria-current], .metric-tabs button[aria-selected=true] {
+  background: transparent; border-bottom: 2px solid var(--accent); border-radius: 0;
 }
+.statusbar h1 { display: flex; align-items: center; gap: 12px; font-size: clamp(20px, 2vw, 28px) }
+.statusbar svg { width: 1.4em; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round }
+.public-toolbar { border-top: 1px solid var(--line); padding-bottom: 16px }
+.public-toolbar small { margin-left: 8px }
+.join { scroll-margin-top: 16px }
+.mobile-label { display: none }
 .overall, .section, .console section, details { border-top: 1px solid var(--line) }
 .overall, .public-toolbar, .section, .console section { padding-top: 24px }
 .section, .console section { margin-top: 32px }
@@ -64,10 +69,19 @@ button[value="suspend"], button[value="mutual-abandon"] { color: var(--warning) 
 .totals .incoming { color: #9abbff }
 .totals .warning { color: var(--warning) }
 .metric-tabs, .filters { gap: 4px }
-.metric-tabs button { border-color: transparent; padding-inline: 20px }
-.overall-chart { display: block; width: 100%; height: clamp(160px, 20vw, 256px) }
+.metric-tabs button { border: 0; border-bottom: 2px solid transparent; padding: 8px 16px; min-height: 44px; font-size: 16px; white-space: nowrap }
+.legend { display: flex; gap: 16px; align-items: center; min-height: 44px; color: var(--muted) }
+.legend span::before { content: ""; display: inline-block; width: 20px; border-top: 3px solid; margin-right: 8px; vertical-align: middle }
+@media (min-width: 800px) {
+  .legend { margin: -44px 0 0 auto; width: fit-content; justify-content: end }
+}
+.plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; margin: 16px 0 0; --height: clamp(144px, 14vw, 204px) }
+.scale { display: flex; flex-direction: column; justify-content: space-between; text-align: right; height: var(--height) }
+.overall-chart { display: block; width: 100%; height: var(--height) }
 .overall-chart path { vector-effect: non-scaling-stroke }
-.axis { display: grid; grid-template-columns: repeat(23, 1fr) 0; margin: -20px 2.941% 0 }
+.axis { display: grid; grid-template-columns: repeat(23, 1fr) 0; margin-top: 4px }
+.axis span:first-child { justify-content: start }
+.axis span:last-child { justify-content: end }
 .axis span { width: 0; display: flex; justify-content: center; overflow-wrap: normal }
 .axis span:nth-child(2) { grid-column: 7 }
 .axis span:nth-child(3) { grid-column: 13 }
@@ -85,14 +99,18 @@ td[colspan] { color: var(--muted); text-align: center; padding-block: 24px }
 .overall table :is(th, td) { text-align: right; padding-block: 8px; white-space: nowrap }
 .overall table :first-child:is(th, td) { text-align: left }
 .server-list { max-height: 560px; overscroll-behavior: contain }
-.server-list thead th { position: sticky; top: 0; z-index: 1; background: var(--bg) }
-.participants td { vertical-align: middle }
+.server-list thead th { position: sticky; top: 0; z-index: 1; background: var(--panel) }
+.participants > tbody > tr > td { vertical-align: middle }
+.participants > :is(thead,tbody) > tr > :is(td,th) { padding-block: 12px }
 .participants :is(th,td):nth-child(n+3) { text-align: right }
 .server-identity { flex-wrap: nowrap; gap: 12px }
 .server-identity a { font-size: 16px; font-weight: 600 }
 .server-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; object-fit: cover; border-radius: 8px; background: var(--selected) }
-.volume span { display: inline-block; min-width: 88px; white-space: nowrap }
-.spark svg { width: 156px; display: block; margin-left: auto }
+.volume { font-size: 16px; font-weight: 600 }
+.spark svg { width: clamp(140px, 20vw, 300px); display: block; margin-left: auto }
+.participants th:last-child { text-align: center; width: 24% }
+.server-identity a { color: var(--text); text-decoration: none }
+.server-identity a:hover { text-decoration: underline }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 dl > div, .join dd { display: flex; align-items: center; gap: 12px; justify-content: space-between }
 dl > div { padding-block: 12px; border-bottom: 1px solid var(--line) }
@@ -185,18 +203,28 @@ input[type=checkbox] { width: 20px; min-height: 20px; vertical-align: middle; ma
   .totals { justify-content: space-between; gap: 8px }
   .totals span span { display: block }
   .totals strong { font-size: 20px; margin: 0 }
-  .metric-tabs button { flex: 1 }
-  .axis { font-size: 12px; margin-top: -12px }
-  .axis span:first-child { justify-content: start }
-  .axis span:last-child { justify-content: end }
+  .metric-tabs { flex-wrap: nowrap }
+  .metric-tabs button { flex: 1 0 auto; padding: 8px 4px; font-size: 14px }
+  .axis, .scale { font-size: 12px }
+  .plot { gap: 8px; margin-top: 4px }
+  .legend { gap: 12px; flex-wrap: wrap }
+  .legend span::before { width: 12px; margin-right: 4px }
+  .mobile-label { display: inline; font-size: 13px; font-weight: 400 }
+  .registration .mobile-label { display: block }
+  .public-toolbar { padding-bottom: 0 }
+  .statusbar h1 { gap: 8px; font-size: clamp(16px, 5vw, 20px) }
+  header nav:has([aria-current]) { width: 100%; justify-content: space-between }
   .server-list { max-height: 64vh }
   .participants, .work, .participants > tbody, .work > tbody { display: block }
   .participants > thead, .work > tbody > tr:first-child { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .participants > tbody > tr, .work tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding-block: 16px; border-bottom: 1px solid var(--line) }
   .participants > tbody > tr > td, .work td { padding: 0; border: 0; text-align: left }
-  .participants tr td.volume { text-align: left }
-  .participants .volume span { display: inline-block; min-width: 0; margin-right: 8px }
-  .spark svg { width: 104px }
+  .participants > tbody > tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto }
+  .participants > tbody > tr > td:first-child { grid-column: span 2 }
+  .participants > tbody > tr > td[colspan] { grid-column: 1 / -1 }
+  .participants > tbody > tr > td.volume { text-align: left }
+  .volume .mobile-label { display: block }
+  .spark svg { width: 96px }
   .work td:first-child, .work td:last-child, .deliveries td:nth-child(4), td[colspan] { grid-column: 1 / -1; max-width: none }
   .rail .brand, .rail form { order: -1 }
   .rail .brand { width: calc(100% - 120px) }
