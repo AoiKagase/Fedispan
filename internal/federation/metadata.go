@@ -93,7 +93,7 @@ func FetchServerMetadata(ctx context.Context, c *http.Client, actor string) (Ser
 		}
 	}
 	if err == nil && nodeIcon != "" {
-		err = m.loadIcon(ctx, c, host, nodeIcon)
+		err = m.loadIcon(ctx, c, nodeIcon)
 	}
 	if errors.Is(err, ErrFetchLimited) || ctx.Err() != nil {
 		m.IconFailure = "fetch_budget"
@@ -122,7 +122,7 @@ func FetchServerMetadata(ctx context.Context, c *http.Client, actor string) (Ser
 	}
 	if len(m.Icon) == 0 {
 		if remote.Icon.Type == "Image" && remote.Icon.URL != "" && remote.Icon.URL != nodeIcon {
-			m.loadIcon(ctx, c, host, remote.Icon.URL)
+			m.loadIcon(ctx, c, remote.Icon.URL)
 		} else if m.IconFailure == "" {
 			m.IconFailure = "missing"
 		}
@@ -209,11 +209,7 @@ func instanceIcon(ctx context.Context, c *http.Client, host, software string) (s
 	return "", nil
 }
 
-func (m *ServerMetadata) loadIcon(ctx context.Context, c *http.Client, host, target string) error {
-	if Host(target) != host {
-		m.IconFailure = "invalid_or_cross_origin"
-		return nil
-	}
+func (m *ServerMetadata) loadIcon(ctx context.Context, c *http.Client, target string) error {
 	body, err := fetchRasterIcon(ctx, c, target)
 	if err != nil {
 		m.IconFailure = "image_unavailable"
@@ -233,7 +229,7 @@ type iconError string
 func (e iconError) Error() string { return string(e) }
 func fetchRasterIcon(ctx context.Context, c *http.Client, target string) ([]byte, error) {
 	if _, err := URL(target); err != nil {
-		return nil, err
+		return nil, iconError("invalid_url")
 	}
 	r, err := http.NewRequestWithContext(ctx, "GET", target, nil)
 	if err != nil {
@@ -241,7 +237,12 @@ func fetchRasterIcon(ctx context.Context, c *http.Client, target string) ([]byte
 	}
 	r.Header.Set("Accept", "image/png,image/jpeg,image/gif")
 	r.Header.Set("User-Agent", version.UserAgent)
-	response, err := c.Do(r)
+	// Only the image may be hosted elsewhere. Keep the protected fetch
+	// transport and its budgets, without cookies or redirect hops.
+	client := *c
+	client.Jar = nil
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Do(r)
 	if err != nil {
 		return nil, err
 	}

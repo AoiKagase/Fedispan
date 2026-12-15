@@ -26,7 +26,9 @@ journalctl -u fedispan.service --since "5 minutes ago" -o cat --no-pager | grep 
 
 Go 1.27.5 で対象テストの再実行、`go test ./...`（12パッケージ、746件）、`go vet ./...` に合格した。
 
-`go test ./internal/federation ./internal/store -run 'Metadata|Icon|FetchBudget' -count=1` で模擬応答と更新間隔を確認する。NodeInfo、Mastodon の GET、Misskey の POST（認証なし、固定本文）、Actor への代替取得を対象とする。別ホストの画像は要求せず、Actor ID 不一致や SVG は採用しない。公開可否は引き続き現在の参加世代と掲載同意などで判定する。
+`go test ./internal/federation ./internal/store -run 'Metadata|Icon|FetchBudget' -count=1` で模擬応答と更新間隔を確認する。NodeInfo、Mastodon の GET、Misskey の POST（認証なし、固定本文）、Actor への代替取得を対象とする。画像だけは別ホストの HTTPS URL を許可し、Actor ID 不一致や SVG は採用しない。公開可否は引き続き現在の参加世代と掲載同意などで判定する。
+
+外部アイコンの模擬テストでは、4種類の取得元、Mastodon での同一ホスト優先、外部 SVG から参加 Actor への代替取得、無効な URL の拒否、Cookie・認証ヘッダーの不送信、リダイレクトの拒否を確認した。画像配信元にリレーからのアクセスが発生する。NodeInfo の探索先、取得予算、プロキシの選択、DNS 検査と掲載同意の条件は変更しない。
 
 招待用 nginx のパス正規表現は許可5件・拒否6件を確認した。実機では `nginx -t` 後、公開一覧から参照される画像の応答が PNG で、掲載同意を解除すると他の掲載者が共有していない画像が 404 になることを確認する。実サーバーの API 応答、プロキシ経由の実通信、nginx 実機は未検証。
 
