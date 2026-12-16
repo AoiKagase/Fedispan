@@ -102,6 +102,13 @@ func FetchServerMetadata(ctx context.Context, c *http.Client, actor string) (Ser
 	if len(m.Icon) > 0 && m.Name != "" {
 		return m, nil
 	}
+	// Discovery, instance API and an unsuccessful local image can use all
+	// four initial requests before the actor is reached.
+	if len(m.Icon) == 0 && nodeIcon != "" && strings.EqualFold(m.Software, "misskey") && Host(nodeIcon) == host {
+		if waitIconSlot(ctx) != nil {
+			return m, nil
+		}
+	}
 	var remote struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -115,16 +122,23 @@ func FetchServerMetadata(ctx context.Context, c *http.Client, actor string) (Ser
 		if len(m.Icon) == 0 && m.IconFailure == "" {
 			m.IconFailure = "actor_unavailable"
 		}
-		return m, nil
+		remote.Icon.URL = ""
+	} else {
+		if m.Name == "" {
+			m.Name = metadataText(remote.Name, 160)
+		}
+		if len(m.Icon) == 0 {
+			if remote.Icon.Type == "Image" && remote.Icon.URL != "" && remote.Icon.URL != nodeIcon {
+				err = m.loadIcon(ctx, c, remote.Icon.URL)
+			} else if m.IconFailure == "" {
+				m.IconFailure = "missing"
+			}
+		}
 	}
-	if m.Name == "" {
-		m.Name = metadataText(remote.Name, 160)
-	}
-	if len(m.Icon) == 0 {
-		if remote.Icon.Type == "Image" && remote.Icon.URL != "" && remote.Icon.URL != nodeIcon {
-			m.loadIcon(ctx, c, remote.Icon.URL)
-		} else if m.IconFailure == "" {
-			m.IconFailure = "missing"
+	if len(m.Icon) == 0 && !errors.Is(err, ErrFetchLimited) && ctx.Err() == nil {
+		switch strings.ToLower(m.Software) {
+		case "friendica", "iceshrimp.net", "misskey":
+			m.trySiteIcon(ctx, c, host, nodeIcon, remote.Icon.URL)
 		}
 	}
 	return m, nil
@@ -237,12 +251,7 @@ func fetchRasterIcon(ctx context.Context, c *http.Client, target string) ([]byte
 	}
 	r.Header.Set("Accept", "image/png,image/jpeg,image/gif")
 	r.Header.Set("User-Agent", version.UserAgent)
-	// Only the image may be hosted elsewhere. Keep the protected fetch
-	// transport and its budgets, without cookies or redirect hops.
-	client := *c
-	client.Jar = nil
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	response, err := client.Do(r)
+	response, err := iconRequest(c, r)
 	if err != nil {
 		return nil, err
 	}

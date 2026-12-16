@@ -8,6 +8,7 @@ require (
 	github.com/piprate/json-gold v0.9.1
 	github.com/redis/go-redis/v9 v9.24.1
 	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )
